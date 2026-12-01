@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/services/profile_photo.dart';
+import 'package:papyrus/widgets/profile/account_email.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 import 'package:provider/provider.dart';
 
@@ -76,16 +77,19 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
     final theme = Theme.of(context);
     final hasChanges = _nameController.text.trim() != auth.profileDisplayName || _photoBytes != null;
 
+    final user = auth.user;
+    final email = user?.email?.trim();
+    final canVerify = auth.isSignedIn && user?.emailVerified == false && email != null && email.isNotEmpty;
     final fields = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!auth.isOfflineMode) ...[
-          TextFormField(
-            key: ValueKey(auth.user?.email),
-            initialValue: auth.user?.email?.trim().isNotEmpty == true ? auth.user!.email! : 'No email provided',
-            enabled: false,
-            decoration: const InputDecoration(labelText: 'Email'),
+          AccountEmail(
+            key: ValueKey((auth.serverKey, user?.userId, email, canVerify)),
+            email: email,
+            canVerify: canVerify,
           ),
+
           const SizedBox(height: Spacing.md),
         ],
         TextFormField(

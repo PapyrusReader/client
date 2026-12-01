@@ -320,25 +320,86 @@ void main() {
     }
   }
 
-  test('unexpected unverified tokens are revoked before any storage', () async {
+  test('password sign-in and bootstrap retain a session with an unverified email', () async {
+    final storage = MemoryStorage();
+    final paths = <String>[];
+    final repo = repository((request) async {
+      paths.add(request.url.path);
+      return response(tokens(verified: false));
+    }, storage: storage);
+
+    final auth = AuthProvider(await SharedPreferences.getInstance(), repository: repo, bootstrapOnCreate: false);
+    addTearDown(auth.dispose);
+    expect(await auth.login(email: 'alice@example.com', password: 'password'), isTrue);
+    expect(storage.value, 'refresh-alice');
+    await auth.bootstrap();
+    expect(paths, ['/custom/api/auth/login', '/custom/api/auth/refresh']);
+    expect(auth.isSignedIn, isTrue);
+    expect(auth.user!.emailVerified, isFalse);
+    expect(auth.pendingVerification, isNull);
+  });
+
+  for (final refreshStatus in [401, 403, 503]) {
+    test('checking verification handles refresh status $refreshStatus', () async {
+      final storage = MemoryStorage();
+      var status = refreshStatus;
+      var refreshed = false;
+
+      final repo = repository((request) async {
+        if (request.url.path.endsWith('/login')) {
+          return response(tokens(verified: false));
+        }
+
+        if (request.url.path.endsWith('/refresh')) {
+          refreshed = status == 200;
+          return refreshed
+              ? response(tokens())
+              : response({
+                  'error': {'message': 'Refresh failed'},
+                }, status);
+        }
+
+        expect(request.url.path.endsWith('/users/me'), isTrue);
+        return refreshed
+            ? response(tokens()['user']!)
+            : response({
+                'error': {'message': 'Expired'},
+              }, 401);
+      }, storage: storage);
+
+      final auth = AuthProvider(await SharedPreferences.getInstance(), repository: repo, bootstrapOnCreate: false);
+      addTearDown(auth.dispose);
+      await auth.login(email: 'alice@example.com', password: 'password');
+      await auth.checkEmailVerification();
+
+      if (status == 503) {
+        expect(auth.isSignedIn, isTrue);
+        expect(auth.user!.emailVerified, isFalse);
+        expect(storage.value, 'refresh-alice');
+        status = 200;
+        await auth.checkEmailVerification();
+        expect(auth.user!.emailVerified, isTrue);
+      } else {
+        expect(auth.isSignedIn, isFalse);
+        expect(storage.value, isNull);
+      }
+    });
+  }
+
+  test('unexpected registration tokens are revoked without installing a session', () async {
     final paths = <String>[];
     final storage = MemoryStorage();
     final repo = repository((request) async {
       paths.add(request.url.path);
-      if (request.url.path.endsWith('/logout')) return http.Response('', 204);
-      return response(tokens(verified: false));
+      return request.url.path.endsWith('/logout') ? http.Response('', 204) : response(tokens(verified: false));
     }, storage: storage);
-    await expectLater(
-      repo.login(email: 'alice@example.com', password: 'password', clientType: 'web'),
-      throwsA(isA<AuthApiException>()),
-    );
-    expect(paths, ['/custom/api/auth/login', '/custom/api/auth/logout']);
-    expect(storage.writes, 0);
+
     await expectLater(
       repo.register(email: 'alice@example.com', password: 'password', displayName: 'Alice', clientType: 'web'),
       throwsA(isA<FormatException>()),
     );
-    expect(paths.last, '/custom/api/auth/logout');
+
+    expect(paths, ['/custom/api/auth/register', '/custom/api/auth/logout']);
     expect(storage.writes, 0);
   });
 

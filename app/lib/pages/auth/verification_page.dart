@@ -12,6 +12,7 @@ import 'package:papyrus/utils/responsive.dart';
 import 'package:papyrus/widgets/auth/auth_page_layouts.dart';
 import 'package:papyrus/widgets/input/email_input.dart';
 import 'package:papyrus/widgets/input/validated_text_form_field.dart';
+import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 import 'package:provider/provider.dart';
 
 class VerificationPage extends StatefulWidget {
@@ -87,7 +88,7 @@ class _VerificationPageState extends State<VerificationPage> {
   void dispose() {
     _token = null;
 
-    if (_busy) {
+    if (_busy && _auth?.isSignedIn == false && _auth?.isBootstrapping == false) {
       _auth?.cancelAuthentication(notify: false);
     }
 
@@ -170,7 +171,12 @@ class _VerificationPageState extends State<VerificationPage> {
     });
   }
 
-  void _signIn() {
+  void _continue() {
+    if (_auth!.isSignedIn) {
+      context.go('/profile/account');
+      return;
+    }
+
     _auth!.cancelAuthentication();
     context.go('/login');
   }
@@ -178,14 +184,19 @@ class _VerificationPageState extends State<VerificationPage> {
   Widget _buildDeliveryForm(AuthProvider auth, int remaining, int retry) {
     final theme = Theme.of(context);
     final needsEmail = _needsEmail;
+    final requiresVerification = auth.errorCode == 'EMAIL_VERIFICATION_REQUIRED';
     final blocked = _busy || remaining > 0 || retry > 0;
     final seconds = remaining > retry ? remaining : retry;
     final actionLabel = switch (seconds) {
       _ when _busy => 'Requesting link…',
       > 0 => 'Resend in ${seconds}s',
-      _ => needsEmail ? 'Send verification link' : 'Resend email',
+      _ => needsEmail || requiresVerification ? 'Send verification link' : 'Resend email',
     };
-    final heading = needsEmail ? 'Request a new link' : 'Check your email';
+    final heading = switch (needsEmail) {
+      true => 'Request a new link',
+      false when requiresVerification => 'Verify your email',
+      false => 'Check your email',
+    };
     const guidance = 'Enter your email to get a verification link.';
 
     return Column(
@@ -220,12 +231,12 @@ class _VerificationPageState extends State<VerificationPage> {
           Text.rich(
             TextSpan(
               children: [
-                const TextSpan(text: 'Open the link sent to '),
+                TextSpan(text: requiresVerification ? 'Request a verification link for ' : 'Open the link sent to '),
                 TextSpan(
                   text: _recipient!,
                   style: TextStyle(fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface),
                 ),
-                const TextSpan(text: '. Check your spam folder if it hasn’t arrived.'),
+                TextSpan(text: requiresVerification ? '.' : '. Check your spam folder if it hasn’t arrived.'),
               ],
             ),
             style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
@@ -261,8 +272,8 @@ class _VerificationPageState extends State<VerificationPage> {
         ),
         const SizedBox(height: Spacing.sm),
         OutlinedButton(
-          onPressed: _signIn,
-          child: const Text('Back to sign in'),
+          onPressed: _continue,
+          child: Text(auth.isSignedIn ? 'Back to account' : 'Back to sign in'),
         ),
         if (auth.hasOfflineAccount) ...[
           const SizedBox(height: Spacing.sm),
@@ -281,6 +292,13 @@ class _VerificationPageState extends State<VerificationPage> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
+
+    if (auth.isBootstrapping) {
+      return const Scaffold(
+        body: Center(child: AppCircularProgressIndicator(semanticsLabel: 'Restoring your session')),
+      );
+    }
+
     final remaining = _secondsUntil(auth.resendAt);
     final retry = _secondsUntil(auth.retryAt);
     final hasVerificationToken = widget.isLink && !_verified && !_invalidLink && !_wrongServer;
@@ -289,7 +307,7 @@ class _VerificationPageState extends State<VerificationPage> {
 
     if (_verified) {
       heading = 'Email verified';
-      subtitle = 'You can now sign in to Papyrus.';
+      subtitle = auth.isSignedIn ? 'You can return to Account settings.' : 'You can now sign in to Papyrus.';
     } else if (hasVerificationToken) {
       heading = _verificationFailed && !_busy ? 'Verification failed' : 'Verifying your email';
       subtitle = _verificationFailed && !_busy ? 'Please try again.' : 'Please wait…';
@@ -344,16 +362,20 @@ class _VerificationPageState extends State<VerificationPage> {
               if (hasVerificationToken)
                 OutlinedButton(
                   style: OutlinedButton.styleFrom(minimumSize: buttonSize),
-                  onPressed: _signIn,
-                  child: const Text('Back to sign in'),
+                  onPressed: _continue,
+                  child: Text(auth.isSignedIn ? 'Back to account' : 'Back to sign in'),
                 )
               else
                 FilledButton(
                   style: FilledButton.styleFrom(minimumSize: buttonSize),
-                  onPressed: _signIn,
-                  child: Text(_verified ? 'Sign in' : 'Back to sign in'),
+                  onPressed: _continue,
+                  child: Text(switch (auth.isSignedIn) {
+                    true => 'Back to account',
+                    false when _verified => 'Sign in',
+                    false => 'Back to sign in',
+                  }),
                 ),
-              if (!_invalidLink) ...[
+              if (!_invalidLink && !auth.isSignedIn) ...[
                 const SizedBox(height: Spacing.sm),
                 OutlinedButton(onPressed: () => navigateToOffline(context), child: const Text('Continue offline')),
               ],

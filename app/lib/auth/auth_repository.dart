@@ -118,8 +118,8 @@ class AuthRepository {
 
       await _save(tokens, generation);
       return tokens;
-    } catch (error) {
-      if (generation == _tokenGeneration) {
+    } on AuthApiException catch (error) {
+      if (generation == _tokenGeneration && (error.statusCode == 401 || error.statusCode == 403)) {
         await _clearRejectedCredentials(error);
       }
 
@@ -226,11 +226,6 @@ class AuthRepository {
     if (accessToken != null) {
       await apiClient.logout(accessToken);
     }
-  }
-
-  Future<PapyrusUser> currentUser() async {
-    final accessToken = await _requireAccessToken();
-    return apiClient.currentUser(accessToken);
   }
 
   Future<PapyrusUser> updateCurrentUser({String? displayName, String? avatarUrl}) async {
@@ -343,21 +338,6 @@ class AuthRepository {
   }
 
   Future<void> _save(AuthTokens tokens, int generation) async {
-    if (!tokens.user.emailVerified) {
-      try {
-        await apiClient.logout(tokens.accessToken);
-      } catch (_) {
-        // The rejected credentials are never persisted.
-      }
-
-      throw AuthApiException(
-        statusCode: 403,
-        code: 'EMAIL_VERIFICATION_REQUIRED',
-        message: 'Verify your email address before signing in.',
-        pendingVerification: PendingVerification(email: tokens.user.email, resendAfter: 0),
-      );
-    }
-
     if (tokens.accessToken.isEmpty ||
         tokens.refreshToken.isEmpty ||
         tokens.user.userId.isEmpty ||
@@ -392,7 +372,8 @@ class AuthRepository {
         return await action(tokens.accessToken);
       }
     } on AuthApiException catch (error) {
-      if (generation == _tokenGeneration && error.code == 'EMAIL_VERIFICATION_REQUIRED') {
+      if (generation == _tokenGeneration &&
+          (error.code == 'EMAIL_VERIFICATION_REQUIRED' || error.code == 'ACCOUNT_DISABLED')) {
         await _clearRejectedCredentials(error);
       }
 
