@@ -11,6 +11,7 @@ import 'package:papyrus/auth/auth_repository.dart';
 import 'package:papyrus/auth/papyrus_api_config.dart';
 import 'package:papyrus/auth/token_store.dart';
 import 'package:papyrus/pages/login_page.dart';
+import 'package:papyrus/pages/auth/verification_page.dart';
 import 'package:papyrus/pages/auth/oauth_callback_page.dart';
 import 'package:papyrus/themes/app_theme.dart';
 import 'package:papyrus/providers/auth_provider.dart';
@@ -83,6 +84,7 @@ void main() {
   var failSchedule = false;
   var clockAhead = false;
   var rejectRecovery = false;
+  var needsVerification = false;
 
   Future<void> setup({bool signedIn = true, bool connected = false}) async {
     SharedPreferences.setMockInitialValues({});
@@ -115,6 +117,23 @@ void main() {
             }),
             403,
           );
+        }
+
+        if (request.url.path.endsWith('/cancel') && needsVerification) {
+          return http.Response(
+            jsonEncode({
+              'error': {
+                'code': 'EMAIL_VERIFICATION_REQUIRED',
+                'message': 'Verify your email address.',
+                'details': {'email': 'reader@example.com', 'resend_after': 0},
+              },
+            }),
+            403,
+          );
+        }
+
+        if (request.url.path.endsWith('/resend-verification')) {
+          return http.Response(jsonEncode({'message': 'Link requested', 'resend_after': 60}), 200);
         }
 
         if (request.url.path.endsWith('/cancel') && rejectRecovery) {
@@ -201,6 +220,7 @@ void main() {
           name: 'LIBRARY',
           builder: (_, _) => const Scaffold(body: Text('Your library')),
         ),
+        GoRoute(path: '/verification', builder: (_, _) => const VerificationPage()),
         GoRoute(path: '/login', builder: (_, _) => const LoginPage()),
       ],
     );
@@ -236,6 +256,7 @@ void main() {
     failSchedule = false;
     clockAhead = false;
     rejectRecovery = false;
+    needsVerification = false;
   });
 
   for (final desktop in [false, true]) {
@@ -358,6 +379,37 @@ void main() {
     expect(storage.value, 'restored-refresh');
     expect(find.byType(LoginPage), findsNothing);
     expect(requests.where((request) => request.url.path.endsWith('/cancel')), hasLength(1));
+  });
+
+  testWidgets('keeping an unverified account offers a verification link before retrying recovery', (tester) async {
+    pending = true;
+    needsVerification = true;
+    await setup(signedIn: false);
+    await showPage(tester, login: true);
+    await tester.enterText(find.byType(TextFormField).first, 'reader@example.com');
+    await tester.enterText(find.byType(TextFormField).last, 'current-password');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Keep account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Verify your email'), findsOneWidget);
+    expect(auth.pendingVerification?.email, 'reader@example.com');
+    await tester.tap(find.text('Send verification link'));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(requests.last.body), {'email': 'reader@example.com'});
+    expect(auth.isSignedIn, isFalse);
+    needsVerification = false;
+    await tester.tap(find.text('Back to sign in'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).first, 'reader@example.com');
+    await tester.enterText(find.byType(TextFormField).last, 'current-password');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(requests.where((request) => request.url.path.endsWith('/cancel')), hasLength(1));
+    await tester.tap(find.text('Keep account'));
+    await tester.pumpAndSettle();
+    expect(auth.isSignedIn, isTrue);
+    expect(find.text('Your library'), findsOneWidget);
   });
 
   testWidgets('Google sign-in callback offers recovery and leaves it pending on dismissal', (tester) async {

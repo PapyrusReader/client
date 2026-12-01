@@ -90,6 +90,7 @@ class AuthProvider extends ChangeNotifier {
   bool canAdminister(SyncSettingsProvider settings) =>
       isSignedIn &&
       !isOfflineMode &&
+      _user!.emailVerified &&
       _user!.isAdmin &&
       _profileKey == settings.activeProfileKey &&
       serverKey == settings.activeApiConfig.apiBaseUri.toString();
@@ -378,6 +379,26 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> checkEmailVerification() async {
+    final user = _user;
+    final operation = _operation;
+
+    if (!isSignedIn || user == null || user.emailVerified) {
+      return;
+    }
+
+    try {
+      final profile = await withFreshAccessToken(_repository.apiClient.currentUser);
+
+      if (operation == _operation && identical(_user, user) && profile.userId == user.userId && profile.emailVerified) {
+        _user = profile;
+        notifyListeners();
+      }
+    } on Exception {
+      // Keep the last known verification status while the server is unreachable.
+    }
+  }
+
   Future<Uint8List> downloadProfilePhoto(String avatarUrl) => _repository.downloadProfilePhoto(avatarUrl);
 
   Future<bool> _saveGuestProfile(String displayName, Uint8List? photoBytes) async {
@@ -465,11 +486,26 @@ class AuthProvider extends ChangeNotifier {
       throw const AuthApiException(statusCode: 403, message: 'The active account has changed.');
     }
 
-    final tokens = await repository.recoverAccount(
-      authorization,
-      clientType: _clientType,
-      deviceLabel: _deviceLabel,
-    );
+    final AuthTokens tokens;
+
+    try {
+      tokens = await repository.recoverAccount(
+        authorization,
+        clientType: _clientType,
+        deviceLabel: _deviceLabel,
+      );
+    } on AuthApiException catch (error) {
+      if (!identical(_repository, repository) || operation != _operation) {
+        return false;
+      }
+
+      if (error.pendingVerification == null) {
+        rethrow;
+      }
+
+      _acceptVerification(error);
+      return false;
+    }
 
     if (!identical(_repository, repository) || operation != _operation) {
       return false;
@@ -514,7 +550,10 @@ class AuthProvider extends ChangeNotifier {
       final delivery = await _repository.resendVerification(email);
 
       if (operation == _operation) {
-        _pendingVerification = PendingVerification(email: email, resendAfter: delivery.resendAfter);
+        if (!isSignedIn) {
+          _pendingVerification = PendingVerification(email: email, resendAfter: delivery.resendAfter);
+        }
+
         _resendAt = DateTime.now().add(Duration(seconds: delivery.resendAfter));
       }
 
@@ -540,7 +579,8 @@ class AuthProvider extends ChangeNotifier {
       if (operation == _operation &&
           identical(repository, _repository) &&
           error is AuthApiException &&
-          error.statusCode == 401) {
+          (error.statusCode == 401 ||
+              (error.statusCode == 403 && repository.tokenStore.accessToken == null && _pendingVerification == null))) {
         _user = null;
         _error = _messageFor(error);
         _setStatus(AuthStatus.signedOut);
@@ -588,10 +628,6 @@ class AuthProvider extends ChangeNotifier {
         return false;
       }
 
-      if (!tokens.user.emailVerified) {
-        throw const FormatException('Expected verified sign-in');
-      }
-
       await _prefs.setBool(_keyOfflineMode, false);
 
       if (operation != _operation) {
@@ -622,7 +658,6 @@ class AuthProvider extends ChangeNotifier {
 
   Future<String?> _runMessageAction(Future<String> Function() action) async {
     final operation = _operation;
-    final previousStatus = _status;
     _error = null;
     _errorCode = null;
 
@@ -633,12 +668,12 @@ class AuthProvider extends ChangeNotifier {
         return null;
       }
 
-      _setStatus(_user == null ? AuthStatus.signedOut : previousStatus);
+      _setStatus(_user == null && !isBootstrapping ? AuthStatus.signedOut : _status);
       return message;
     } catch (error) {
       if (operation == _operation) {
         _recordError(error);
-        _setStatus(_user == null ? AuthStatus.authError : previousStatus);
+        _setStatus(_user == null && !isBootstrapping ? AuthStatus.authError : _status);
       }
 
       return null;

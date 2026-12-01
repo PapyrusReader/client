@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -11,6 +12,7 @@ import 'package:papyrus/themes/app_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../auth/pending_verification_test.dart' as http_auth;
 import '../providers/auth_provider_test.dart' show FakeAuthRepository;
 import '../helpers/support_file_picker.dart';
 
@@ -59,6 +61,70 @@ PapyrusUser _user(String name, {String? avatarUrl}) => PapyrusUser(
 );
 
 void main() {
+  testWidgets('verification from account settings keeps the session and reflects the confirmed address', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    var verified = false;
+    var requests = 0;
+    final repository = http_auth.repository((request) async {
+      if (request.url.path.endsWith('/users/me')) {
+        return http_auth.response(http_auth.tokens(verified: verified)['user']!);
+      }
+
+      if (request.url.path.endsWith('/resend-verification')) {
+        expect(jsonDecode(request.body), {'email': 'alice@example.com'});
+        requests++;
+        return http_auth.response({'message': 'Link requested', 'resend_after': 60});
+      }
+
+      expect(request.url.path.endsWith('/login'), isTrue);
+      return http_auth.response(http_auth.tokens(verified: false));
+    });
+
+    final auth = AuthProvider(await SharedPreferences.getInstance(), repository: repository, bootstrapOnCreate: false);
+    addTearDown(auth.dispose);
+    await auth.login(email: 'alice@example.com', password: 'password');
+
+    final app = ChangeNotifierProvider.value(
+      value: auth,
+      child: const MaterialApp(
+        home: Scaffold(body: SingleChildScrollView(child: AccountSettingsSection())),
+      ),
+    );
+
+    await tester.pumpWidget(app);
+    await tester.pumpAndSettle();
+    expect(find.text('Email · Unverified'), findsOneWidget);
+    final address = find.text('alice@example.com');
+    final send = find.widgetWithText(TextButton, 'Send verification link');
+    expect(tester.getTopLeft(send).dx, greaterThan(tester.getTopRight(address).dx));
+    tester.view.physicalSize = const Size(320, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(send).dy, greaterThanOrEqualTo(tester.getBottomLeft(address).dy));
+    expect(tester.getTopLeft(find.text('Send verification link')).dx, tester.getTopLeft(address).dx);
+    expect(tester.getSize(send).height, greaterThanOrEqualTo(48));
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(requests, 1);
+    expect(send, findsNothing);
+    expect(find.text('Check your inbox for the verification link.'), findsOneWidget);
+    expect(auth.pendingVerification, isNull);
+    expect(auth.isSignedIn, isTrue);
+    verified = true;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(app);
+    await tester.pumpAndSettle();
+    expect(auth.user!.emailVerified, isTrue);
+    expect(find.text('Email · Unverified'), findsNothing);
+    expect(send, findsNothing);
+  });
+
   for (final guest in [false, true]) {
     for (final width in [320.0, 390.0, 1280.0]) {
       for (final scale in [1.0, 2.0]) {
