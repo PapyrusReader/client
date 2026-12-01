@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from papyrus.api.deps import CurrentUserId, RevocableAuthSession
+from papyrus.api.deps import CurrentUserId, RevocableAuthSession, VerifiedAuthSession
 from papyrus.config import get_settings
 from papyrus.core.database import get_db
 from papyrus.core.rate_limit import limiter
@@ -40,7 +40,7 @@ router = APIRouter(
     responses={
         400: {"model": Error, "description": "Invalid request or VERIFICATION_TOKEN_INVALID."},
         401: {"model": Error, "description": "Invalid, expired or revoked credentials."},
-        403: {"model": Error, "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."},
+        403: {"model": Error, "description": "Account disabled or access to the requested action denied."},
         429: {"model": Error, "description": "RATE_LIMIT_EXCEEDED with Retry-After and details.retry_after seconds."},
         503: {
             "model": Error,
@@ -113,7 +113,7 @@ async def login_user(
     payload: LoginRequest,
     db: DBSession,
 ) -> AuthTokens:
-    """Authenticate a user with email and password credentials."""
+    """Sign in with a valid password even when the primary email is awaiting verification."""
     result = await auth_service.login_user(db, payload, request.headers.get("user-agent"))
     return await _auth_tokens_response(db, result)
 
@@ -165,6 +165,12 @@ async def google_oauth_callback(
     "/exchange-code",
     response_model=AuthTokens,
     summary="Exchange an OAuth browser code for Papyrus tokens",
+    responses={
+        403: {
+            "model": Error,
+            "description": "Account disabled or EMAIL_VERIFICATION_REQUIRED with email and resend_after.",
+        },
+    },
 )
 @limiter.limit(_auth_rate_limit)
 async def exchange_code(
@@ -233,12 +239,12 @@ async def logout_all(
 )
 async def start_google_link(
     request: OAuthStartRequest,
-    user_id: CurrentUserId,
+    auth_session: VerifiedAuthSession,
     http_request: Request,
 ) -> AuthorizationUrlResponse:
     """Return the Google authorization URL for linking an account."""
     authorization_url = await auth_service.build_google_link_authorization_url(
-        user_id=user_id,
+        user_id=auth_session.user_id,
         redirect_uri=request.redirect_uri,
         callback_uri=_public_callback_url(http_request, "google_oauth_callback"),
     )
@@ -253,11 +259,11 @@ async def start_google_link(
 )
 async def complete_google_link(
     request: OAuthLinkCompleteRequest,
-    user_id: CurrentUserId,
+    auth_session: VerifiedAuthSession,
     db: DBSession,
 ) -> User:
     """Consume a one-time code and link the Google identity to the authenticated user."""
-    user = await auth_service.complete_google_link(db, user_id, request.code)
+    user = await auth_service.complete_google_link(db, auth_session.user_id, request.code)
     return await user_response(db, user)
 
 

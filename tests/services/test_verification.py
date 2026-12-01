@@ -46,23 +46,20 @@ async def register(session, address="reader@example.com"):
     return await session.scalar(select(User).where(User.primary_email == address))
 
 
-async def test_pending_denial_and_explicit_verification(test_session_maker):
+async def test_password_sign_in_and_explicit_verification(test_session_maker):
     async with test_session_maker() as session:
         user = await register(session)
         assert await session.scalar(select(AuthSession)) is None
 
-        with pytest.raises(VerificationRequiredError) as denied:
-            await auth.login_user(session, LoginRequest(email=user.primary_email, password="SecureP@ss123"), None)
-
-        assert denied.value.details == {"email": user.primary_email, "resend_after": 60}
+        login = await auth.login_user(session, LoginRequest(email=user.primary_email, password="SecureP@ss123"), None)
+        assert not login.user.email_verified
         job = await session.scalar(select(VerificationDelivery))
         token = await session.get(EmailActionToken, job.token_id)
         assert token.email == user.primary_email
         assert token.token_hash == hash_opaque_token(job.token)
         assert 86395 <= (token.expires_at - datetime.now(UTC)).total_seconds() <= 86400
         await auth.verify_email_token(session, job.token)
-        assert await session.scalar(select(AuthSession)) is None
-        result = await auth.login_user(session, LoginRequest(email=user.primary_email, password="SecureP@ss123"), None)
+        result = await auth.refresh_tokens(session, RefreshTokenRequest(refresh_token=login.refresh_token))
         assert result.user.email_verified
         assert result.user.email_verification_source == "papyrus_email"
         assert await session.scalar(select(VerificationDelivery)) is None
@@ -286,20 +283,18 @@ async def test_google_missing_email_and_delivery_outage(test_session_maker, monk
             assert "code" in query
 
 
-async def test_legacy_refresh_revocation_commits_and_rotation_serializes(test_session_maker, auth_user):
+async def test_unverified_session_rotates_refresh_token(test_session_maker, auth_user):
     async with test_session_maker() as session:
         user = await session.scalar(select(User))
         user.email_verified_at = None
         user.email_verification_source = None
         await session.commit()
 
-        with pytest.raises(VerificationRequiredError):
-            await auth.refresh_tokens(session, RefreshTokenRequest(refresh_token=auth_user["refresh_token"]))
+        refreshed = await auth.refresh_tokens(session, RefreshTokenRequest(refresh_token=auth_user["refresh_token"]))
+        assert not refreshed.user.email_verified
+        assert refreshed.refresh_token != auth_user["refresh_token"]
 
     async with test_session_maker() as session:
-        stored = await session.scalar(select(AuthSession))
-        assert stored.revoked_at is not None
-
         with pytest.raises(AppError) as retry:
             await auth.refresh_tokens(session, RefreshTokenRequest(refresh_token=auth_user["refresh_token"]))
 

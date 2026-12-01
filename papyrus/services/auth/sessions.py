@@ -153,12 +153,6 @@ async def refresh_tokens(
     if user.disabled_at is not None or user.deletion_due_at is not None:
         raise ForbiddenError("User account is disabled")
 
-    if not user.email_verified:
-        error = await verification_required(session, user)
-        await _revoke_user_sessions(session, user.user_id)
-        await session.commit()
-        raise error
-
     new_refresh_token = generate_opaque_token()
     auth_session.refresh_token_hash = hash_opaque_token(new_refresh_token)
     auth_session.expires_at = _now() + timedelta(days=get_settings().refresh_token_expire_days)
