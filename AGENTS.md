@@ -75,6 +75,10 @@ Follow `docs/implementation/github-workflow.rst` for synchronization and local
 agent claims. Work from scoped Ready issues, honor dependencies, and link the
 owning issue and requirement IDs in PRs targeting `development`.
 
+Use the [shared Papyrus PR template](https://github.com/PapyrusReader/.github/blob/master/PULL_REQUEST_TEMPLATE.md) when creating PRs in any
+Papyrus repository, including through the CLI or API. Fill in its three sections
+in order and keep the instructions out of the submitted body.
+
 Project skills live in `.agents/skills`:
 
 - `papyrus-client`: client implementation and platform verification.
