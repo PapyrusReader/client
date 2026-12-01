@@ -84,17 +84,13 @@ Live sync and provider tests need explicit service configuration.
 
 ## Pull requests
 
-Use the pull request template and target `development`. Include:
+Target `development` and use the [shared Papyrus PR template](https://github.com/PapyrusReader/.github/blob/master/PULL_REQUEST_TEMPLATE.md).
+Link the owning issue through GitHub when the change completes it. For partial
+work, reference the issue. Include relevant compatibility or migration
+details and companion PRs in Summary, and remaining acceptance limits in Verification.
 
-- The owning issue and covered requirement IDs.
-- The concrete behavior before and after the change.
-- Validation results and relevant screenshots or recordings.
-- Compatibility, migration, and remaining acceptance limitations.
-- Links to prerequisite or companion PRs in other repositories.
-
-Use `Closes #NUMBER` only when the change completes that issue. Otherwise use
-`Refs #NUMBER` and describe the remaining work. Draft PRs are useful for early
-review. Move the task to In review when the PR and validation evidence are ready.
+Draft PRs are useful for early review. Move the task to In review when the PR
+and validation evidence are ready.
 
 Address review findings and required checks before merge. A PR's existence does
 not make a requirement implemented or verified. After merge, record acceptance
