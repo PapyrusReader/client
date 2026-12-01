@@ -21,16 +21,15 @@ These are product commitments, not a list of released capabilities. See
    - Password must meet minimum security requirements (8+ characters, mixed case, number)
    - Email verification is sent upon registration
    - Account remains pending verification until the address is verified
-   - Registration does not issue an authenticated application session before verification
+   - Registration and password sign-in are separate steps
    - Verification links are single-use, expire after 24 hours, and can be resent with rate limiting
    - Guest use remains available without verification and keeps its own separate library
 
    **Implementation:** The server returns pending-verification details without
    session tokens. The client shows verification guidance and keeps the guest
-   library separate. After verifying the email address, the user signs in.
+   library separate. The user can sign in and verify their address later.
 
-   Email ownership is required because the address identifies the account and
-   supports recovery. See `OWASP authentication guidance
+   Verification confirms ownership of the address used for account recovery. See `OWASP authentication guidance
    <https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html>`_.
 
 .. fr:: Email/password login
@@ -44,15 +43,14 @@ These are product commitments, not a list of released capabilities. See
    **Acceptance criteria:**
 
    - System validates credentials against stored hash
-   - Email verification is required before sign-in
-   - Unverified users can request a new verification email without receiving library access
+   - Active accounts can sign in with a valid password while email verification is pending
+   - Account settings identifies an unverified address and offers to send a verification link
    - Failed attempts are rate-limited (max 5 per minute)
    - Successful login creates a secure session token
    - User is redirected to their library after login
 
-   **Implementation:** The server requires verification of the current primary
-   email before issuing or refreshing a session. The client routes unverified
-   users to verification guidance without installing an authenticated session.
+   **Implementation:** Password sign-in and session refresh return the current
+   verification status, including after a password reset.
 
 .. fr:: OAuth login (Google)
    :id: FR-1_3
@@ -204,7 +202,8 @@ Authentication implementation tasks
    **Acceptance criteria:**
 
    - Registration creates a pending account and dispatches verification without granting application access
-   - Unverified email/password and non-authoritative Google addresses cannot obtain or refresh application access
+   - Password sessions can access the library while email verification is pending
+   - Non-authoritative Google addresses require Papyrus verification for Google sign-in
    - Verification, resend, expiration, and retry behavior match the approved contract
    - Verified Google identities follow the documented authority rules
    - Tests cover successful sign-in, rejected access, expired/reused verification, and existing verified accounts
@@ -231,7 +230,7 @@ Authentication implementation tasks
 
    - Pending registration leads to verification guidance rather than the library
    - Resend, expired-link, invalid-link, Google verification, and retry states are actionable
-   - No authenticated session or signed-in library is installed before verification succeeds
+   - A password session opens the library and exposes pending email verification in Account settings
    - Guest data remains separate during registration, verification, sign-in, cancellation, and sign-out
    - Verified users can complete sign-in using the existing supported platform callbacks
    - Widget and persistence regressions cover success, errors, cancellation, and profile isolation

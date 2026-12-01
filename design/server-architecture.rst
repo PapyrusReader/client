@@ -105,13 +105,14 @@ failures, with row locks coordinating multiple workers. Local device libraries
 and external provider files remain outside this cleanup. Previously issued
 PowerSync tokens remain usable until expiry and cannot be renewed.
 
-Verification before sign-in
-----------------------------
+Email verification
+------------------
 
 Registration creates a pending account and queues verification mail without
-issuing an application session. Login, refresh and authenticated API access require
-verification of the account's current primary email. Verification consumes a
-single-use email-bound token; the client then signs in separately. Google sign-in
+issuing an application session. Active accounts can sign in with their password,
+refresh their session and access their library while verification is pending.
+Account settings shows the email status and offers to send a verification link.
+Following the single-use link confirms the address. Google sign-in
 uses provider authority for eligible Gmail/Workspace identities and Papyrus email
 verification for other addresses. Guest data stays separate throughout these flows.
 
