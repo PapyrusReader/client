@@ -5201,7 +5201,7 @@
             "type": "string"
           },
           "message": {
-            "default": "Check your email to verify your account, then sign in.",
+            "default": "Account created. You can sign in now and verify your email later.",
             "title": "Message",
             "type": "string"
           },
@@ -8348,7 +8348,7 @@
       "url": "https://www.gnu.org/licenses/agpl-3.0.html"
     },
     "title": "Papyrus Server API",
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -10225,7 +10225,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or EMAIL_VERIFICATION_REQUIRED with email and resend_after."
           },
           "422": {
             "content": {
@@ -10317,7 +10317,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "422": {
             "content": {
@@ -10407,7 +10407,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "429": {
             "content": {
@@ -10489,7 +10489,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "422": {
             "content": {
@@ -10586,7 +10586,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "422": {
             "content": {
@@ -10632,7 +10632,7 @@
     },
     "/v1/auth/login": {
       "post": {
-        "description": "Authenticate a user with email and password credentials.",
+        "description": "Sign in with a valid password even when the primary email is awaiting verification.",
         "operationId": "login_user_v1_auth_login_post",
         "requestBody": {
           "content": {
@@ -10683,7 +10683,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "422": {
             "content": {
@@ -10775,7 +10775,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "422": {
             "content": {
@@ -10855,7 +10855,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "429": {
             "content": {
@@ -10980,7 +10980,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "422": {
             "content": {
@@ -11073,7 +11073,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "422": {
             "content": {
@@ -11155,7 +11155,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "429": {
             "content": {
@@ -11242,7 +11242,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "422": {
             "content": {
@@ -11334,7 +11334,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "422": {
             "content": {
@@ -11426,7 +11426,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "422": {
             "content": {
@@ -11518,7 +11518,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "422": {
             "content": {
@@ -11610,7 +11610,7 @@
                 }
               }
             },
-            "description": "EMAIL_VERIFICATION_REQUIRED includes email and resend_after seconds."
+            "description": "Account disabled or access to the requested action denied."
           },
           "422": {
             "content": {

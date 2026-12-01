@@ -17,8 +17,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: PapyrusReader/server
-          # Includes the admin user directory and account roles.
-          ref: d26f4297b74e11794be06170587a8dba711767fe
+          # Includes password sign-in while email verification is pending.
+          ref: 1db3206b1c84e44966e5ee708f2900bcdb2b94b4
           path: .server
       - uses: astral-sh/setup-uv@v6
         with:

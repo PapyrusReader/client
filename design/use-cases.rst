@@ -59,7 +59,7 @@ Use case notation
    5. System creates an account pending verification without an authenticated application session
    6. System sends verification email
    7. User clicks verification link
-   8. System verifies the address and permits sign-in
+   8. System records that the address is verified
    9. User is redirected to login screen
 
    **Alternative flows:**
@@ -103,13 +103,13 @@ Use case notation
    **Preconditions:**
 
    - User has registered account
-   - Account is verified and active
+   - Account is active
 
    **Main flow:**
 
    1. User navigates to login screen
    2. User enters email and password
-   3. System validates credentials, email verification, and account state
+   3. System validates credentials and account state
    4. System creates session token
    5. User is redirected to library
 
@@ -125,10 +125,8 @@ Use case notation
 
    *A2: Account not verified*
 
-   - At step 3, if account not verified:
-
-     - System refuses sign-in without issuing a library-access session
-     - System prompts to resend verification email
+   - The user signs in and opens their library as usual.
+   - Account settings shows the unverified address and offers to send a verification link.
 
    *A3: Account disabled*
 
