@@ -198,11 +198,11 @@ async def deliver_pending_verifications(session: AsyncSession) -> int:
         try:
             html = email.render_email_html(
                 subject=subject,
-                preheader="Verify your email address to sign in to Papyrus.",
+                preheader="Confirm that this email address belongs to you.",
                 category="ACCOUNT SECURITY",
                 heading="Verify your email address",
                 greeting="Hello,",
-                summary="Verify your email address to sign in to Papyrus.",
+                summary="Confirm that this email address belongs to you.",
                 guidance="This link expires 24 hours after it was requested and can only be used once.",
                 security_note="If you didn't request this email, you can ignore it.",
                 action_label="Verify email",

@@ -57,10 +57,6 @@ async def _create_session_for_user(
     device_label: str | None,
     user_agent: str | None,
 ) -> AuthResult:
-    from papyrus.services.auth.verification import require_verified
-
-    await require_verified(session, user)
-
     if user.disabled_at is not None or user.deletion_due_at is not None:
         raise ForbiddenError("User account is disabled")
 

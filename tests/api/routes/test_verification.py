@@ -19,25 +19,26 @@ def mail_configuration(monkeypatch):
     monkeypatch.setattr(settings, "app_public_base_url", "https://app.example.test")
 
 
-@pytest.mark.parametrize(
-    "path,method,body",
-    [
-        ("/v1/users/me", "get", None),
-        ("/v1/auth/powersync-token", "post", None),
-        ("/v1/sync/powersync-upload", "post", {"batch": []}),
-        ("/v1/media/00000000-0000-4000-8000-000000000001", "get", None),
-    ],
-)
-async def test_legacy_jwt_cannot_access_application(client, auth_user, auth_headers, db_session, path, method, body):
+async def test_unverified_session_can_access_its_library(client, auth_user, auth_headers, db_session):
     user = await db_session.get(User, UUID(auth_user["user_id"]))
     user.email_verified_at = None
     user.email_verification_source = None
     await db_session.commit()
-    response = await client.request(method, path, headers=auth_headers, json=body)
-    assert response.status_code == 403, response.text
-    assert response.json()["error"]["code"] == "EMAIL_VERIFICATION_REQUIRED"
-    assert response.headers["cache-control"] == "no-store"
-    assert "access_token" not in response.text
+    profile = await client.get("/v1/users/me", headers=auth_headers)
+    assert profile.status_code == 200
+    assert profile.json()["email_verified"] is False
+    upload = await client.post("/v1/sync/powersync-upload", headers=auth_headers, json={"batch": []})
+    assert upload.status_code == 200, upload.text
+
+    link = await client.post(
+        "/v1/auth/link/google/start",
+        headers=auth_headers,
+        json={"redirect_uri": "papyrus://auth/callback"},
+    )
+
+    assert link.status_code == 403
+    assert link.json()["error"]["code"] == "FORBIDDEN"
+    assert (await client.get("/v1/users/me", headers=auth_headers)).status_code == 200
 
 
 async def test_logout_remains_available_for_unverified_session(client, auth_user, auth_headers, db_session):

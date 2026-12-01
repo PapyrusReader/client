@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from papyrus.core.database import get_db
+from papyrus.core.exceptions import ForbiddenError
 from papyrus.core.security import decode_token
 from papyrus.models import AuthSession, User
 
@@ -103,22 +104,22 @@ async def get_revocable_auth_session(
     return auth_session
 
 
-async def get_current_auth_session(
-    auth_session: Annotated[AuthSession, Depends(get_revocable_auth_session)],
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> AuthSession:
-    from papyrus.services.auth.verification import require_verified
+RevocableAuthSession = Annotated[AuthSession, Depends(get_revocable_auth_session)]
 
-    await require_verified(db, auth_session.user)
+
+async def get_verified_auth_session(auth_session: RevocableAuthSession) -> AuthSession:
+    if not auth_session.user.email_verified:
+        raise ForbiddenError("Verify your email address in Account settings to use this feature")
+
     return auth_session
 
 
-RevocableAuthSession = Annotated[AuthSession, Depends(get_revocable_auth_session)]
+VerifiedAuthSession = Annotated[AuthSession, Depends(get_verified_auth_session)]
 
 
 async def get_current_user_id(
     request: Request,
-    auth_session: Annotated[AuthSession, Depends(get_current_auth_session)],
+    auth_session: RevocableAuthSession,
 ) -> UUID:
     """Extract the current user ID from the validated session."""
     request.state.authenticated_user_id = auth_session.user_id
@@ -126,7 +127,7 @@ async def get_current_user_id(
 
 
 async def get_current_session_id(
-    auth_session: Annotated[AuthSession, Depends(get_current_auth_session)],
+    auth_session: RevocableAuthSession,
 ) -> UUID:
     """Extract the current session ID from the validated session."""
     return auth_session.session_id

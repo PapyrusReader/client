@@ -121,7 +121,7 @@ async def test_register_user_returns_pending_verification(client: AsyncClient):
     assert data == {
         "status": "verification_required",
         "email": "test@example.com",
-        "message": "Check your email to verify your account, then sign in.",
+        "message": "Account created. You can sign in now and verify your email later.",
         "resend_after": 60,
     }
     assert response.headers["cache-control"] == "no-store"
@@ -284,7 +284,7 @@ async def test_login_is_rate_limited(client: AsyncClient):
         for _ in range(6)
     ]
 
-    assert [response.status_code for response in responses[:5]] == [403] * 5
+    assert [response.status_code for response in responses[:5]] == [200] * 5
     assert responses[5].status_code == 429
 
 
@@ -846,10 +846,12 @@ async def test_forgot_password_send_failure_returns_service_unavailable(
     assert response.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
 
 
-async def test_reset_password(client: AsyncClient, db_session: AsyncSession):
-    """Test password reset endpoint."""
+async def test_reset_password_for_unverified_account(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    configured_powersync: bytes,
+):
     user = User(display_name="Resettable User", primary_email="reset@example.com")
-    record_verification(user, "papyrus_email")
     db_session.add(user)
     await db_session.flush()
     plain_token = generate_opaque_token()
@@ -885,6 +887,10 @@ async def test_reset_password(client: AsyncClient, db_session: AsyncSession):
     )
 
     assert login_response.status_code == 200
+    tokens = login_response.json()
+    assert tokens["user"]["email_verified"] is False
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    assert (await client.post("/v1/auth/powersync-token", headers=headers)).status_code == 200
 
 
 async def test_reset_password_revokes_existing_access_token(

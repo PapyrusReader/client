@@ -27,7 +27,7 @@ class RegisterRequest(BaseModel):
 class PendingVerificationResponse(BaseModel):
     status: Literal["verification_required"] = "verification_required"
     email: EmailStr
-    message: str = "Check your email to verify your account, then sign in."
+    message: str = "Account created. You can sign in now and verify your email later."
     resend_after: int = Field(default=60, ge=0)
 
 

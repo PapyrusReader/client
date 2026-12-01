@@ -7,13 +7,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 
-from papyrus.api.deps import get_current_access_token_payload, get_current_auth_session
+from papyrus.api.deps import RevocableAuthSession, get_current_access_token_payload
 from papyrus.config import get_settings
 from papyrus.core.dev_pages import render_dev_page
-from papyrus.models import AuthSession
 
 router = APIRouter(tags=["Dev"])
-CurrentAuthSession = Annotated[AuthSession, Depends(get_current_auth_session)]
 CurrentAccessPayload = Annotated[dict[str, Any], Depends(get_current_access_token_payload)]
 
 
@@ -58,7 +56,7 @@ async def auth_sandbox(request: Request) -> HTMLResponse:
 
 @router.get("/__dev/auth-sandbox/session", name="auth_sandbox_session")
 async def auth_sandbox_session(
-    auth_session: CurrentAuthSession,
+    auth_session: RevocableAuthSession,
     payload: CurrentAccessPayload,
 ) -> dict[str, Any]:
     """Return decoded token and backing DB session state for the sandbox page."""

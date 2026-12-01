@@ -367,8 +367,8 @@ function registerHandlers(): void {
         }),
       });
 
-      if (response.ok && body && typeof body === "object") {
-        markOutcome("success", "Check your email to verify your account, then sign in.");
+      if (response.ok && body && typeof body === "object" && "message" in body && typeof body.message === "string") {
+        markOutcome("success", body.message);
         return;
       }
 
