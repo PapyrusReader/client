@@ -62,9 +62,11 @@ See [Architecture](docs/ARCHITECTURE.md) for the presentation contract.
 
 ## Example
 
+From the monorepo root, run the example with the pinned SDK.
+
 ```bash
-cd example
-flutter run
+cd reader/example
+../../tools/flutter run
 ```
 
 The six-platform example includes deterministic long EPUB and three-page PDF
@@ -97,16 +99,17 @@ interaction are incomplete; complex tables render as readable rows.
 
 ## Development
 
+From the `reader/` directory, run the package checks and build the example before its browser tests.
+
 ```bash
-flutter analyze
-flutter test
-(cd example && flutter analyze && flutter test && flutter build web)
-# From the reader repository, after building the example:
+../tools/papyrus deps reader
+../tools/papyrus check reader
+../tools/papyrus test reader
+(cd example && ../../tools/flutter test && ../../tools/flutter build web)
 (cd tool/browser && npm ci && npx playwright install chromium && npm test)
 ```
 
-Use the parent workspace's pinned SDK wrappers when available. Flutter 3.47 or
-newer automatically compiles the browser worker from `tool/epub_worker.dart` during
+Flutter 3.47 or newer automatically compiles the browser worker from `tool/epub_worker.dart` during
 web builds, using the host application's resolved dependencies. The one-line
 `assets/epub_worker` file identifies that Dart entrypoint for the asset transformer.
 The generated JavaScript includes dependency license notices; neither is checked

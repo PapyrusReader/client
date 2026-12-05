@@ -43,7 +43,7 @@ Audit matrix
 Results refer to local verification on 24 October 2026. **Automated** means the
 specified regression scenario passes, not that every instance of the criterion
 has been evaluated. **Pending** means acceptance evidence is still required.
-Test paths below are relative to ``client/app/test``.
+Test paths below are relative to ``app/test``.
 
 .. list-table:: Criteria, scenarios, and evidence
    :header-rows: 1
@@ -189,6 +189,5 @@ Reproduction
 Run focused preference, theme, and journey tests, followed by the full client
 suite and ``tools/papyrus check client``. Build the web client with the pinned
 Flutter SDK and local dart defines. Build this documentation with ``make build``
-from ``docs``. Validation used the workspace's existing local reader path override, which was
-preserved. Remote CI was not run. Test success, compilation, browser inspection,
+from ``docs``. The original validation used the workspace's local reader path override. Remote CI was not run. Test success, compilation, browser inspection,
 and assistive technology acceptance are separate forms of evidence.

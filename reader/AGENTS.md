@@ -17,7 +17,7 @@ Read `docs/ARCHITECTURE.md` before changing architecture or expanding formats.
   builds through `bin/compile_epub_worker.dart`. Keep its dependency report complete
   so imported source and license changes invalidate the generated asset. Native
   builds exclude it. Do not commit generated JavaScript or third-party notices.
-  This package commits `pubspec.lock` and pins its CI SDK.
+  This package commits `pubspec.lock` and uses the root `.fvmrc` SDK pin.
 - UI text measurement belongs in Flutter. Preserve semantic runs, Unicode,
   illustrations and content offsets when reflowing. Layout must use actual viewport
   constraints, system insets and text scaling.
@@ -26,10 +26,10 @@ Read `docs/ARCHITECTURE.md` before changing architecture or expanding formats.
 - Keep custom engines/renderers/builders usable. Don't silently expose settings
   that the active engine cannot apply.
 - Use in-process transport in widget tests with fake clocks; exercise native and
-  browser transports independently. Run `flutter analyze`, `flutter test`, and
-  example checks. Build web for conditional-import and worker changes.
-- Client's Git-pinned reader is independent. Use an ignored local path override
-  for integration checks; update its release pin only to a committed revision.
+  browser transports independently. Run `../tools/papyrus check reader`, `../tools/papyrus test reader`, and
+  the example checks. Build web for conditional-import and worker changes.
+- The app uses this package directly through `path: ../reader` in
+  `app/pubspec.yaml`. Include affected app callers and tests in the same PR.
 
 Native example Podfiles are intentional platform setup. Generated build/cache
 folders are not source. Keep performance claims limited to measurements actually

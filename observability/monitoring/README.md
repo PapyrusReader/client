@@ -1,7 +1,7 @@
 # Monitoring operations
 
-Run commands from the repository root. Deploy a reviewed `master` revision at
-`/srv/apps/papyrus-observability`. The independent Compose project is
+Run local checks from `observability/`. On the host, run monitoring commands from
+`/srv/apps/papyrus-observability`, which contains the contents of that directory. The independent Compose project is
 `papyrus-observability`, with persistent named volumes. The shared proxy remains
 at `/srv/apps/papyrus-edge`, preserving its project, network, and certificate volumes.
 Grafana requires WireGuard and a login. Other monitoring services have no public ports.
@@ -38,9 +38,10 @@ uses Docker's containerd image store, its `moby` namespace, and the host
 `/run/containerd/containerd.sock`. Linux collector acceptance
 must additionally run on the actual Linux host, not the Docker Desktop guest.
 
-1. Deploy the server repository's PowerSync metrics configuration on port 9090.
+1. Deploy the [PowerSync configuration](../../server/powersync/service.yaml) with metrics on port 9090.
    Restart only PowerSync and check `/probes/readiness`. Do not publish that port.
-2. Install the reviewed master revision at `/srv/apps/papyrus-observability`.
+2. Install the contents of `observability/` from the reviewed monorepo `master` revision
+   into `/srv/apps/papyrus-observability`, preserving generated configuration and secrets.
 3. As root run `python3 tools/bootstrap.py --recipient YOUR_ALERT_ADDRESS`.
    It reads existing SMTP settings locally and provisions `papyrus_monitor` roles
    with `pg_monitor`, no application-table grants, and random separate passwords.
@@ -104,7 +105,7 @@ After capacity is safe, run `python3 tools/host_metrics.py --resume`, then
 `sh monitoring/deploy.sh`. The command refuses recovery while the thresholds fail.
 
 To roll back, disable the host timer and run `docker compose --env-file
-monitoring/monitoring.env -f monitoring/compose.yml stop` from this repository.
+monitoring/monitoring.env -f monitoring/compose.yml stop` from `/srv/apps/papyrus-observability`.
 Restore and reload the previous edge configuration and restore the previous
 PowerSync YAML if necessary. Keep all named volumes and monitoring roles for a
 subsequent restart. Never use `down -v` in production.

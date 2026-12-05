@@ -1,7 +1,7 @@
 # Observability
 
 Self-hosted production monitoring for Papyrus, which includes Grafana dashboards and email alerts,
-Prometheus metrics, Loki logs, and Alloy collection. This repository also owns the
+Prometheus metrics, Loki logs, and Alloy collection. This directory also contains the configuration for the
 shared Caddy HTTPS proxy and WireGuard access.
 
 ## Dashboard
@@ -20,15 +20,16 @@ database/sync activity, and app statistics. Public access, including the login p
 ## Development
 
 Keep dashboards, alerts, and configuration in Git. Target `development` for changes
-and promote to `master` before deploying. Application deployment files belong in
-their component repositories.
+and promote to `master` before deploying. Application deployment files live in
+[`server/deploy/`](../server/deploy/README.md).
 
-Run from the repository root:
+From the monorepo root, validate the observability configuration and its generated files.
 
 ```sh
+cd observability
 python3 tools/check.py
 python3 -m unittest discover -s tests
-python3 tools/render.py && git diff --exit-code
+python3 tools/render.py && git diff --exit-code -- .
 python3 tools/smoke.py
 sh tools/vpn_smoke.sh
 ```

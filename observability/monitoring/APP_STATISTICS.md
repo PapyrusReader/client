@@ -18,7 +18,7 @@ paths, or checksums are exported. Unknown formats map to `other`.
 
 ## Deployment
 
-From the released checkout at `/srv/apps/papyrus-observability`:
+From the deployed observability directory at `/srv/apps/papyrus-observability`:
 
 ```sh
 install -m 644 systemd/papyrus-app-statistics.service systemd/papyrus-app-statistics.timer /etc/systemd/system/

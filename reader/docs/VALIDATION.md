@@ -1,13 +1,13 @@
 # Reader validation
 
-Use the workspace-pinned SDK when available. From the reader directory:
+From the monorepo’s `reader/` directory, run the checks with the pinned SDK.
 
 ```sh
-flutter pub get --enforce-lockfile
-flutter analyze
-flutter test
-(cd example && flutter analyze && flutter test && flutter build web)
-python3 tool/check_worker_build.py
+../tools/papyrus deps reader
+../tools/papyrus check reader
+../tools/papyrus test reader
+(cd example && ../../tools/flutter test && ../../tools/flutter build web)
+python3 tool/check_worker_build.py --flutter ../tools/flutter
 (cd tool/browser && npm ci && npx playwright install chromium && npm test)
 ```
 
@@ -23,7 +23,7 @@ packaged worker. `PAPYRUS_CHROME_EXECUTABLE` selects an installed Chrome;
 
 The worker build check uses disposable consumers to verify source and notice
 invalidation, dependency resolution, compile failures, native exclusion and Git
-package consumption. Pass `--flutter ../tools/flutter` to use the workspace SDK.
+package consumption.
 
 Record tested revisions, platforms and remaining checks in the PR. Synthetic
 fixtures and CI builds do not establish real-device or arbitrary publisher-book

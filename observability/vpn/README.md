@@ -14,7 +14,7 @@ forwarded headers. Keep the Cloudflare proxy disabled for this hostname.
 
 ## Install and verify
 
-From a reviewed, released master checkout at `/srv/apps/papyrus-observability`:
+From the deployed observability directory at `/srv/apps/papyrus-observability`:
 
 1. Install `wireguard-tools` and `dnsmasq-base` with the OS package manager.
 2. Run `sh vpn/install.sh`. Existing WireGuard keys and peers are retained.

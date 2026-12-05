@@ -74,7 +74,7 @@ From the monorepo’s docs directory:
    make project-sync
 
 ``project-plan`` reads GitHub and previews issue creation and updates.
-``project-sync`` writes them and requires a clean, committed docs checkout.
+``project-sync`` writes them and requires a clean, committed checkout of the monorepo.
 Push the specification commit before synchronization so its source links can be
 opened on GitHub.
 
@@ -132,7 +132,7 @@ Use ``--directory`` to change the default checkout parent
 
 The launcher checks the task's project status, readiness, source-change marker,
 assignment, and dependency completion. It also checks that the pinned specification
-files match the docs repository's ``development`` branch. Merge the specification
+files under ``docs/`` match the monorepo's ``development`` branch. Merge the specification
 PR before launching its tasks. It creates the remote
 ``agent/issue-NUMBER`` branch as an atomic claim, assigns the issue to the current
 GitHub user, and moves the task to In progress. It then clones an isolated checkout

@@ -4,9 +4,8 @@ Papyrus uses Flutter, SQLite and PowerSync in the app, a local Dart reader packa
 
 ## Setup
 
-The workspace uses Flutter **3.47.9 / Dart 3.13.7**, matching client CI and release
-workflows. FVM installs that SDK separately from the machine's global Flutter.
-Keep `.fvmrc` and the workflow version pins aligned when upgrading deliberately.
+The root [FVM configuration](.fvmrc) selects Flutter for the app, reader, CI and release builds.
+Update that file to change the SDK. FVM installs it separately from the machine's global Flutter.
 
 ```bash
 dart pub global activate fvm
@@ -46,7 +45,7 @@ directory. All subprocesses use the appropriate component directory.
 
 | Command | Purpose |
 | --- | --- |
-| `tools/papyrus doctor` | Inspect tools, config, SDK, repos, Docker and GitHub authentication |
+| `tools/papyrus doctor` | Inspect tools, config, SDK, Docker and GitHub authentication |
 | `tools/papyrus sdk` | Install/link the FVM version from `.fvmrc` |
 | `tools/papyrus deps client` | Install client dependencies with its committed lock |
 | `tools/papyrus deps reader` | Install reader dependencies with its committed lock |
@@ -116,7 +115,7 @@ npm --prefix server/frontend/dev-pages run build
 
 The [Papyrus GitHub project](https://github.com/orgs/PapyrusReader/projects/1)
 tracks requirements and component issues. Requirements and bounded tasks are
-defined in the docs repository. From `docs`, run `make project-plan` to preview
+defined under `docs/requirements/`. From `docs`, run `make project-plan` to preview
 synchronization and `make project-sync` to apply it after committing and pushing
 the specification.
 

@@ -122,9 +122,9 @@ EPUB and PDF, which is distinct from metadata import support.
 Offline web packaging
 ---------------------
 
-After building the web client, run::
+After building the web client, run from the monorepo root::
 
-   python tools/prepare_web_offline.py app/build/web
+   python3 tools/client/prepare_web_offline.py app/build/web
 
 The release packager runs this automatically during ``stamp-web``. It creates a
 versioned manifest and stamps ``papyrus_service_worker.js``. The worker precaches
@@ -181,9 +181,9 @@ cleanup, deletion/profile races, expired leases and source-folder associations
 after restart. Client formatting and analysis, Node web tests, Chrome transport
 tests and offline-packaging tests pass.
 
-PR preparation also validates a clean client checkout with the committed reader
-pin and no local dependency override: all 152 focused folder, import, queue,
-repository and library-provider tests pass, and analysis reports no issues.
+Before consolidation, PR preparation also validated a clean client checkout with its
+committed reader revision. All 152 focused folder, import, queue, repository and
+library-provider tests passed, and analysis reported no issues.
 
 * Web: release compilation passes. An isolated headless Chrome profile persisted
   real directory handles in IndexedDB, reloaded the packaged Flutter application
@@ -233,6 +233,6 @@ without configured symlink privileges. Workflow validation passes locally.
 
 Generated design-review pages, captures, logs and copied fixtures were removed
 from the workspace. Optional widget captures now write under the ignored
-``client/app/build/folder-review`` directory. Temporary CocoaPods workspace
+``app/build/folder-review`` directory. Temporary CocoaPods workspace
 integration and its untracked macOS lockfile were removed. The tracked iOS lockfile
-reflects the updated Podfile. The pre-existing local reader override is preserved.
+reflects the updated Podfile. The original validation preserved the local reader override.
