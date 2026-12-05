@@ -13,5 +13,3 @@ for the task you want to perform.
 The user manual describes available application behavior. The technical
 specification records architecture, requirements, implementation gaps, and
 contributor workflows. A requirement is a commitment, not a release announcement.
-
-.. This page exercises documentation CI.
