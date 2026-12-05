@@ -223,6 +223,41 @@ async def test_upload_removes_new_file_when_commit_fails(
     assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
 
 
+async def test_refresh_failure_preserves_the_committed_replacement(
+    auth_user: dict[str, str],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr("papyrus.main.settings.media_storage_root", str(tmp_path))
+    book = await _create_owned_book(db_session, auth_user["user_id"])
+
+    async def upload(content: bytes) -> MediaAsset:
+        return await media_service.upload_media(
+            db_session,
+            UUID(auth_user["user_id"]),
+            book_id=book.book_id,
+            kind="book_file",
+            file=UploadFile(filename="book.epub", file=BytesIO(content)),
+        )
+
+    first = await upload(b"original book")
+
+    async def fail_refresh(asset: MediaAsset) -> None:
+        raise RuntimeError("refresh failed")
+
+    monkeypatch.setattr(db_session, "refresh", fail_refresh)
+
+    with pytest.raises(RuntimeError, match="refresh failed"):
+        await upload(b"replacement book")
+
+    stored_asset_id = await db_session.scalar(select(SyncBook.file_media_id).where(SyncBook.book_id == book.book_id))
+    replacement = await db_session.get(MediaAsset, stored_asset_id)
+    assert replacement is not None
+    assert (tmp_path / replacement.storage_path).read_bytes() == b"replacement book"
+    assert not (tmp_path / first.storage_path).exists()
+
+
 async def test_replacing_media_keeps_existing_file_when_commit_fails(
     auth_user: dict[str, str],
     db_session: AsyncSession,
