@@ -1,0 +1,52 @@
+name: Deliver the published Play internal bundle
+description: Verify the signed bundle and deliver it to the internal testing track
+inputs:
+  tag:
+    description: Published release tag
+    required: true
+  service-account-json:
+    description: Internal testing service account credentials
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Download and verify published assets
+      id: assets
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ inputs.tag }}
+      shell: bash
+      run: python3 tools/client/release_assets.py download artifacts --tag "$RELEASE_TAG"
+    - name: Require Play configuration
+      env:
+        PLAY_SERVICE_ACCOUNT_JSON: ${{ inputs.service-account-json }}
+      shell: bash
+      run: test -n "$PLAY_SERVICE_ACCOUNT_JSON" || { echo 'Configure PLAY_SERVICE_ACCOUNT_JSON and initialize the app in Play Console'; exit 1; }
+    - name: Install pinned Play authentication dependencies
+      shell: bash
+      run: python3 -m pip install -r tools/client/play-requirements.txt
+    - name: Inspect destination and recover matching upload
+      id: preflight
+      env:
+        PLAY_SERVICE_ACCOUNT_JSON: ${{ inputs.service-account-json }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_REVISION: ${{ steps.assets.outputs.revision }}
+      shell: bash
+      run: python3 tools/client/play_internal.py artifacts --tag "$RELEASE_TAG" --revision "$RELEASE_REVISION"
+    - name: Publish new bundle to internal testing
+      if: steps.preflight.outputs.upload == 'true'
+      uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1
+      with:
+        serviceAccountJsonPlainText: ${{ inputs.service-account-json }}
+        packageName: com.papyrus.reader
+        releaseFiles: artifacts/papyrus-${{ inputs.tag }}-android-universal.aab
+        releaseName: ${{ inputs.tag }}
+        track: internal
+        status: completed
+    - name: Confirm internal release identity
+      env:
+        PLAY_SERVICE_ACCOUNT_JSON: ${{ inputs.service-account-json }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_REVISION: ${{ steps.assets.outputs.revision }}
+      shell: bash
+      run: python3 tools/client/play_internal.py artifacts --tag "$RELEASE_TAG" --revision "$RELEASE_REVISION" --verify-delivered

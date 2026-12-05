@@ -2,14 +2,6 @@ name: Deliver published release
 
 run-name: Deliver ${{ inputs.tag }} to ${{ inputs.destination }}
 on:
-  workflow_call:
-    inputs:
-      tag:
-        required: true
-        type: string
-      destination:
-        type: string
-        default: all
   workflow_dispatch:
     inputs:
       tag:
@@ -34,24 +26,18 @@ jobs:
     concurrency:
       group: web-production-delivery
       cancel-in-progress: false
-    env:
-      RELEASE_TAG: ${{ inputs.tag }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Download and verify published assets
-        id: assets
-        run: python3 tools/client/release_assets.py download artifacts --tag "$RELEASE_TAG"
-      - name: Deploy and verify web app
-        env:
-          RELEASE_REVISION: ${{ steps.assets.outputs.revision }}
-          WEB_SSH_HOST: ${{ vars.WEB_SSH_HOST }}
-          WEB_SSH_USER: ${{ vars.WEB_SSH_USER }}
-          WEB_SSH_KNOWN_HOSTS: ${{ vars.WEB_SSH_KNOWN_HOSTS }}
-          WEB_SSH_PRIVATE_KEY: ${{ secrets.WEB_SSH_PRIVATE_KEY }}
-        run: python3 tools/client/deploy_web.py artifacts --tag "$RELEASE_TAG" --revision "$RELEASE_REVISION"
+      - name: Deploy the published web app
+        uses: ./tools/release/deliver-web
+        with:
+          tag: ${{ inputs.tag }}
+          ssh-host: ${{ vars.WEB_SSH_HOST }}
+          ssh-user: ${{ vars.WEB_SSH_USER }}
+          ssh-known-hosts: ${{ vars.WEB_SSH_KNOWN_HOSTS }}
+          ssh-private-key: ${{ secrets.WEB_SSH_PRIVATE_KEY }}
 
   play:
     if: github.ref == 'refs/heads/master' && (inputs.destination == 'all' || inputs.destination == 'play')
@@ -61,43 +47,15 @@ jobs:
     concurrency:
       group: play-internal-delivery
       cancel-in-progress: false
-    env:
-      RELEASE_TAG: ${{ inputs.tag }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Download and verify published assets
-        id: assets
-        run: python3 tools/client/release_assets.py download artifacts --tag "$RELEASE_TAG"
-      - name: Require Play configuration
-        env:
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-        run: test -n "$PLAY_SERVICE_ACCOUNT_JSON" || { echo 'Configure PLAY_SERVICE_ACCOUNT_JSON and initialize the app in Play Console'; exit 1; }
-      - name: Install pinned Play authentication dependencies
-        run: python3 -m pip install -r tools/client/play-requirements.txt
-      - name: Inspect destination and recover matching upload
-        id: preflight
-        env:
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          RELEASE_REVISION: ${{ steps.assets.outputs.revision }}
-        run: python3 tools/client/play_internal.py artifacts --tag "$RELEASE_TAG" --revision "$RELEASE_REVISION"
-      - name: Publish new bundle to internal testing
-        if: steps.preflight.outputs.upload == 'true'
-        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1
+      - name: Deliver the published Play internal bundle
+        uses: ./tools/release/deliver-play
         with:
-          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          packageName: com.papyrus.reader
-          releaseFiles: artifacts/papyrus-${{ inputs.tag }}-android-universal.aab
-          releaseName: ${{ inputs.tag }}
-          track: internal
-          status: completed
-      - name: Confirm internal release identity
-        env:
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          RELEASE_REVISION: ${{ steps.assets.outputs.revision }}
-        run: python3 tools/client/play_internal.py artifacts --tag "$RELEASE_TAG" --revision "$RELEASE_REVISION" --verify-delivered
+          tag: ${{ inputs.tag }}
+          service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
 
   summary:
     if: always()
