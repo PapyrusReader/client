@@ -1,6 +1,6 @@
 [project]
 name = "papyrus-server"
-version = "0.6.0"
+version = "0.6.2"
 description = "REST API server for Papyrus, a cross platform book management application."
 requires-python = ">=3.12"
 license = { text = "AGPL-3.0" }

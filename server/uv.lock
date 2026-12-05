@@ -789,7 +789,7 @@ wheels = [
 
 [[package]]
 name = "papyrus-server"
-version = "0.6.0"
+version = "0.6.2"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },

@@ -171,12 +171,6 @@ async def _persist_media(
             before_commit(asset)
 
         await session.commit()
-
-        if existing is not None:
-            delete_physical_file(existing)
-
-        await session.refresh(asset)
-        return asset
     except Exception:
         await session.rollback()
         _delete_path(temp_path)
@@ -186,6 +180,12 @@ async def _persist_media(
 
         _delete_empty_parent_dirs(absolute_path.parent, stop_at=media_root())
         raise
+
+    if existing is not None:
+        delete_physical_file(existing)
+
+    await session.refresh(asset)
+    return asset
 
 
 async def get_owned_asset(session: AsyncSession, user_id: UUID, asset_id: UUID) -> MediaAsset:
