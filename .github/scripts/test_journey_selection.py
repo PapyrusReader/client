@@ -15,6 +15,7 @@ class JourneySelectionTest(unittest.TestCase):
             ([gestures, toolbar, upload], "full", True),
             ([reader, gestures], "full", False),
             ([toolbar], "navigation", True),
+            (["reader/AGENTS.md", toolbar], "navigation", True),
             ([upload], "none", False),
             ([toolbar, upload], "navigation", True),
             ([toolbar, reader], "pr", True),

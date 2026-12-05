@@ -50,6 +50,23 @@ jobs:
     if: contains(fromJSON(needs.select.outputs.lanes), 'server')
     uses: ./.github/workflows/server-ci.yml
 
+  dev_pages:
+    name: Server development pages
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'dev_pages')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/frontend/dev-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+
   reader:
     needs: select
     if: contains(fromJSON(needs.select.outputs.lanes), 'reader')
@@ -131,7 +148,7 @@ jobs:
   quality:
     name: Code quality checks
     if: ${{ always() }}
-    needs: [select, app, server, reader, docs, observability, linux, windows, android, journeys, tooling, layout, contract]
+    needs: [select, app, server, dev_pages, reader, docs, observability, linux, windows, android, journeys, tooling, layout, contract]
     runs-on: ubuntu-latest
     steps:
       - env:
