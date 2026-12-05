@@ -1,79 +1,84 @@
-# Flutter client
+# Papyrus workspace
 
-The Flutter package is `app/`, not the repository root. Commands below run from
-`app/`; the workspace CLI handles that automatically.
+Papyrus is an offline-first, cross-platform book library and reader. This repo
+contains the application, reader, server, documentation and shared operations.
 
-## Code ownership
+## Find the owner
 
-- `lib/main.dart`: dependency composition and startup.
-- `lib/config/app_router.dart`, `lib/pages`, `lib/widgets`: navigation and presentation.
-- `lib/providers`: Provider/ChangeNotifier application state.
-- `lib/data`: DataStore and repository interfaces; preserve persistence boundaries.
-- `lib/powersync`: SQLite schemas, row mapping, local database modes and uploads.
-- `lib/auth`: HTTP auth, token storage and configured server URLs.
-- `lib/media`, `lib/services`, `lib/acquisition`: caches, import/download workflows and server-managed jobs.
-- `lib/opds`: parsing, catalog state, HTTP/relay access and resource caching.
-- `lib/reader`: adapts the separately versioned `papyrus_reader` package.
-- `lib/themes`, `lib/utils/responsive.dart`: shared design, motion and responsive rules.
-- `test`: mirrors domains; `integration_test` contains an opt-in live sync test.
+| Component | Location | Responsibility |
+| --- | --- | --- |
+| Client | `app` | Flutter UI, Provider state, local persistence, auth, PowerSync uploads, OPDS |
+| Server | `server/papyrus` | FastAPI routes, async services, PostgreSQL models, auth, media, sync validation |
+| Reader | `reader/lib` | EPUB/PDF reading engine and public reader API |
+| Docs | `docs` | Sphinx documentation |
+| Observability | `observability` | Shared HTTPS proxy, metrics, logs, dashboards, alerts |
+| Website | `PapyrusReader/website` (independent repository) | Public landing page |
 
-## Implementation
+Read `app/AGENTS.md`, `reader/AGENTS.md`, or `server/AGENTS.md` for component-specific instructions. Check repository status before editing.
 
-### Coding style
+## Coding style
 
-When working in the Papyrus workspace, read `../CODING_STYLE.md` for the
-maintainer's reviewed examples. In standalone checkouts, follow these same rules:
+Read `CODING_STYLE.md` before writing or changing client or server code. It records
+the maintainer's reviewed preferences with examples. Apply its naming, block
+spacing, branching, and multiline layout rules to changed code. Component
+`AGENTS.md` files summarize the applicable rules for standalone checkouts. Keep
+changes scoped; do not reformat unrelated code.
 
-- Use 120-character formatter width and `trailing_commas: preserve`. Use trailing commas to keep deliberate multiline layouts.
-- Put blank lines around blocks and multiline statements when adjacent code exists. Keep consecutive single-line statements together, even when their purpose changes. Do not pad the start or end of a block.
-- Use meaningful local and callback names such as `activity`, `document`, `error`, and comparator operands `left`/`right`. Avoid redundant qualifiers.
-- Use braces for ordinary guards and conditional side effects. A compact consecutive table of immediate returns can remain inline when it is easier to scan.
-- Replace nested ternaries with clear branches or a switch. Simple ternaries, getters, and expression-bodied methods remain appropriate.
-- Extract meaningful constants and focused helpers for distracting details. Preserve scope, return values, null handling, types, and behavior.
-- Remove comments that restate obvious code and decorative section banners. Retain explanations of non-obvious constraints and contracts.
-- Keep related declarations together. Simple interface signatures need no blank lines between each member; multiline declarations and larger groups should be separated.
-- Apply these rules to changed code without broad unrelated reformatting.
+Name Markdown documentation with uppercase basenames and underscores between words,
+for example `INSTALL.md` and `WINDOWS_TESTING.md`. Keep `.rst` filenames unchanged
+because they define published Sphinx URLs and requirement source paths.
 
-### Behavior and integration
+## Branches and releases
 
-Keep business logic in existing services, repositories and providers. Reuse shared
-widgets and theme tokens. Preserve e-ink behavior, keyboard/focus handling, compact
-and wide layouts. Use existing platform adapters and conditional imports; do not
-introduce unconditional `dart:io` into code that must compile for the web.
+Integrate through PRs to `development`. A human reviews the release promotion into protected `master`. GitHub Actions builds and deploys that commit. See `RELEASING.md`.
 
-Library writes must go through persistence, not only DataStore's in-memory maps.
-Guest libraries, signed-in users, different server profiles and their cached
-media must stay isolated. Test asynchronous profile switches, offline writes,
-logout/reconnect and queued uploads when those paths change.
+## Tools and checks
 
-The client pins `papyrus_reader` to a Git revision in `app/pubspec.yaml`. Editing
-the sibling `reader/` checkout does not affect client tests. For coordinated
-reader changes, use an ignored `app/pubspec_overrides.yaml` locally, validate both
-packages, and update the pinned revision only when the release change is requested.
-The current adapter launches EPUB/PDF; README format lists describe broader
-product goals and must not be used as proof of implemented reader capabilities.
+`tools/papyrus` resolves paths from its own location and runs from the correct repo.
+Flutter is pinned in `.fvmrc` to the client CI version; use `tools/flutter` and
+`tools/dart` rather than the machine's potentially newer SDK.
 
-## Validation
+- `tools/papyrus doctor`: tools, SDK, local configuration, GitHub auth.
+- `tools/papyrus deps client|reader|server|all`: locked dependency setup.
+- `tools/papyrus check client|reader|server|tooling|all`: non-mutating quality checks.
+- `tools/papyrus test client -- test/path_test.dart`: focused Flutter test.
+- `tools/papyrus test server -- tests/services/test_sync.py`: focused pytest run.
+- `tools/papyrus run client|server`: development processes.
 
-Use the workspace `.fvmrc` SDK via `../tools/flutter` and `../tools/dart` from
-the client root, or `../../tools/papyrus` from `app/`.
+Server fixtures drop and recreate test tables. The CLI checks for a separate local
+test database and prevents overlapping CLI server test runs. Direct pytest runs
+must also use a distinct test database and must not overlap on that database.
+Most route tests need PostgreSQL even if they lack the `integration` marker.
+Provider-backed auth smoke tests are excluded by the CLI; run them explicitly only
+when that external provider test is requested and configured.
 
-- Dependencies: `flutter pub get --enforce-lockfile`.
-- Formatting: `dart format --output=none --set-exit-if-changed .`.
-- Analysis: `flutter analyze --no-fatal-warnings --no-fatal-infos` (same policy as CI).
-- Focused tests: `flutter test test/<domain>/<name>_test.dart`.
-- Suite/coverage: `flutter test --coverage`.
-- Web bootstrap and cover worker: `node --test test/web/*.cjs`.
-- Browser cover transport and drag-and-drop: `flutter test --platform chrome test/services/book_cover_storage_web_test.dart test/platform/book_import_drop_registration_web_test.dart`.
-- Web compile for platform-sensitive changes: `flutter build web --dart-define-from-file=.dart_defines`.
+For Flutter runtime inspection, use the project Dart MCP server with `app`
+as a root, or the CLI when MCP is unavailable. Consult Context7 or official
+documentation for version-specific library behavior. No extra browser MCP is
+needed when the session already provides browser/computer-use tools.
 
-CI runs browser checks alongside the Dart coverage job. The existing Code quality checks gate requires both jobs to pass. Test-duration summaries are generated from the retained JSON reports.
+## Reusable workflows
 
-Add the narrowest regression for changed behavior. UI changes need a relevant
-widget test and visual verification when a running target is available. Analyze
-and run relevant tests before broadening to full suites. Report warnings and
-unrun platform checks accurately; passing desktop tests alone does not prove web
-or mobile behavior. Live sync and OPDS network tests are opt-in and need services.
+Requirements and implementation tasks use the [Papyrus GitHub project](https://github.com/orgs/PapyrusReader/projects/1).
+Follow `docs/implementation/github-workflow.rst` for synchronization and local
+agent claims. Work from scoped Ready issues, honor dependencies, and link the
+owning issue and requirement IDs in PRs targeting `development`.
 
-For auth/sync contract changes, inspect the corresponding server schemas, routes,
-services and `powersync/sync-config.yaml`, using the workspace sync-contract skill.
+Use the [shared Papyrus PR template](https://github.com/PapyrusReader/.github/blob/master/PULL_REQUEST_TEMPLATE.md) when creating PRs in any
+Papyrus repository, including through the CLI or API. Fill in its three sections
+in order and keep the instructions out of the submitted body.
+
+Project skills live in `.agents/skills`:
+
+- `papyrus-client`: client implementation and platform verification.
+- `papyrus-server`: backend services, migrations and database tests.
+- `papyrus-sync-contract`: changes crossing the Dart/HTTP/PostgreSQL/PowerSync boundary.
+
+Custom roles in `.codex/agents` cover client work, server work and contract review.
+Use them when delegation is requested. Give editing agents disjoint files. Share
+contract decisions with both implementers and run database tests serially.
+
+Follow the existing design tokens and e-ink motion preferences. Library operations
+must work offline and remain isolated across guest, user, and server profiles.
+Treat stored reading positions and user media as durable data. See
+`DEVELOPMENT.md` for setup, checks and integration workflow.

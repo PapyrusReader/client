@@ -48,7 +48,7 @@ extension LibraryJourney on PatrolIntegrationTester {
       final encoded = format == BookFormat.epub
           ? const String.fromEnvironment('JOURNEY_EPUB')
           : const String.fromEnvironment('JOURNEY_PDF');
-      expect(encoded, isNotEmpty, reason: 'Run with tools/mobile_journey.sh to supply the fixture.');
+      expect(encoded, isNotEmpty, reason: 'Run with tools/client/mobile_journey.sh to supply the fixture.');
       await BookImportService().storeBookFile(id, format.name, base64Decode(encoded));
     }
 
