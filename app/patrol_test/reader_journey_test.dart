@@ -3,8 +3,9 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:papyrus/main.dart' as app;
 import 'package:patrol/patrol.dart';
+
+import 'journey_support.dart';
 
 const fixtureName = 'PapyrusJourney';
 final chapter = find.textContaining(RegExp(r'Chapter \d+ of \d+'));
@@ -50,17 +51,15 @@ Future<void> showReaderControls(PatrolIntegrationTester $) async {
 
 void main() {
   patrolTest('import a book, explore the reader and resume the saved chapter', ($) async {
-    await app.main();
-    await $.tester.pump();
-    await $('Continue offline').tap();
-    await $(find.text('Add book').hitTestable().first).tap();
+    await $.startGuest();
+    await $('Add book').tap();
     await $('Import digital books').tap();
     await $('Browse files').tap();
     await pickBook($);
     await $(find.textContaining('$fixtureName.epub')).waitUntilExists();
     await $('Import').tap();
     await $('Done').tap(visibleTimeout: const Duration(seconds: 60));
-    await $(find.textContaining('Frankenstein').first).tap();
+    await $(find.textContaining('Frankenstein')).tap();
     await $('Read').tap();
     await showReaderControls($);
     await $(chapter).waitUntilExists();
