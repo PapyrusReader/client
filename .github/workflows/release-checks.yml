@@ -1,25 +1,8 @@
 name: Release configuration checks
 
-on:
-  pull_request:
-    paths: ['tools/**', '.github/workflows/**', 'app/pubspec.yaml', 'app/android/**', 'app/lib/updates/**', 'app/linux/**', 'app/windows/**', 'packaging/**']
-  push:
-    branches: [development, master]
-    paths: ['tools/**', '.github/workflows/**', 'app/pubspec.yaml', 'app/android/**', 'app/lib/updates/**', 'app/linux/**', 'app/windows/**', 'packaging/**']
-
-permissions:
-  contents: read
+on: workflow_call
 
 jobs:
-  checks:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m unittest discover -s tools/tests -v
-
   android-updates:
     runs-on: ubuntu-latest
     strategy:
@@ -32,10 +15,7 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.9'
-          cache: true
+      - uses: ./.github/actions/setup-flutter
       - run: flutter pub get --enforce-lockfile
         working-directory: app
       - run: flutter build apk --debug --flavor ${{ matrix.flavor }} --no-pub
@@ -45,4 +25,4 @@ jobs:
           FLAVOR: ${{ matrix.flavor }}
         run: |
           manifest=$(find app/build/app/intermediates/merged_manifests -path "*/${FLAVOR}Debug/*/AndroidManifest.xml" -print -quit)
-          python tools/check_android_distribution.py "$manifest" --flavor "$FLAVOR"
+          python tools/client/check_android_distribution.py "$manifest" --flavor "$FLAVOR"

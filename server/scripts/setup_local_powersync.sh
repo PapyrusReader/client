@@ -1,0 +1,17 @@
+#!/usr/bin/env sh
+set -eu
+
+exec uv run --locked python scripts/local_setup.py powersync "$@" <<'SQL'
+\getenv role POWERSYNC_SOURCE_ROLE
+\getenv password POWERSYNC_SOURCE_PASSWORD
+SELECT format('CREATE ROLE %I WITH REPLICATION BYPASSRLS LOGIN', :'role')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'role')
+\gexec
+ALTER ROLE :"role" WITH REPLICATION BYPASSRLS LOGIN PASSWORD :'password';
+GRANT USAGE ON SCHEMA public TO :"role";
+GRANT SELECT ON TABLE public.books, public.shelves, public.tags, public.notes, public.annotations, public.bookmarks, public.book_shelves, public.book_tags, public.reading_timers, public.reading_goals, public.reading_activities, public.goal_periods, public.powersync_demo_items TO :"role";
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO :"role";
+SELECT 'CREATE PUBLICATION powersync' WHERE NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'powersync')
+\gexec
+ALTER PUBLICATION powersync SET TABLE public.books, public.shelves, public.tags, public.notes, public.annotations, public.bookmarks, public.book_shelves, public.book_tags, public.reading_timers, public.reading_goals, public.reading_activities, public.goal_periods, public.powersync_demo_items;
+SQL

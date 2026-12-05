@@ -11,7 +11,7 @@ import 'package:papyrus/themes/app_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../auth/pending_verification_test.dart' show repository, response;
+import '../../auth/pending_verification_test.dart' show MemoryStorage, repository, response, tokens;
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -25,6 +25,7 @@ void main() {
     double scale = 1,
     String? pendingEmail,
     ThemeData? theme,
+    MemoryStorage? storage,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -45,8 +46,7 @@ void main() {
         }
 
         return handler(request);
-      }),
-      bootstrapOnCreate: false,
+      }, storage: storage),
     );
     if (pendingEmail != null) {
       await auth.register(email: pendingEmail, password: 'password', displayName: 'Reader');
@@ -62,6 +62,10 @@ void main() {
         GoRoute(
           path: '/login',
           builder: (_, _) => const Scaffold(body: Text('Fresh sign-in')),
+        ),
+        GoRoute(
+          path: '/profile/account',
+          builder: (_, _) => const Scaffold(body: Text('Account settings')),
         ),
         GoRoute(
           name: 'LIBRARY',
@@ -83,7 +87,12 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+
+    if (!auth.isBootstrapping) {
+      await tester.pumpAndSettle();
+    }
+
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox.shrink());
       router.dispose();
@@ -91,6 +100,39 @@ void main() {
     });
     return auth;
   }
+
+  testWidgets('verification waits for the restored session before offering account navigation', (tester) async {
+    final refresh = Completer<http.Response>();
+    final storage = MemoryStorage()..value = 'saved-refresh';
+    var verified = false;
+
+    final auth = await mount(
+      tester,
+      (request) async {
+        if (request.url.path.endsWith('/refresh')) {
+          return refresh.future;
+        }
+
+        expect(request.url.path.endsWith('/verify-email'), isTrue);
+        verified = true;
+        return response({'message': 'Verified'});
+      },
+      token: 'valid-link',
+      storage: storage,
+    );
+
+    expect(verified, isTrue);
+    expect(auth.isBootstrapping, isTrue);
+    expect(find.text('Sign in'), findsNothing);
+    expect(find.text('Continue offline'), findsNothing);
+    refresh.complete(response(tokens()));
+    await tester.pumpAndSettle();
+    expect(storage.value, 'refresh-alice');
+    expect(auth.isSignedIn, isTrue);
+    await tester.tap(find.text('Back to account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Account settings'), findsOneWidget);
+  });
 
   for (final size in [const Size(320, 700), const Size(390, 844), const Size(1440, 900)]) {
     testWidgets('opening a link verifies once without signing in at $size', (tester) async {

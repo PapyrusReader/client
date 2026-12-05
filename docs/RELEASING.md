@@ -4,29 +4,7 @@ Android identity is `com.papyrus.reader`; the first uploaded bundle establishes 
 in Play Console. Keep this identity for all subsequent uploads.
 The app name is Papyrus. The pinned Flutter 3.47.9 toolchain targets Android API 36.
 
-## Branch workflow
-
-Feature and fix PRs target the default `development` branch. Merge them without
-bumping the version. CI checks PRs and integration pushes; `development` does not
-build or publish releases.
-
-Start the coordinated release in the workspace. Octopus records the development
-commits and opens one workspace manifest PR against workspace `master`. The
-approved manifest pins the versioned client and server commits.
-
-## Versions and triggers
-
-`app/pubspec.yaml` records `MAJOR.MINOR.PATCH+BUILD`. Octopus increments the
-shared semantic version and Android build number. Client tags include both
-numbers, for example `v0.6.0+10`.
-
-Octopus dispatches the client build workflow on `master` with the approved
-workspace manifest. Android, web, Linux and Windows build once. Their temporary
-Actions artifacts are retained for seven days. The build collects them into
-one sealed artifact retained for 30 days.
-After the production server passes verification, Octopus dispatches publication
-using the original build run ID. Web and Play internal delivery use the resulting
-GitHub Release assets. See the [workspace release guide](https://github.com/PapyrusReader/papyrus/blob/development/RELEASING.md).
+See the [product release guide](../RELEASING.md) for release preparation, approval, and retries. This guide covers client signing, distribution configuration, and platform acceptance.
 
 ## Configure GitHub before the first build
 
@@ -206,7 +184,7 @@ Play declaration and a signed iOS Live Activity extension matching Runner's vers
 ## Play service account
 
 Use these steps when provisioning or replacing the delivery account. Verify each
-release with the workspace release manager and record its delivery evidence in
+release with the GitHub Actions release summary and record its delivery evidence in
 the release PR.
 
 1. In the existing Google Cloud project, enable the Google Play Android Developer
@@ -237,7 +215,7 @@ would prevent activation of subsequent releases.
    directory. It copies the deployed files into an initial release, creates
    `current`, and preserves the original flat files. Install the updated Caddy
    configuration and reload **only** the web Caddy process. Check `/` and `/login`.
-2. Install `tools/install_web.py` as root-owned
+2. Install `tools/client/install_web.py` as root-owned
    `/usr/local/lib/papyrus-web/install_web.py` on the host. Give a dedicated
    `papyrus-web-deploy` user write access only to the web artifact directory;
    do not add it to Docker or sudo groups.
@@ -271,7 +249,7 @@ recorded by `previous` while holding `.deployment.lock`, then verify the app. Th
 
 ## Delivery retries and release immutability
 
-Use **Retry** on the affected Octopus delivery step. For a standalone redelivery, use **Deliver published release** → **Run workflow** on `master`, enter the exact
+Use **Re-run failed jobs** on the release workflow. For a standalone redelivery, use **Deliver published release** → **Run workflow** on `master`, enter the exact
 published tag, and choose `web`, `play` or `all`. This downloads existing assets,
 resolves the tag to its commit, and verifies the release manifest and checksums.
 It never rebuilds the application. Historic releases without a manifest cannot

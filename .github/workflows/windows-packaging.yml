@@ -1,28 +1,6 @@
 name: Windows packaging check
 
-on:
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - 'app/**'
-      - 'tools/run_packaged_smoke.py'
-      - 'tools/check_packaged_reader.*'
-      - 'tools/package_windows.ps1'
-      - 'tools/check_windows_package.ps1'
-      - 'tools/check_windows_zip.ps1'
-      - 'tools/windows_test_helpers.ps1'
-      - 'packaging/windows/**'
-      - 'docs/INSTALL.md'
-      - 'docs/WINDOWS_TESTING.md'
-      - '.github/workflows/release.yml'
-      - '.github/workflows/windows-packaging.yml'
-
-permissions:
-  contents: read
-
-concurrency:
-  group: windows-packaging-${{ github.ref }}
-  cancel-in-progress: true
+on: workflow_call
 
 jobs:
   windows:
@@ -35,10 +13,7 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.9'
-          cache: true
+      - uses: ./.github/actions/setup-flutter
       - run: flutter pub get --enforce-lockfile
       - name: Compile update process fixture
         run: |
@@ -49,7 +24,7 @@ jobs:
         run: flutter test test/folders test/updates
       - name: Prepare preview version and endpoints
         run: |
-          python ../tools/release_gate.py client --endpoints
+          python ../tools/release/version.py client --endpoints
           if ($LASTEXITCODE -ne 0) { throw 'Invalid preview endpoints' }
           $Manifest = Get-Content pubspec.yaml -Raw
           if ($Manifest -notmatch '(?m)^version: ([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]*)\s*$') { throw 'Invalid client version' }
@@ -59,9 +34,9 @@ jobs:
           flutter build windows --release `
             --dart-define=PAPYRUS_API_BASE_URL="$env:PAPYRUS_API_BASE_URL" `
             --dart-define=POWERSYNC_SERVICE_URL="$env:POWERSYNC_SERVICE_URL"
-      - run: ../tools/package_windows.ps1 -Tag $env:PREVIEW_TAG
-      - run: ../tools/check_windows_package.ps1 -Tag $env:PREVIEW_TAG -RequireMissingRuntime
-      - run: ../tools/check_windows_zip.ps1 -Tag $env:PREVIEW_TAG
+      - run: ../tools/client/package_windows.ps1 -Tag $env:PREVIEW_TAG
+      - run: ../tools/client/check_windows_package.ps1 -Tag $env:PREVIEW_TAG -RequireMissingRuntime
+      - run: ../tools/client/check_windows_zip.ps1 -Tag $env:PREVIEW_TAG
       - name: Record preview provenance and checksums
         run: |
           $Revision = git rev-parse HEAD
@@ -89,12 +64,12 @@ jobs:
         run: flutter build windows --release --target integration_test/desktop_package_smoke.dart --dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false
       - name: Package reader test build
         run: |
-          ../tools/package_windows.ps1 -Tag 'v0.0.0+2'
-          ../tools/package_windows.ps1 -Tag 'v0.0.0+1'
+          ../tools/client/package_windows.ps1 -Tag 'v0.0.0+2'
+          ../tools/client/package_windows.ps1 -Tag 'v0.0.0+1'
       - name: Validate upgraded package and offline reader
-        run: ../tools/check_packaged_reader.ps1 -Tag 'v0.0.0+2' -PreviousTag 'v0.0.0+1'
+        run: ../tools/client/check_packaged_reader.ps1 -Tag 'v0.0.0+2' -PreviousTag 'v0.0.0+1'
       - name: Validate offline reader from ZIP
-        run: ../tools/check_windows_zip.ps1 -Tag 'v0.0.0+2' -ReaderSmoke
+        run: ../tools/client/check_windows_zip.ps1 -Tag 'v0.0.0+2' -ReaderSmoke
       - name: Save native package validation reports
         if: always()
         uses: actions/upload-artifact@v4
