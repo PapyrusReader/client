@@ -1,107 +1,29 @@
 # Contributing to Papyrus
 
-## Before you start
+Start with an [open issue](https://github.com/PapyrusReader/client/issues) or ask in
+[Discussions](https://github.com/PapyrusReader/client/discussions) if you have an idea
+or cannot open an issue. For a first contribution, look for a small, unassigned
+task and comment on it so others know you are working on it. For a feature or a
+change to a shared API, agree on the scope in the issue first. Report security
+problems through the [private reporting process](SECURITY.md).
 
-Find or create an issue in the repository that owns the change. The shared
-[Papyrus project](https://github.com/orgs/PapyrusReader/projects/1) tracks work
-across the client, server, reader, documentation, website, and workspace.
+## Make a change
 
-If GitHub does not allow you to create an issue, start a
-[client discussion](https://github.com/PapyrusReader/client/discussions)
-describing the proposed change. A maintainer will triage it and create the owning
-issue. You do not need an existing issue to start that discussion. Agree on the
-implementation scope with the maintainer before beginning the change.
+1. Fork the repository, clone your fork, and branch from current `development`.
+   Use one branch for related app, reader, server and documentation changes.
+2. Follow the [development guide](DEVELOPMENT.md) for the part you are changing.
+   Client and server changes follow the [coding style](CODING_STYLE.md).
+3. Run the relevant checks and exercise the behavior you changed. For a UI change,
+   include a screenshot or recording when you can. For persistence or sync changes,
+   check offline writes and the boundary between guest and signed-in libraries.
+4. Open a PR targeting `development`. Use the [shared PR template](https://github.com/PapyrusReader/.github/blob/master/PULL_REQUEST_TEMPLATE.md).
+   Link the issue, list the checks you ran, and mention any platform you could not
+   verify. Keep release version numbers for the [release promotion](RELEASING.md).
 
-Product requirements and acceptance criteria live in the
-[documentation directory](docs/). Product tracking and implementation issues belong here and link
-the relevant requirement IDs, such as `FR-1_1`.
+The [project board](https://github.com/orgs/PapyrusReader/projects/1) tracks
+requirements and larger tasks. Link the requirement ID when your issue has one.
+Maintainers and automated contributors can use the [project workflow](docs/implementation/github-workflow.rst)
+for dependencies, claims and acceptance evidence. The `agent/issue-NUMBER`
+branches are active task claims.
 
-Keep one branch and pull request focused on one bounded implementation issue.
-Use fully qualified issue links for cross-repository dependencies. Agree on
-shared API or data contracts before implementing dependent client behavior.
-
-Locally launched agents take scoped, unassigned Ready tasks from the project.
-The [workflow guide](docs/implementation/github-workflow.rst)
-explains specification synchronization, task claims, and dependency checks.
-
-## Branches and commits
-
-`development` is the default integration branch and the target for ordinary
-feature and fix pull requests. `master` is the release branch. Keep version
-numbers unchanged while accumulating ordinary changes.
-
-Start from the current integration branch in an isolated checkout:
-
-```bash
-git fetch origin
-git switch -c feature/issue-42-reading-goals origin/development
-```
-
-Use descriptive branch names such as `feature/issue-42-reading-goals` or
-`fix/issue-42-reading-position`. The local task launcher reserves
-`agent/issue-NUMBER` branches as atomic claims. Do not reuse or remove a claim
-without checking whether it contains another contributor's work.
-
-Write concise, imperative commit subjects that explain the change. Reference
-the owning issue in the commit body when useful:
-
-```text
-Preserve reading position across profile switches
-
-Refs #42
-```
-
-Keep commits focused and preserve other contributors' changes. Coordinate before
-rewriting a shared branch. Follow the repository's active merge and protection
-settings.
-
-## Implementation and checks
-
-Read [AGENTS.md](AGENTS.md) for code ownership, style, persistence boundaries,
-and platform validation. In the Papyrus workspace, also read
-`CODING_STYLE.md` and use the pinned SDK through the workspace tools.
-
-From the workspace root:
-
-```bash
-tools/papyrus check client
-tools/papyrus test client -- test/path_test.dart
-```
-
-For a standalone checkout, follow the equivalent commands in `AGENTS.md`
-using the Flutter version pinned by client CI.
-
-Run checks appropriate to the changed behavior. Cover relevant regressions,
-profile isolation, asynchronous state changes, and offline persistence.
-UI changes need relevant widget tests and visual evidence when a running target
-is available. Platform-sensitive changes need checks on the affected platforms.
-State clearly which checks passed, failed, or were not run.
-
-Preserve guest, user, and server profile isolation, saved reading positions,
-queued writes, and user media. Never clear user data to make a test pass.
-Live sync and provider tests need explicit service configuration.
-
-## Pull requests
-
-Target `development` and use the [shared Papyrus PR template](https://github.com/PapyrusReader/.github/blob/master/PULL_REQUEST_TEMPLATE.md).
-Link the owning issue through GitHub when the change completes it. For partial
-work, reference the issue. Include relevant compatibility or migration
-details and companion PRs in Summary, and remaining acceptance limits in Verification.
-
-Draft PRs are useful for early review. Move the task to In review when the PR
-and validation evidence are ready.
-
-Address review findings and required checks before merge. A PR's existence does
-not make a requirement implemented or verified. After merge, record acceptance
-evidence and close the completed implementation issue. Review the parent
-requirement's remaining criteria before updating its specification status.
-Create separate issues for deferred follow-up work. Keep implementation diaries,
-rollout results and review screenshots with the issue or PR; generated local
-evidence belongs under ignored `app/build/`. Product behavior belongs in the
-docs directory. Keep component documentation limited to setup,
-public integration contracts and operating procedures. Do not add a feature
-summary or a prose copy of code, tests or design tokens for each implementation.
-
-## Releases and hotfixes
-
-Follow the [release guide](RELEASING.md). Integrate features through `development`. Review the versioned promotion into `master` and use a merge commit. Bring production hotfixes back into `development`.
+The [Code of Conduct](CODE_OF_CONDUCT.md) applies to all project spaces.

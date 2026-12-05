@@ -7,26 +7,27 @@ macOS and iOS are not currently published client builds.
 
 ## Automated checks
 
-From the workspace root:
+From the repository root, run the focused update tests and analyzer.
 
 ```sh
 tools/papyrus test client -- test/updates
 tools/papyrus check client
 ```
 
-From `app`, run the browser-specific regression:
+For the remaining commands, change to `app` first. The browser regression uses Chrome.
 
 ```sh
-../../tools/flutter test --platform chrome test/updates/update_web_test.dart
+cd app
+../tools/flutter test --platform chrome test/updates/update_web_test.dart
 ```
 
-For the real process boundary, compile the harmless Setup fixture and run the
-Windows launcher tests. Use `.exe` for the output name on Windows and set
-`PAPYRUS_TEST_INSTALLER` to its absolute path:
+On Windows, run the native launcher regression from `app` in PowerShell with the project SDK installed. The fixture simulates a Setup executable.
 
-```sh
-../../tools/dart compile exe test/fixtures/update_installer.dart -o build/update-installer-fixture
-PAPYRUS_TEST_INSTALLER="$PWD/build/update-installer-fixture" ../../tools/flutter test test/updates/update_windows_test.dart
+```powershell
+New-Item -ItemType Directory -Force build | Out-Null
+../.fvm/flutter_sdk/bin/dart.bat compile exe test/fixtures/update_installer.dart -o build/update-installer-fixture.exe
+$env:PAPYRUS_TEST_INSTALLER = (Resolve-Path build/update-installer-fixture.exe).Path
+../.fvm/flutter_sdk/bin/flutter.bat test test/updates/update_windows_test.dart
 ```
 
 The Windows packaging workflow runs this fixture natively. It checks paths with
@@ -36,10 +37,10 @@ Inno Setup and validate the reader and its persisted library.
 
 ## Inspect the update screens
 
-On an Android emulator or connected test device:
+From `app`, use an Android emulator or connected test device. Replace `DEVICE_ID` with its Flutter device ID.
 
 ```sh
-../../tools/flutter drive --driver=test_driver/app_updates_driver.dart --target=integration_test/app_updates_test.dart --flavor direct -d DEVICE_ID
+../tools/flutter drive --driver=test_driver/app_updates_driver.dart --target=integration_test/app_updates_test.dart --flavor direct -d DEVICE_ID
 ```
 
 Screenshots are saved in `app/build/update-screenshots`. The test covers
@@ -49,8 +50,8 @@ this UI test; it does not prove an operating-system upgrade succeeded.
 Check the actual Android bridge in both flavors:
 
 ```sh
-../../tools/flutter test integration_test/update_platform_test.dart --flavor direct -d DEVICE_ID
-../../tools/flutter test integration_test/update_platform_test.dart --flavor play --dart-define=PAPYRUS_TEST_UPDATE_CHANNEL=play -d DEVICE_ID
+../tools/flutter test integration_test/update_platform_test.dart --flavor direct -d DEVICE_ID
+../tools/flutter test integration_test/update_platform_test.dart --flavor play --dart-define=PAPYRUS_TEST_UPDATE_CHANNEL=play -d DEVICE_ID
 ```
 
 Use a disposable emulator: these commands install debug builds with the same
