@@ -76,7 +76,8 @@ From the monorepo’s docs directory:
 ``project-plan`` reads GitHub and previews issue creation and updates.
 ``project-sync`` writes them and requires a clean, committed checkout of the monorepo.
 Push the specification commit before synchronization so its source links can be
-opened on GitHub.
+opened on GitHub. Issue links stay pinned to the last change to the requirement
+sources on the branch, so app and server commits leave those links stable.
 
 The commands use ``gh`` authentication with repository and Projects access:
 
