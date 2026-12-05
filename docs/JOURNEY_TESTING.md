@@ -32,6 +32,23 @@ tools/client/mobile_journey.sh emulator-5554 patrol_test/back_navigation_test.da
 
 The iPhone Back journey swipes from book details to the originating shelf, cancels a short edge swipe in the editor, and completes a swipe with unsaved changes.
 
+## Native timer notifications
+
+Use the synthetic notification host so the production provider does not clear
+test sessions. From `app/`, run the following against a disposable iOS simulator.
+
+```sh
+../tools/flutter build ios --debug --config-only --simulator --target integration_test/support/timer_notification_app.dart
+(cd ios && xcodebuild test -workspace Runner.xcworkspace -scheme Runner \
+  -destination 'platform=iOS Simulator,name=YOUR_TEST_SIMULATOR' -only-testing:RunnerTests \
+  -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
+  FLUTTER_TARGET=integration_test/support/timer_notification_app.dart)
+```
+
+For Android notification actions after backgrounding or process termination,
+run `../tools/flutter run -t integration_test/support/timer_notification_app.dart`
+from `app/` on the test device.
+
 ## Android cold restart and Monkey
 
 Use a fresh Android API 36 emulator with an empty Papyrus library. This check drives the normal debug APK from the host so the assertions survive process termination. It turns off Wi-Fi and mobile data during recovery, exercises the timer's notification action and starts Monkey in the populated reader. Run from the workspace:

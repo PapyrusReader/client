@@ -19,20 +19,7 @@ The Flutter package is `app/`, not the repository root. Commands below run from
 
 ## Implementation
 
-### Coding style
-
-When working in the Papyrus workspace, read `../CODING_STYLE.md` for the
-maintainer's reviewed examples. In standalone checkouts, follow these same rules:
-
-- Use 120-character formatter width and `trailing_commas: preserve`. Use trailing commas to keep deliberate multiline layouts.
-- Put blank lines around blocks and multiline statements when adjacent code exists. Keep consecutive single-line statements together, even when their purpose changes. Do not pad the start or end of a block.
-- Use meaningful local and callback names such as `activity`, `document`, `error`, and comparator operands `left`/`right`. Avoid redundant qualifiers.
-- Use braces for ordinary guards and conditional side effects. A compact consecutive table of immediate returns can remain inline when it is easier to scan.
-- Replace nested ternaries with clear branches or a switch. Simple ternaries, getters, and expression-bodied methods remain appropriate.
-- Extract meaningful constants and focused helpers for distracting details. Preserve scope, return values, null handling, types, and behavior.
-- Remove comments that restate obvious code and decorative section banners. Retain explanations of non-obvious constraints and contracts.
-- Keep related declarations together. Simple interface signatures need no blank lines between each member; multiline declarations and larger groups should be separated.
-- Apply these rules to changed code without broad unrelated reformatting.
+Follow the [coding style](../CODING_STYLE.md) for Dart formatting, naming and layout.
 
 ### Behavior and integration
 
@@ -50,18 +37,11 @@ The app resolves the reader from the sibling `reader/` directory. Run both app i
 
 ## Validation
 
-Use the workspace `.fvmrc` SDK via `../tools/flutter` and `../tools/dart` and `../tools/papyrus` from `app/`.
-
-- Dependencies: `flutter pub get --enforce-lockfile`.
-- Formatting: `dart format --output=none --set-exit-if-changed .`.
-- Analysis: `flutter analyze --no-fatal-warnings --no-fatal-infos` (same policy as CI).
-- Focused tests: `flutter test test/<domain>/<name>_test.dart`.
-- Suite/coverage: `flutter test --coverage`.
-- Web bootstrap and cover worker: `node --test test/web/*.cjs`.
-- Browser cover transport and drag-and-drop: `flutter test --platform chrome test/services/book_cover_storage_web_test.dart test/platform/book_import_drop_registration_web_test.dart`.
-- Web compile for platform-sensitive changes: `flutter build web --dart-define-from-file=.dart_defines`.
-
-CI runs browser checks alongside the Dart coverage job. The existing Code quality checks gate requires both jobs to pass. Test-duration summaries are generated from the retained JSON reports.
+Use the [development guide](../DEVELOPMENT.md) for the pinned CLI and focused
+widget tests. The [client CI workflow](../.github/workflows/client-ci.yml) lists
+the browser-specific cover, drag-and-drop and web update checks. Run those when
+changing browser behavior. For native reading and navigation use the
+[journey guide](../docs/JOURNEY_TESTING.md).
 
 Add the narrowest regression for changed behavior. UI changes need a relevant
 widget test and visual verification when a running target is available. Analyze

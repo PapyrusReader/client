@@ -36,10 +36,7 @@ implemented and verified product behavior.
 The monorepo tracks new product issues. The completed issues listed in
 ``github-project.json`` retain their original URLs and completion history.
 Synchronization reads those records for dependencies and preserves their issue
-and Project state. During cutover, pause synchronization, transfer the open
-product issues, verify their Project fields and relationships, and run
-``make project-plan`` before applying changes. A transferred item keeps its
-work ID even when GitHub gives it a new issue number.
+and Project state.
 
 A requirement may have several tasks. Use cases provide context and are not
 automatically converted into duplicate tasks.
