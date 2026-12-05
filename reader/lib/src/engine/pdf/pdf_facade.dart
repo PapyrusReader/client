@@ -876,7 +876,11 @@ final class _PdfrxFacade extends PdfReaderTools
               child: ReaderHighlightInteraction(
                 isSelecting: () => _textSelected,
                 hitTest: (position) {
-                  if (!controller.isReady) return null;
+                  // pdfrx exposes the document before it has laid out its pages.
+                  if (!spread.ready.isCompleted || !controller.isReady) {
+                    return null;
+                  }
+
                   final documentPosition = controller.globalToDocument(
                     position,
                   );
