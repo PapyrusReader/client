@@ -7,7 +7,10 @@ from fnmatch import fnmatchcase
 
 FLUTTER = {"app", "reader", "linux", "windows", "android", "journeys"}
 CONTRACT = {"app", "server", "contract", "journeys"}
-LANES = FLUTTER | CONTRACT | {"docs", "observability", "layout", "tooling"}
+LANES = FLUTTER | CONTRACT | {"docs", "observability", "layout", "tooling", "dev_pages"}
+COMPONENT_INSTRUCTIONS = {
+    "app/AGENTS.md", "reader/AGENTS.md", "server/AGENTS.md", "observability/AGENTS.md",
+}
 RULES = [
     (("app/**",), {"app", "journeys"}),
     (("reader/**",), {"reader", "app", "linux", "windows", "journeys"}),
@@ -37,7 +40,7 @@ RULES = [
       "app/lib/updates/**", "app/pubspec.*", "tools/client/*packaged*", "tools/client/run_packaged_smoke.py"),
      {"windows", "linux"}),
     (("app/android/**", "app/lib/updates/**", "app/pubspec.*", "tools/client/*android*"), {"android"}),
-    (("tools/client/**", "tools/release/**", "tools/backup/**", "tools/tests/**", "app/pubspec.yaml",
+    ((".vscode/tasks.json", "tools/client/**", "tools/release/**", "tools/backup/**", "tools/tests/**", "app/pubspec.yaml",
       "server/pyproject.toml", "server/uv.lock", "docs/_static/openapi.json"), {"tooling"}),
     (("tools/client/*journey*", "tools/client/*resilience*", "tools/client/test_browser_history.py",
       ".github/scripts/select_journeys.sh", ".github/scripts/test_journey_selection.py"), {"journeys"}),
@@ -63,6 +66,17 @@ RULES = [
 def select(paths):
     selected = set()
     for path in paths:
+        if path in COMPONENT_INSTRUCTIONS:
+            continue
+        if path == "server/README.md":
+            # uv builds the server package (including its README) in the contract job.
+            selected.add("contract")
+            continue
+        if path.startswith("server/frontend/dev-pages/"):
+            selected.add("dev_pages")
+            if path.startswith("server/frontend/dev-pages/templates/"):
+                selected.add("server")
+            continue
         matched = False
         for patterns, lanes in RULES:
             if any(fnmatchcase(path, pattern) for pattern in patterns):

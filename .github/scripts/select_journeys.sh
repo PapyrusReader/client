@@ -6,7 +6,7 @@ gestures=false
 history=false
 while IFS= read -r -d '' path; do
   case "$path" in
-    app/lib/powersync/papyrus_powersync_connector.dart|app/test/powersync/*) ;;
+    reader/AGENTS.md|app/lib/powersync/papyrus_powersync_connector.dart|app/test/powersync/*) ;;
     .github/workflows/resilience.yml|.github/scripts/select_journeys.sh|app/pubspec.*|app/lib/main.dart|\
     app/lib/data/*|app/lib/models/*|app/lib/powersync/*|app/lib/auth/*|app/lib/providers/auth_provider.dart|\
     app/lib/providers/sync_settings_provider.dart)
