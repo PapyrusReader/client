@@ -33,5 +33,3 @@ export 'src/presentation/papyrus_reader.dart';
 export 'src/presentation/reader_controls.dart' show ReaderOpeningView;
 export 'src/presentation/reader_theme_data.dart';
 export 'src/presentation/reader_ui_builders.dart';
-
-// Exercise the reader CI lane.
