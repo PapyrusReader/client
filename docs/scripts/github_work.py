@@ -519,7 +519,10 @@ def main():
                  "-b", "needs", ".", "_build/needs"], cwd=ROOT)
 
     items = export_items(json.loads(args.needs.read_text()), config)
-    revision = command(["git", "rev-parse", "HEAD"], cwd=ROOT).strip()
+    source_paths = sorted({path for item in items.values() for path in item["source_paths"]})
+    revision = command(["git", "log", "-1", "--first-parent", "--format=%H", "--", *source_paths], cwd=ROOT.parent).strip()
+    if not revision:
+        raise ValueError("Commit the requirement sources before exporting their GitHub links")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps({"source_revision": revision, "items": items}, indent=2) + "\n")
 
