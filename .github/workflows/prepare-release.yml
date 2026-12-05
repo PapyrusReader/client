@@ -73,8 +73,24 @@ jobs:
           set -euo pipefail
           [[ "$NOTES" =~ [^[:space:]] ]]
           printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
-          test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$GITHUB_SHA"
-          branch="release/$NUMBER-${GITHUB_SHA:0:12}"
+          prefix="release/$NUMBER-${GITHUB_SHA:0:12}"
+          branch=$prefix
+          proposal() {
+            gh pr list --base master --head "$branch" --state all --json number,state,isCrossRepository --jq '
+              map(select(.isCrossRepository == false)) |
+              (map(select(.state == "MERGED"))[0] // map(select(.state == "OPEN"))[0] // .[0]) |
+              if . then "\(.state):\(.number)" else "NEW" end'
+          }
+          # Key each replacement to the closed PR so retries find the same branch.
+          while true; do
+            previous=$(proposal)
+            case "$previous" in
+              CLOSED:*) branch="$prefix-after-${previous#*:}" ;;
+              MERGED:*) echo "Release proposal #${previous#*:} was already merged." >&2; exit 1 ;;
+              OPEN:*|NEW) break ;;
+              *) exit 1 ;;
+            esac
+          done
           git archive "$GITHUB_SHA" tools/release | tar -x -C "$RUNNER_TEMP"
           base_number=$(sed -n 's/^version: //p' app/pubspec.yaml)
           if git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
@@ -87,6 +103,7 @@ jobs:
             git show HEAD:docs/RELEASE_NOTES.md | cmp - "$RUNNER_TEMP/notes.md"
             test "$(sed -n 's/^version: //p' app/pubspec.yaml)" = "$NUMBER"
           else
+            test "$previous" = NEW
             source="$SOURCE"
             git config user.name "Papyrus Release"
             git config user.email "release@papyrus-reader.com"
@@ -98,12 +115,14 @@ jobs:
             git commit -m "Release Papyrus $NUMBER" -m "Papyrus-Source: $source"
           fi
           python3 "$RUNNER_TEMP/tools/release/prepare.py" verify-candidate "$source"
+          test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$GITHUB_SHA"
+          tag=$(git ls-remote --tags origin "refs/tags/v$NUMBER")
+          if [[ -n "$tag" ]]; then echo "Release tag v$NUMBER already exists." >&2; exit 1; fi
           git push origin "HEAD:refs/heads/$branch"
-          state=$(gh pr list --base master --head "$branch" --state all --json state --jq '.[0].state // ""')
-          case "$state" in
-            OPEN) ;;
-            CLOSED|MERGED) echo "This release candidate was already $state." >&2; exit 1 ;;
-            "")
+          current=$(proposal)
+          case "$current" in
+            OPEN:*) gh pr view "${current#*:}" --json url --jq .url ;;
+            NEW)
               published=$(gh release view --json tagName --jq .tagName)
               published_sha=$(git rev-parse --verify "refs/tags/${published}^{commit}")
               repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
@@ -115,5 +134,5 @@ jobs:
               } > "$RUNNER_TEMP/release-pr.md"
               gh pr create --base master --head "$branch" --title "Release Papyrus $NUMBER" --body-file "$RUNNER_TEMP/release-pr.md"
               ;;
-          esac
-          gh pr view "$branch" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
+            *) echo "Release proposal changed during preparation ($current). Retry to select its successor." >&2; exit 1 ;;
+          esac >> "$GITHUB_STEP_SUMMARY"
