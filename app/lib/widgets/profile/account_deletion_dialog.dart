@@ -33,6 +33,11 @@ Future<void> showAccountDeletionDialog(
     ),
   );
 
+  if (authorization != null && auth.pendingVerification != null) {
+    router.go('/verification');
+    return;
+  }
+
   if (message == null) {
     return;
   }

@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+
+{% block page_content %}
+  <header class="dev-page-header">
+    <h1>Authentication sandbox</h1>
+    <p>Exercise registration, login, browser OAuth, token refresh, recovery, and protected calls with explicit runtime status.</p>
+  </header>
+
+  <section class="dev-rail" data-shell-marker="sticky-status-rail">
+    <div class="dev-rail__group">
+      <span id="auth-rail-state" class="dev-chip dev-chip--muted">Signed out</span>
+      <span id="auth-rail-identity" class="dev-rail__text">No authenticated user loaded.</span>
+    </div>
+    <div class="dev-rail__group">
+      <span id="auth-rail-access" class="dev-chip dev-chip--muted">No access token</span>
+      <span id="auth-rail-refresh" class="dev-chip dev-chip--muted">No refresh token</span>
+    </div>
+    <div class="dev-rail__group dev-rail__group--stacked">
+      <div class="dev-rail__meta">
+        <span id="auth-rail-action" class="dev-rail__label">Idle</span>
+        <span id="auth-rail-updated" class="dev-rail__timestamp">Waiting for activity</span>
+      </div>
+      <div id="auth-rail-outcome" class="dev-rail__outcome">No actions have been triggered yet.</div>
+    </div>
+  </section>
+
+  <div class="dev-grid dev-grid--auth">
+    <section class="dev-panel">
+      <div class="dev-panel__header">
+        <div>
+          <div class="dev-panel__eyebrow">Credentials</div>
+          <h2>Account Inputs</h2>
+        </div>
+      </div>
+      <label for="email">Email</label>
+      <input id="email" type="email" value="sandbox@example.com" />
+      <label for="password">Password</label>
+      <input id="password" type="password" value="SecureP@ss123" />
+      <label for="new-password">New Password</label>
+      <input id="new-password" type="password" value="NewSecureP@ss123" />
+      <label for="display-name">Display Name</label>
+      <input id="display-name" type="text" value="Sandbox User" />
+      <label for="client-type">Client Type</label>
+      <input id="client-type" type="text" value="web" />
+      <label for="device-label">Device Label</label>
+      <input id="device-label" type="text" value="auth-sandbox" />
+      <p class="dev-panel__status" id="auth-credentials-status">Ready for registration or login.</p>
+    </section>
+
+    <section class="dev-panel">
+      <div class="dev-panel__header">
+        <div>
+          <div class="dev-panel__eyebrow">Primary Flow</div>
+          <h2>Auth Actions</h2>
+        </div>
+      </div>
+      <div class="dev-action-stack">
+        <div class="dev-action-group">
+          <div class="dev-action-group__title">Signed-out actions</div>
+          <div class="dev-inline">
+            <button id="register">Register</button>
+            <button id="login">Login</button>
+            <button id="google-login">Google Login</button>
+          </div>
+        </div>
+        <div class="dev-action-group">
+          <div class="dev-action-group__title">Signed-in actions</div>
+          <div class="dev-inline">
+            <button id="refresh" disabled>Refresh</button>
+            <button id="logout" class="secondary" disabled>Logout</button>
+            <button id="logout-all" class="secondary" disabled>Logout All</button>
+          </div>
+          <div class="dev-inline">
+            <button id="google-link" class="secondary" disabled>Link Google</button>
+            <button id="get-me" class="secondary" disabled>Load /users/me</button>
+            <button id="session-state" class="secondary" disabled>Session State</button>
+          </div>
+          <div class="dev-inline">
+            <button id="powersync-token" class="secondary" disabled>PowerSync Token</button>
+          </div>
+        </div>
+      </div>
+      <p class="dev-panel__status" id="auth-actions-status">Signed-in actions are disabled until the sandbox has an active session.</p>
+    </section>
+
+    <section class="dev-panel">
+      <div class="dev-panel__header">
+        <div>
+          <div class="dev-panel__eyebrow">Recovery</div>
+          <h2>OAuth And Email</h2>
+        </div>
+      </div>
+      <label for="exchange-code">Exchange Code</label>
+      <input id="exchange-code" type="text" />
+      <div class="dev-inline">
+        <button id="exchange" disabled>Exchange Code</button>
+        <button id="complete-link" class="secondary" disabled>Complete Link</button>
+      </div>
+      <div class="dev-inline">
+        <button id="resend-verification">Resend Verification</button>
+        <button id="forgot-password" class="secondary">Forgot Password</button>
+      </div>
+      <label for="verification-token">Verification / Reset Token</label>
+      <input id="verification-token" type="text" />
+      <div class="dev-inline">
+        <button id="verify-email" disabled>Verify Email</button>
+        <button id="reset-password" class="secondary" disabled>Reset Password</button>
+      </div>
+      <p class="dev-panel__status" id="auth-recovery-status">Paste an exchange or email token to enable the matching actions.</p>
+    </section>
+
+    <section class="dev-panel">
+      <div class="dev-panel__header">
+        <div>
+          <div class="dev-panel__eyebrow">Diagnostics</div>
+          <h2>Token Payloads</h2>
+        </div>
+      </div>
+      <label for="access-token">Access Token</label>
+      <textarea id="access-token" readonly></textarea>
+      <label for="refresh-token">Refresh Token</label>
+      <textarea id="refresh-token" readonly></textarea>
+      <label for="claims">Decoded Claims</label>
+      <pre id="claims" class="dev-mono dev-output-block">{}</pre>
+      <p class="dev-panel__status" id="auth-diagnostics-status">Token payloads appear here after a successful auth flow.</p>
+    </section>
+
+    <section class="dev-panel dev-panel--full">
+      <div class="dev-panel__header">
+        <div>
+          <div class="dev-panel__eyebrow">Output</div>
+          <h2>Last Response</h2>
+        </div>
+      </div>
+      <pre id="last-response" class="dev-mono dev-output-block">{}</pre>
+    </section>
+  </div>
+{% endblock %}

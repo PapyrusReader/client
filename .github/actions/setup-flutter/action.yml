@@ -1,0 +1,12 @@
+name: Set up Papyrus Flutter
+description: Install the pinned Flutter SDK used by the app and reader.
+runs:
+  using: composite
+  steps:
+    - id: sdk
+      shell: bash
+      run: echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
+    - uses: subosito/flutter-action@v2
+      with:
+        flutter-version: ${{ steps.sdk.outputs.version }}
+        cache: true
