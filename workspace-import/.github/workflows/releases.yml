@@ -1,0 +1,27 @@
+name: Coordinated release versions
+
+on:
+  push:
+    branches: [development, master]
+    paths: ['release.json', 'client', 'server', 'tools/release.py', '.github/workflows/releases.yml']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tools/release.py check --committed
