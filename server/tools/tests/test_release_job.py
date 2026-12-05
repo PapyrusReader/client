@@ -1,4 +1,3 @@
-import json
 import os
 import shutil
 import subprocess
@@ -17,9 +16,9 @@ class ReleaseJobTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
-        self.checkout = root / "server"
-        self.checkout.mkdir()
-        self.git("init", "--quiet", "-b", "master")
+        self.checkout = root / "mono" / "server"
+        self.checkout.mkdir(parents=True)
+        subprocess.run(["git", "init", "--quiet", "-b", "master", self.checkout.parent], check=True)
         self.git("config", "user.name", "Release Test")
         self.git("config", "user.email", "test@example.test")
         self.git("config", "commit.gpgsign", "false")
@@ -45,27 +44,19 @@ class ReleaseJobTests(unittest.TestCase):
         shutil.copytree(self.checkout, self.production, ignore=shutil.ignore_patterns(".git"))
         (self.directory / "release.txt").write_text("new configuration\n")
         (self.directory / "compose.yml").write_text("new configuration\n")
+        app = self.checkout.parent / "app"
+        app.mkdir()
+        (app / "pubspec.yaml").write_text("version: 1.0.1+2\n")
+        self.git("add", "../app")
         self.git("add", "deploy/release.txt", "deploy/compose.yml")
         self.git("commit", "--quiet", "-m", "New release")
         revision = self.git("rev-parse", "HEAD")
         remote = root / "server.git"
-        self.git("clone", "--quiet", "--bare", str(self.checkout), str(remote))
+        self.git("clone", "--quiet", "--bare", str(self.checkout.parent), str(remote))
         self.git("remote", "add", "origin", str(remote))
         self.git("checkout", "--quiet", "--detach", self.previous)
         image = "ghcr.io/papyrusreader/server@sha256:" + "a" * 64
         self.request = {"version": "1.0.1", "revision": revision, "image": image}
-        workspace = self.checkout.parent / "workspace"
-        workspace.mkdir()
-
-        self.workspace_git("init", "--quiet", "-b", "master")
-        self.workspace_git("config", "user.name", "Release Test")
-        self.workspace_git("config", "user.email", "test@example.test")
-        self.workspace_git("config", "commit.gpgsign", "false")
-        (workspace / "release.json").write_text(json.dumps({"version": "1.0.1", "orchestrator": "octopus"}))
-        self.workspace_git("add", "release.json")
-        self.workspace_git("update-index", "--add", "--cacheinfo", f"160000,{revision},server")
-        self.workspace_git("commit", "-qm", "Authorize selected server")
-        self.request["manifest"] = self.workspace_git("rev-parse", "HEAD")
         self.backup = root / "backup-check"
         self.backup.write_text(
             "#!/bin/sh\nset -eu\ngrep -qx PAPYRUS_VERSION=1.0.0 production.env\n"
@@ -94,15 +85,15 @@ class ReleaseJobTests(unittest.TestCase):
                 "FIXTURE_IMAGE": image,
                 "FIXTURE_CHECKOUT": str(self.checkout),
                 "GIT_CONFIG_COUNT": "1",
-                "GIT_CONFIG_KEY_0": f"url.{workspace.as_uri()}.insteadOf",
-                "GIT_CONFIG_VALUE_0": "https://github.com/PapyrusReader/papyrus.git",
+                "GIT_CONFIG_KEY_0": f"url.{remote.as_uri()}.insteadOf",
+                "GIT_CONFIG_VALUE_0": "https://github.com/PapyrusReader/client.git",
             },
         )
         environment.start()
         self.addCleanup(environment.stop)
-
-    def workspace_git(self, *args: str) -> str:
-        return subprocess.check_output(["git", *args], cwd=self.checkout.parent / "workspace", text=True).strip()
+        inspect = patch("release_job.verify_running")
+        self.verify_running = inspect.start()
+        self.addCleanup(inspect.stop)
 
     def git(self, *args: str) -> str:
         return subprocess.check_output(["git", *args], cwd=self.checkout, text=True).strip()
@@ -110,10 +101,21 @@ class ReleaseJobTests(unittest.TestCase):
     def test_pins_both_services_and_checks_backup_before_deploy(self) -> None:
         deploy(self.checkout, self.backup, self.request)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.request["revision"])
-        self.assertEqual(self.settings.read_text(), "PAPYRUS_VERSION=1.0.1\nOTHER=example\n")
+        self.assertEqual(
+            self.settings.read_text(),
+            f"PAPYRUS_VERSION=1.0.1\nOTHER=example\nPAPYRUS_SERVER_IMAGE={self.request['image']}\n",
+        )
         self.assertEqual(self.settings.stat().st_mode & 0o777, 0o600)
         actions = (self.directory / "job.log").read_text().splitlines()
         self.assertEqual(actions, ["backup", f"deploy 1.0.1 {self.request['image']}"])
+
+    def test_interrupted_deploy_reuses_verified_backup_and_finishes_staged_files(self) -> None:
+        with patch("release_job.verify_running", side_effect=JobError("interrupted")), self.assertRaises(JobError):
+            deploy(self.checkout, self.backup, self.request, deployment=self.production)
+
+        deploy(self.checkout, self.backup, self.request, deployment=self.production)
+        self.assertFalse((self.production / "deploy/.release-job-state.json").exists())
+        self.assertEqual((self.production / "deploy/job.log").read_text().splitlines().count("backup"), 1)
 
     def test_backup_failure_leaves_source_and_settings_at_previous_deployment(self) -> None:
         self.backup.write_text("#!/bin/sh\nexit 1\n")
@@ -127,8 +129,7 @@ class ReleaseJobTests(unittest.TestCase):
 
     def test_wrong_revision_and_mutable_image_fail_before_backup(self) -> None:
         for overrides, message in (
-            ({"revision": self.previous}, "approved workspace manifest"),
-            ({"manifest": None}, "full workspace manifest"),
+            ({"revision": self.previous}, "no longer authorizes"),
             ({"image": "ghcr.io/papyrusreader/server:1.0.1"}, "image digest"),
         ):
             with self.subTest(overrides=overrides), self.assertRaisesRegex(JobError, message):
@@ -136,23 +137,15 @@ class ReleaseJobTests(unittest.TestCase):
 
         self.assertFalse((self.directory / "job.log").exists())
 
-    def test_workspace_master_authorizes_only_its_pinned_revision_and_version(self) -> None:
+    def test_master_authorizes_only_its_revision_and_version(self) -> None:
         revision = self.request["revision"]
-        manifest = self.request["manifest"]
-        workspace = self.checkout.parent / "workspace"
-        check_release(self.checkout, revision, "1.0.1", manifest)
+        check_release(self.checkout, revision, "1.0.1")
 
-        for wrong_revision, wrong_version in ((self.previous, "1.0.1"), (revision, "1.0.2")):
-            with self.assertRaisesRegex(JobError, "approved workspace manifest"):
-                check_release(self.checkout, wrong_revision, wrong_version, manifest)
-
-        self.workspace_git("commit", "--allow-empty", "-qm", "Unrelated workspace work")
-        check_release(self.checkout, revision, "1.0.1", manifest)
-        (workspace / "release.json").write_text(json.dumps({"version": "1.0.2", "orchestrator": "octopus"}))
-        self.workspace_git("commit", "-qam", "Supersede release")
+        with self.assertRaisesRegex(JobError, "approved release"):
+            check_release(self.checkout, revision, "1.0.2")
 
         with self.assertRaisesRegex(JobError, "no longer authorizes"):
-            check_release(self.checkout, revision, "1.0.1", manifest)
+            check_release(self.checkout, self.previous, "1.0.1")
 
     def test_registry_image_must_label_the_requested_revision(self) -> None:
         with (
@@ -170,7 +163,8 @@ class ReleaseJobTests(unittest.TestCase):
 
         self.assertEqual((self.production / "deploy/compose.yml").read_text(), "new configuration\n")
         self.assertEqual(
-            (self.production / "deploy/production.env").read_text(), "PAPYRUS_VERSION=1.0.1\nOTHER=example\n"
+            (self.production / "deploy/production.env").read_text(),
+            f"PAPYRUS_VERSION=1.0.1\nOTHER=example\nPAPYRUS_SERVER_IMAGE={self.request['image']}\n",
         )
         self.assertEqual(local.read_text(), "keep\n")
 

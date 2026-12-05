@@ -1,0 +1,113 @@
+name: Prepare release
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      preview:
+        description: Calculate the number without opening a PR
+        type: boolean
+        default: true
+      notes:
+        description: Reader-facing release notes (required when creating a PR)
+        type: string
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: prepare-production-release
+  cancel-in-progress: false
+
+jobs:
+  number:
+    if: github.ref == 'refs/heads/master'
+    environment: release
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.preview.outputs.number }}
+      source: ${{ steps.preview.outputs.source }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r tools/client/play-requirements.txt
+      - id: preview
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          play=$(PYTHONPATH=tools/client python3 -c 'from play_internal import highest_build; print(highest_build())')
+          number=$(python3 tools/release/prepare.py next "$BUMP" --play-build "$play")
+          source=$(git rev-parse origin/development)
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+          echo "Papyrus $number from development at $source (highest Play code $play)" >> "$GITHUB_STEP_SUMMARY"
+  propose:
+    needs: number
+    if: '!inputs.preview'
+    runs-on: ubuntu-latest
+    environment: release-promotion
+    steps:
+      - uses: actions/create-github-app-token@v2
+        id: author
+        with:
+          app-id: ${{ vars.PAPYRUS_APP_ID }}
+          private-key: ${{ secrets.PAPYRUS_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.author.outputs.token }}
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ steps.author.outputs.token }}
+          SOURCE: ${{ needs.number.outputs.source }}
+          NUMBER: ${{ needs.number.outputs.number }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          test -n "$NOTES"
+          test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$GITHUB_SHA"
+          branch="release/$NUMBER-${GITHUB_SHA:0:12}"
+          git archive "$GITHUB_SHA" tools/release | tar -x -C "$RUNNER_TEMP"
+          base_number=$(sed -n 's/^version: //p' app/pubspec.yaml)
+          if git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+            git switch --detach "origin/$branch"
+            test "$(git rev-parse HEAD^1)" = "$GITHUB_SHA"
+            source=$(git show -s --format='%(trailers:key=Papyrus-Source,valueonly)' HEAD)
+            [[ "$source" =~ ^[0-9a-f]{40}$ ]]
+            git merge-base --is-ancestor "$source" HEAD
+            git merge-base --is-ancestor "$source" "$SOURCE"
+            test "$(git show HEAD:docs/RELEASE_NOTES.md)" = "$NOTES"
+            test "$(sed -n 's/^version: //p' app/pubspec.yaml)" = "$NUMBER"
+          else
+            source="$SOURCE"
+            git config user.name "Papyrus Release"
+            git config user.email "release@papyrus-reader.com"
+            git switch -c "$branch"
+            git merge --no-ff --no-commit "$source"
+            python3 "$RUNNER_TEMP/tools/release/prepare.py" write "${NUMBER%+*}" "${NUMBER#*+}"
+            printf '%s\n' "$NOTES" > docs/RELEASE_NOTES.md
+            git add app/pubspec.yaml server/{pyproject.toml,uv.lock} docs/{_static/openapi.json,RELEASE_NOTES.md}
+            git commit -m "Release Papyrus $NUMBER" -m "Papyrus-Source: $source"
+          fi
+          python3 "$RUNNER_TEMP/tools/release/prepare.py" verify-candidate "$source"
+          git push origin "HEAD:refs/heads/$branch"
+          state=$(gh pr list --base master --head "$branch" --state all --json state --jq '.[0].state // ""')
+          case "$state" in
+            OPEN) ;;
+            CLOSED|MERGED) echo "This release candidate was already $state." >&2; exit 1 ;;
+            "")
+              {
+                printf 'Promote %s from development at %s (production source %s, version %s).\n\n' "$NUMBER" "$source" "$GITHUB_SHA" "$base_number"
+                git show HEAD:docs/RELEASE_NOTES.md
+              } > "$RUNNER_TEMP/release-pr.md"
+              gh pr create --base master --head "$branch" --title "Release Papyrus $NUMBER" --body-file "$RUNNER_TEMP/release-pr.md"
+              ;;
+          esac
+          gh pr view "$branch" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"

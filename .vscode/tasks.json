@@ -1,58 +1,235 @@
 {
   "version": "2.0.0",
-  "options": {
-    "cwd": "${workspaceFolder}/app/"
-  },
   "tasks": [
     {
-      "label": "Papyrus (web)",
+      "label": "Setup workspace",
       "type": "shell",
-      "command": "flutter",
-      "args": [
-        "run",
-        "-d",
-        "chrome",
-         "--dart-define-from-file",
-         ".dart_defines",
-         "--web-port",
-         "3000"
-      ]
+      "command": "${workspaceFolder}/.vscode/setup.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "clear": true,
+        "reveal": "always"
+      }
     },
     {
-      "label": "Papyrus (android)",
+      "label": "Client",
       "type": "shell",
-      "command": "flutter",
-      "args": [
-        "run",
-        "-d",
-        "android",
-         "--dart-define-from-file",
-         ".dart_defines"
-      ]
+      "command": "${workspaceFolder}/tools/papyrus run client",
+      "options": {
+        "cwd": "${workspaceFolder}/app"
+      },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated"
+      }
     },
     {
-      "label": "Papyrus (iOS)",
+      "label": "Back-end",
       "type": "shell",
-      "command": "flutter",
-      "args": [
-        "run",
-        "-d",
-        "ios",
-         "--dart-define-from-file",
-         ".dart_defines"
-      ]
+      "command": "${workspaceFolder}/tools/papyrus run server",
+      "options": {
+        "cwd": "${workspaceFolder}/server"
+      },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated"
+      }
     },
     {
-      "label": "Papyrus (Linux)",
+      "label": "Storage",
       "type": "shell",
-      "command": "flutter",
+      "command": "docker compose up database mailpit powersync-storage powersync",
+      "options": {
+        "cwd": "${workspaceFolder}/server"
+      },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "Purge",
+      "type": "shell",
+      "command": "${workspaceFolder}/.vscode/purge.sh",
       "args": [
-        "run",
-        "-d",
-        "linux",
-         "--dart-define-from-file",
-         ".dart_defines"
-      ]
+        "${input:confirmProjectDataReset}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "clear": true,
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "Diagnose workspace",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/papyrus",
+      "args": [
+        "doctor"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "Check client",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/papyrus",
+      "args": [
+        "check",
+        "client"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "Check server",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/papyrus",
+      "args": [
+        "check",
+        "server"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "Check tooling",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/papyrus",
+      "args": [
+        "check",
+        "tooling"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "Test client",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/papyrus",
+      "args": [
+        "test",
+        "client"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "Test server",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/papyrus",
+      "args": [
+        "test",
+        "server"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "Check reader",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/papyrus",
+      "args": [
+        "check",
+        "reader"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "Test reader",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/papyrus",
+      "args": [
+        "test",
+        "reader"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "Check all",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/papyrus",
+      "args": [
+        "check",
+        "all"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "reveal": "always"
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "id": "confirmProjectDataReset",
+      "type": "promptString",
+      "description": "Destructive: type RESET to delete all local Papyrus DB, media, PowerSync, OPFS, and browser state",
+      "default": ""
     }
   ]
 }

@@ -1,30 +1,6 @@
 name: Linux packaging check
 
-on:
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - 'app/**'
-      - 'tools/run_packaged_smoke.py'
-      - 'tools/check_packaged_reader.*'
-      - 'tools/install_linux_build_dependencies.sh'
-      - 'tools/package_linux.sh'
-      - 'tools/complete_appimage_libraries.py'
-      - 'tools/extract_appimage.py'
-      - 'tools/check_linux_packages.sh'
-      - 'tools/setup_packaging_apparmor.sh'
-      - 'tools/check_appimage_runtime.sh'
-      - 'packaging/linux/**'
-      - 'docs/INSTALL.md'
-      - '.github/workflows/release.yml'
-      - '.github/workflows/linux-packaging.yml'
-
-permissions:
-  contents: read
-
-concurrency:
-  group: linux-packaging-${{ github.ref }}
-  cancel-in-progress: true
+on: workflow_call
 
 jobs:
   linux:
@@ -36,11 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux dependencies
-        run: bash ../tools/install_linux_build_dependencies.sh
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.9'
-          cache: true
+        run: bash ../tools/client/install_linux_build_dependencies.sh
+      - uses: ./.github/actions/setup-flutter
       - name: Install locked dependencies
         run: flutter pub get --enforce-lockfile
       - name: Validate watched folders and update flows on Linux
@@ -48,18 +21,18 @@ jobs:
       - name: Compile Linux release
         run: flutter build linux --release
       - name: Package Linux downloads
-        run: bash ../tools/package_linux.sh v0.0.0+1
+        run: bash ../tools/client/package_linux.sh v0.0.0+1
       - name: Configure isolated AppImage namespace permission
-        run: bash ../tools/setup_packaging_apparmor.sh
+        run: bash ../tools/client/setup_packaging_apparmor.sh
 
       - name: Check Linux packages
-        run: bash ../tools/check_linux_packages.sh v0.0.0+1
+        run: bash ../tools/client/check_linux_packages.sh v0.0.0+1
       - name: Build instrumented reader package
         run: flutter build linux --release --target integration_test/desktop_package_smoke.dart --dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false
       - name: Package reader test build
-        run: bash ../tools/package_linux.sh v0.0.0+2
+        run: bash ../tools/client/package_linux.sh v0.0.0+2
       - name: Validate packaged EPUB/PDF and offline storage
-        run: bash ../tools/check_packaged_reader.sh v0.0.0+2 v0.0.0+1
+        run: bash ../tools/client/check_packaged_reader.sh v0.0.0+2 v0.0.0+1
       - name: Save native package validation reports
         if: always()
         uses: actions/upload-artifact@v4

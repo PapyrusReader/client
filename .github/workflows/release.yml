@@ -1,60 +1,47 @@
-name: Release
-
-run-name: Build client ${{ inputs.manifest }}
+name: Release Papyrus
 on:
+  push:
+    branches: [master]
   workflow_dispatch:
     inputs:
-      manifest:
-        description: 'Approved Papyrus workspace master commit'
-        required: true
-        type: string
+      rehearsal:
+        description: Build and verify artifacts without publishing or deploying
+        type: boolean
+        default: true
 
 permissions:
   contents: read
-
 concurrency:
-  group: release-${{ inputs.manifest }}
+  group: papyrus-production-release
   cancel-in-progress: false
-
-env:
-  FLUTTER_VERSION: '3.47.9'
 
 jobs:
   version:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     outputs:
-      revision: ${{ steps.source.outputs.revision }}
+      revision: ${{ github.sha }}
       release: ${{ steps.version.outputs.release }}
       version: ${{ steps.version.outputs.version }}
       build_number: ${{ steps.version.outputs.build_number }}
       tag: ${{ steps.version.outputs.tag }}
     steps:
-      - name: Check out the protected workspace release branch
-        uses: actions/checkout@v4
-        with:
-          repository: PapyrusReader/papyrus
-          ref: master
-          fetch-depth: 0
-          path: workspace
-      - name: Resolve approved component revision
-        id: source
-        working-directory: workspace
-        env:
-          MANIFEST: ${{ inputs.manifest }}
-        run: python3 tools/octopus/source.py client "$MANIFEST"
       - uses: actions/checkout@v4
         with:
-          ref: ${{ steps.source.outputs.revision }}
           fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m unittest discover -s tools/tests -v
-      - name: Check committed version
-        id: version
-        run: python tools/release_gate.py client --manual
-
+      - id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+          REHEARSAL: ${{ inputs.rehearsal }}
+        run: |
+          if [[ "$EVENT" == push ]]; then
+            python3 tools/release/version.py client --production --base "$BEFORE"
+          else
+            test "$REHEARSAL" = true
+            python3 tools/release/version.py client --manual --rehearsal
+          fi
+          python3 tools/release/prepare.py check
   build-android:
     needs: version
     if: needs.version.outputs.release == 'true'
@@ -81,15 +68,12 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
+      - uses: ./.github/actions/setup-flutter
       - name: Validate endpoints and restore upload key
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          python ../tools/release_gate.py client --endpoints
+          python ../tools/release/version.py client --endpoints
           test -n "$KEYSTORE_BASE64" && test -n "$ANDROID_KEYSTORE_PASSWORD" && test -n "$ANDROID_KEY_ALIAS" && test -n "$ANDROID_KEY_PASSWORD" || { echo "Configure the Android upload-key secrets in the release environment"; exit 1; }
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
           chmod 600 "$ANDROID_KEYSTORE_PATH"
@@ -101,10 +85,10 @@ jobs:
             --dart-define=PAPYRUS_API_BASE_URL="$PAPYRUS_API_BASE_URL" \
             --dart-define=POWERSYNC_SERVICE_URL="$POWERSYNC_SERVICE_URL"
       - name: Check Play distribution permissions
-        run: python ../tools/check_android_distribution.py build/app/intermediates/merged_manifests/playRelease/processPlayReleaseManifest/AndroidManifest.xml --flavor play
+        run: python ../tools/client/check_android_distribution.py build/app/intermediates/merged_manifests/playRelease/processPlayReleaseManifest/AndroidManifest.xml --flavor play
       - name: Check 16 KB native and bundle alignment
         run: |
-          python ../tools/check_android_bundle.py build/app/outputs/bundle/playRelease/app-play-release.aab
+          python ../tools/client/check_android_bundle.py build/app/outputs/bundle/playRelease/app-play-release.aab
           curl --fail --location --retry 3 https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar --output "$RUNNER_TEMP/bundletool.jar"
           printf 'a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  %s/bundletool.jar\n' "$RUNNER_TEMP" | sha256sum --check
           java -jar "$RUNNER_TEMP/bundletool.jar" dump config --bundle=build/app/outputs/bundle/playRelease/app-play-release.aab > "$RUNNER_TEMP/bundle-config.json"
@@ -115,8 +99,8 @@ jobs:
           flutter build appbundle --flavor direct --release \
             --dart-define=PAPYRUS_API_BASE_URL="$PAPYRUS_API_BASE_URL" \
             --dart-define=POWERSYNC_SERVICE_URL="$POWERSYNC_SERVICE_URL"
-          python ../tools/check_android_distribution.py build/app/intermediates/merged_manifests/directRelease/processDirectReleaseManifest/AndroidManifest.xml --flavor direct
-          python ../tools/package_android_apk.py build/app/outputs/bundle/directRelease/app-direct-release.aab \
+          python ../tools/client/check_android_distribution.py build/app/intermediates/merged_manifests/directRelease/processDirectReleaseManifest/AndroidManifest.xml --flavor direct
+          python ../tools/client/package_android_apk.py build/app/outputs/bundle/directRelease/app-direct-release.aab \
             --bundletool "$RUNNER_TEMP/bundletool.jar" \
             --build-tools "$ANDROID_HOME/build-tools/36.0.0" --output . --tag "$RELEASE_TAG"
       - name: Name Android bundle download
@@ -154,13 +138,10 @@ jobs:
           ref: ${{ needs.version.outputs.revision }}
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
+        uses: ./.github/actions/setup-flutter
 
       - name: Validate release configuration
-        run: python ../tools/release_gate.py client --endpoints
+        run: python ../tools/release/version.py client --endpoints
 
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
@@ -176,7 +157,7 @@ jobs:
 
       - name: Create archive
         run: |
-          python ../tools/release_assets.py stamp-web build/web --tag "$RELEASE_TAG" --revision "${{ needs.version.outputs.revision }}"
+          python ../tools/client/release_assets.py stamp-web build/web --tag "$RELEASE_TAG" --revision "${{ needs.version.outputs.revision }}"
           cd build/web
           zip -r "../../papyrus-${RELEASE_TAG}-web.zip" .
 
@@ -207,16 +188,13 @@ jobs:
           ref: ${{ needs.version.outputs.revision }}
 
       - name: Install Linux dependencies
-        run: bash ../tools/install_linux_build_dependencies.sh
+        run: bash ../tools/client/install_linux_build_dependencies.sh
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
+        uses: ./.github/actions/setup-flutter
 
       - name: Validate release configuration
-        run: python ../tools/release_gate.py client --endpoints
+        run: python ../tools/release/version.py client --endpoints
 
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
@@ -230,13 +208,13 @@ jobs:
             --build-number=${{ needs.version.outputs.build_number }}
 
       - name: Package Linux downloads
-        run: bash ../tools/package_linux.sh "$RELEASE_TAG"
+        run: bash ../tools/client/package_linux.sh "$RELEASE_TAG"
 
       - name: Configure isolated AppImage namespace permission
-        run: bash ../tools/setup_packaging_apparmor.sh
+        run: bash ../tools/client/setup_packaging_apparmor.sh
 
       - name: Verify Linux packages
-        run: bash ../tools/check_linux_packages.sh "$RELEASE_TAG"
+        run: bash ../tools/client/check_linux_packages.sh "$RELEASE_TAG"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -266,13 +244,10 @@ jobs:
           ref: ${{ needs.version.outputs.revision }}
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
+        uses: ./.github/actions/setup-flutter
 
       - name: Validate release configuration
-        run: python ../tools/release_gate.py client --endpoints
+        run: python ../tools/release/version.py client --endpoints
 
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
@@ -286,13 +261,13 @@ jobs:
             --build-number=${{ needs.version.outputs.build_number }}
 
       - name: Package Windows downloads
-        run: ../tools/package_windows.ps1 -Tag $env:RELEASE_TAG
+        run: ../tools/client/package_windows.ps1 -Tag $env:RELEASE_TAG
 
       - name: Verify Windows installer
-        run: ../tools/check_windows_package.ps1 -Tag $env:RELEASE_TAG
+        run: ../tools/client/check_windows_package.ps1 -Tag $env:RELEASE_TAG
 
       - name: Verify Windows ZIP
-        run: ../tools/check_windows_zip.ps1 -Tag $env:RELEASE_TAG
+        run: ../tools/client/check_windows_zip.ps1 -Tag $env:RELEASE_TAG
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -324,13 +299,108 @@ jobs:
         env:
           APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
           APT_SIGNING_FINGERPRINT: ${{ vars.APT_SIGNING_FINGERPRINT }}
-        run: python3 tools/apt_repository.py artifacts --tag "$RELEASE_TAG"
+        run: python3 tools/client/apt_repository.py artifacts --tag "$RELEASE_TAG"
       - name: Verify and seal release
-        run: python3 tools/release_assets.py seal artifacts --tag "$RELEASE_TAG" --revision "${{ needs.version.outputs.revision }}"
+        run: python3 tools/client/release_assets.py seal artifacts --tag "$RELEASE_TAG" --revision "${{ needs.version.outputs.revision }}"
       - name: Retain the verified, signed downloads for publication
+        id: artifact
         uses: actions/upload-artifact@v4
         with:
           name: sealed-release
           path: artifacts/*
           retention-days: 30
           if-no-files-found: error
+      - name: Report signed build identity
+        env:
+          ID: ${{ steps.artifact.outputs.artifact-id }}
+          SHA256: ${{ steps.artifact.outputs.artifact-digest }}
+        run: echo "Sealed artifact $ID at SHA-256 $SHA256 from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  image:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: server
+          push: ${{ github.event_name == 'push' }}
+          platforms: linux/amd64,linux/arm64
+          tags: |
+            ghcr.io/papyrusreader/server:${{ needs.version.outputs.version }}
+            ghcr.io/papyrusreader/server:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: [version, image, seal]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Deploy exact image and verify live server
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+          SERVER_HOST: ${{ vars.SERVER_SSH_HOST }}
+          KNOWN_HOSTS: ${{ vars.SERVER_SSH_KNOWN_HOSTS }}
+          DEPLOY_KEY: ${{ secrets.SERVER_DEPLOY_KEY }}
+          API_URL: ${{ vars.PAPYRUS_API_BASE_URL }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$SERVER_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9@._-]*$ ]]
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          umask 077
+          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/deploy-key"
+          trap 'rm -f "$RUNNER_TEMP/deploy-key"' EXIT
+          jq -n --arg version "$VERSION" --arg revision "$GITHUB_SHA" --arg image "ghcr.io/papyrusreader/server@$DIGEST" \
+            '{version:$version, revision:$revision, image:$image}' |
+            ssh -T -i "$RUNNER_TEMP/deploy-key" -o BatchMode=yes -o StrictHostKeyChecking=yes -- "$SERVER_HOST" papyrus-release-server
+          curl --retry 4 -fsS "$API_URL/health" | jq -e '.status == "healthy"'
+          curl --retry 4 -fsS "$API_URL/openapi.json" | jq -e --arg v "$VERSION" '.info.version == $v'
+          echo "Deployed $GITHUB_SHA at $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: [version, deploy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: sealed-release
+          path: artifacts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: python3 tools/client/release_assets.py publish artifacts --tag "$TAG" --revision "$GITHUB_SHA" --notes docs/RELEASE_NOTES.md
+
+  deliver:
+    needs: [version, publish]
+    uses: ./.github/workflows/delivery.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}

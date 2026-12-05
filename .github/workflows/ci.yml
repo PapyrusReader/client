@@ -1,187 +1,138 @@
 name: CI
-
 on:
-  push:
-    branches: [development, master, main]
-    paths:
-      - 'app/**'
-      - 'tools/generate_icons.py'
-      - 'packaging/windows/assets/**'
-      - '.github/workflows/**'
-      - '.github/scripts/**'
-      - 'codecov.yml'
   pull_request:
-    branches: [development, master, main]
+    branches: [development, master]
+  push:
+    branches: [development, master]
   workflow_dispatch:
 
+permissions:
+  contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  FLUTTER_VERSION: '3.47.9'
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  icons:
-    name: Platform icon assets
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      lanes: ${{ steps.diff.outputs.lanes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
+            lanes=$(python3 .github/scripts/affected.py --all </dev/null)
+          else
+            lanes=$(git diff --no-renames --name-only -z "$BASE...$HEAD" | python3 .github/scripts/affected.py)
+          fi
+          echo "lanes=$lanes" >> "$GITHUB_OUTPUT"
+          echo "Selected jobs: $lanes" >> "$GITHUB_STEP_SUMMARY"
+
+  app:
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'app')
+    uses: ./.github/workflows/client-ci.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  server:
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'server')
+    uses: ./.github/workflows/server-ci.yml
+
+  reader:
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'reader')
+    uses: ./.github/workflows/reader-ci.yml
+
+  docs:
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'docs')
+    uses: ./.github/workflows/docs-ci.yml
+
+  observability:
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'observability')
+    uses: ./.github/workflows/observability-ci.yml
+
+  linux:
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'linux')
+    uses: ./.github/workflows/linux-packaging.yml
+
+  windows:
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'windows')
+    uses: ./.github/workflows/windows-packaging.yml
+
+  android:
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'android')
+    uses: ./.github/workflows/release-checks.yml
+
+  journeys:
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'journeys')
+    uses: ./.github/workflows/resilience.yml
+    with:
+      contract: ${{ contains(fromJSON(needs.select.outputs.lanes), 'contract') }}
+
+  tooling:
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'tooling')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install icon tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y librsvg2-bin
-          python -m pip install pillow==12.0.0
-      - name: Check platform dimensions, artwork and safe zones
-        run: python tools/generate_icons.py --check
+      - run: python3 tools/release/prepare.py check
+      - run: tools/papyrus check tooling
+      - run: python3 -m unittest discover -s tools/client/tests
+      - run: python3 -m unittest discover -s tools/release/tests
+      - run: python3 -m unittest discover -s .github/scripts
 
-  tests:
-    name: Dart quality and coverage
+  layout:
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'layout')
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get --enforce-lockfile
-
-      - name: Check formatting
-        run: dart format --output=none --set-exit-if-changed .
-
-      - name: Analyze code
-        run: flutter analyze --no-fatal-warnings --no-fatal-infos
-
-      - name: Install JUnit converter
-        run: dart pub global activate junitreport 2.0.2
-
-      - name: Test CI scripts
-        run: python3 -m unittest discover -s ../.github/scripts -p 'test_*.py'
-
-      - name: Run tests with coverage
-        id: tests
-        run: |
-          mkdir -p build/test-results
-          flutter test --coverage --file-reporter json:build/test-results/tests.json
-
-      - name: Summarize test durations
-        if: ${{ !cancelled() && hashFiles('app/build/test-results/tests.json') != '' }}
-        run: python3 ../.github/scripts/summarize_test_timing.py build/test-results/tests.json >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Generate JUnit report
-        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
-        run: |
-          python3 ../.github/scripts/normalize_test_report.py \
-            build/test-results/tests.json build/test-results/tests.junit.json
-          dart pub global run junitreport:tojunit \
-            --input build/test-results/tests.junit.json \
-            --output build/test-results/junit.xml \
-            --base "$PWD/" \
-            --package app
-          test -s build/test-results/junit.xml
-
-      - name: Save test results
-        if: ${{ !cancelled() && hashFiles('app/build/test-results/tests.json') != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: client-test-results-${{ github.run_attempt }}
-          path: app/build/test-results/
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload test results to Codecov
-        if: ${{ !cancelled() && hashFiles('app/build/test-results/junit.xml') != '' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          report_type: test_results
-          files: app/build/test-results/junit.xml
-          flags: client
-          token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: true
-          disable_search: true
-
-      - name: Validate coverage report
-        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
-        run: test -s coverage/lcov.info
-
-      - name: Save coverage report
-        if: ${{ !cancelled() && hashFiles('app/coverage/lcov.info') != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: client-coverage-${{ github.run_attempt }}
-          path: app/coverage/lcov.info
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload coverage to Codecov
-        if: ${{ !cancelled() && hashFiles('app/coverage/lcov.info') != '' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          files: app/coverage/lcov.info
-          flags: client
-          token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: true
-          disable_search: true
-
-  browser:
-    name: Browser behavior checks
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/setup-python@v5
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-      - run: flutter pub get --enforce-lockfile
-      - name: Check browser bootstrap and cover worker
-        run: node --test test/web/*.cjs
+          python-version: '3.12'
+      - run: python3 tools/check_deployments.py
+      - run: python3 -m unittest discover -s server/tools/tests -v
+      - run: python3 server/tools/check_powersync_config.py
 
-      - name: Check browser cover transport, drag-and-drop and update suppression
-        run: |
-          mkdir -p build/test-results
-          flutter test --platform chrome --file-reporter json:build/test-results/browser.json \
-            test/services/book_cover_storage_web_test.dart test/platform/book_import_drop_registration_web_test.dart \
-            test/updates/update_web_test.dart
-
-      - name: Check public covers without CORS headers
-        run: python3 ../tools/test_public_covers.py
-
-      - name: Summarize browser test durations
-        if: ${{ !cancelled() && hashFiles('app/build/test-results/browser.json') != '' }}
-        run: python3 ../.github/scripts/summarize_test_timing.py build/test-results/browser.json >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Save browser test results
-        if: ${{ !cancelled() && hashFiles('app/build/test-results/browser.json') != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  contract:
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.lanes), 'contract')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
         with:
-          name: client-browser-test-results-${{ github.run_attempt }}
-          path: app/build/test-results/browser.json
-          if-no-files-found: error
-          retention-days: 14
+          python-version: '3.12'
+      - working-directory: server
+        run: uv run --locked python scripts/export_openapi.py ../docs/_static/openapi.json --check
 
   quality:
     name: Code quality checks
     if: ${{ always() }}
-    needs: [tests, browser]
+    needs: [select, app, server, reader, docs, observability, linux, windows, android, journeys, tooling, layout, contract]
     runs-on: ubuntu-latest
     steps:
-      - name: Require both test jobs
-        env:
-          TEST_RESULT: ${{ needs.tests.result }}
-          BROWSER_RESULT: ${{ needs.browser.result }}
-        run: test "$TEST_RESULT" = success && test "$BROWSER_RESULT" = success
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '(.select.outputs.lanes | fromjson) as $lanes |
+            .select.result == "success" and
+            all($lanes[] as $lane | .[$lane].result; . == "success")' <<< "$RESULTS"

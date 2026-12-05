@@ -67,7 +67,7 @@ TXT, CBR and CBZ, but DRM protected files are currently not supported.
 ### Installation
 
 > [!IMPORTANT]
-> For instructions on setting up the full development environment on your platform, see [PapyrusReader/papyrus](https://github.com/PapyrusReader/papyrus).
+> For instructions on setting up the full development environment on your platform, see [development guide](DEVELOPMENT.md).
 
 1. **Clone the repository**
 
@@ -105,7 +105,7 @@ Run the server and PowerSync locally, then start Flutter with:
 ```bash
 cd ../server
 ./scripts/bootstrap_local.sh
-cd ../client/app
+cd ../app
 flutter run -d chrome --web-hostname papyrus.localhost --web-port 3000 --dart-define-from-file=.dart_defines
 ```
 
@@ -118,7 +118,7 @@ For local web authentication links, add these entries to `/etc/hosts`:
 
 ## Documentation
 
-See [PapyrusReader/docs](https://github.com/PapyrusReader/docs) for the user manual
+See [Papyrus documentation](docs/) for the user manual
 and specification.
 
 ## Technology stack
@@ -147,10 +147,10 @@ Keep actionable bug reports and technical decisions in GitHub issues and pull re
    flutter pub get --enforce-lockfile
    ```
 
-   When using the full Papyrus workspace, run `tools/papyrus sdk` and
+   From the repository root, run `tools/papyrus sdk` and
    `tools/papyrus deps client` from its root. The workspace includes pinned SDK
    wrappers, VS Code check/test tasks, project skills, and Dart MCP integration.
-   See its [development tooling guide](https://github.com/PapyrusReader/papyrus/blob/master/DEVELOPMENT.md).
+   See its [development tooling guide](DEVELOPMENT.md).
 
 ### Development workflow
 
@@ -181,8 +181,8 @@ Keep actionable bug reports and technical decisions in GitHub issues and pull re
 
 | Repository | Description |
 |---|---|
-| [server](https://github.com/PapyrusReader/server) | Back-end for self-hosted sync and file storage |
-| [reader](https://github.com/PapyrusReader/reader) | Book file viewer library |
+| [server](server/) | Back-end for self-hosted sync and file storage |
+| [reader](reader/) | Book file viewer library |
 | [website](https://github.com/PapyrusReader/website) | Landing page |
-| [docs](https://github.com/PapyrusReader/docs) | Documentation |
-| [papyrus](https://github.com/PapyrusReader/papyrus) | Development workspace |
+| [docs](docs/) | Documentation |
+| [tools](tools/) | Development workspace |

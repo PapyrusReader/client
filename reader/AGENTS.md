@@ -1,7 +1,7 @@
 # Papyrus reader
 
-This is an independent Flutter package and Git repository. The owning workspace
-is one level up; use its `tools/flutter` and `tools/dart` SDK wrappers when present.
+This Flutter package is consumed by the sibling app. Use `../tools/flutter` and `../tools/dart` from this directory.
+
 Read `docs/ARCHITECTURE.md` before changing architecture or expanding formats.
 
 - Domain types are host-facing and serializable. Implement the current locator contract

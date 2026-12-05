@@ -43,7 +43,7 @@ jobs:
           fetch-depth: 0
       - name: Download and verify published assets
         id: assets
-        run: python3 tools/release_assets.py download artifacts --tag "$RELEASE_TAG"
+        run: python3 tools/client/release_assets.py download artifacts --tag "$RELEASE_TAG"
       - name: Deploy and verify web app
         env:
           RELEASE_REVISION: ${{ steps.assets.outputs.revision }}
@@ -51,7 +51,7 @@ jobs:
           WEB_SSH_USER: ${{ vars.WEB_SSH_USER }}
           WEB_SSH_KNOWN_HOSTS: ${{ vars.WEB_SSH_KNOWN_HOSTS }}
           WEB_SSH_PRIVATE_KEY: ${{ secrets.WEB_SSH_PRIVATE_KEY }}
-        run: python3 tools/deploy_web.py artifacts --tag "$RELEASE_TAG" --revision "$RELEASE_REVISION"
+        run: python3 tools/client/deploy_web.py artifacts --tag "$RELEASE_TAG" --revision "$RELEASE_REVISION"
 
   play:
     if: github.ref == 'refs/heads/master' && (inputs.destination == 'all' || inputs.destination == 'play')
@@ -70,19 +70,19 @@ jobs:
           fetch-depth: 0
       - name: Download and verify published assets
         id: assets
-        run: python3 tools/release_assets.py download artifacts --tag "$RELEASE_TAG"
+        run: python3 tools/client/release_assets.py download artifacts --tag "$RELEASE_TAG"
       - name: Require Play configuration
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: test -n "$PLAY_SERVICE_ACCOUNT_JSON" || { echo 'Configure PLAY_SERVICE_ACCOUNT_JSON and initialize the app in Play Console'; exit 1; }
       - name: Install pinned Play authentication dependencies
-        run: python3 -m pip install -r tools/play-requirements.txt
+        run: python3 -m pip install -r tools/client/play-requirements.txt
       - name: Inspect destination and recover matching upload
         id: preflight
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           RELEASE_REVISION: ${{ steps.assets.outputs.revision }}
-        run: python3 tools/play_internal.py artifacts --tag "$RELEASE_TAG" --revision "$RELEASE_REVISION"
+        run: python3 tools/client/play_internal.py artifacts --tag "$RELEASE_TAG" --revision "$RELEASE_REVISION"
       - name: Publish new bundle to internal testing
         if: steps.preflight.outputs.upload == 'true'
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1
@@ -97,7 +97,7 @@ jobs:
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           RELEASE_REVISION: ${{ steps.assets.outputs.revision }}
-        run: python3 tools/play_internal.py artifacts --tag "$RELEASE_TAG" --revision "$RELEASE_REVISION" --verify-delivered
+        run: python3 tools/client/play_internal.py artifacts --tag "$RELEASE_TAG" --revision "$RELEASE_REVISION" --verify-delivered
 
   summary:
     if: always()

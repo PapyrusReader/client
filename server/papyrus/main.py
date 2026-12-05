@@ -159,7 +159,7 @@ Authentication and OPDS relay limits are enforced per client IP. Limits are conf
 """,
         contact={
             "name": "Papyrus Support",
-            "url": "https://github.com/PapyrusReader/papyrus",
+            "url": "https://github.com/PapyrusReader/client",
         },
         license_info={
             "name": "AGPL-3.0",

@@ -46,12 +46,20 @@ def request_fields(request: object) -> tuple[str, str, str]:
     return version, revision, image
 
 
-def set_version(path: Path, version: str) -> None:
+def set_image(path: Path, version: str, image: str) -> None:
     content = path.read_text()
     updated, count = re.subn(r"(?m)^PAPYRUS_VERSION=.*$", f"PAPYRUS_VERSION={version}", content)
 
     if count != 1:
         raise JobError("production.env must contain one PAPYRUS_VERSION entry")
+
+    updated, count = re.subn(r"(?m)^PAPYRUS_SERVER_IMAGE=.*$", f"PAPYRUS_SERVER_IMAGE={image}", updated)
+
+    if count > 1:
+        raise JobError("production.env has multiple PAPYRUS_SERVER_IMAGE entries")
+
+    if count == 0:
+        updated = updated.rstrip("\n") + f"\nPAPYRUS_SERVER_IMAGE={image}\n"
 
     replace_file(path, updated.encode())
 
@@ -64,59 +72,87 @@ def replace_file(path: Path, content: bytes) -> None:
             temporary.write(content)
             temporary.flush()
             os.fsync(temporary.fileno())
-            written.chmod(path.stat().st_mode & 0o777)
+            written.chmod(path.stat().st_mode & 0o777 if path.exists() else 0o600)
             written.replace(path)
         finally:
             written.unlink(missing_ok=True)
 
 
-def check_release(checkout: Path, revision: str, version: str, manifest: str | None) -> None:
-    if not isinstance(manifest, str) or not re.fullmatch(r"[0-9a-f]{40}", manifest):
-        raise JobError("Expected a full workspace manifest revision")
-
-    workspace_ref = "refs/papyrus/workspace-master"
-
+def check_release(checkout: Path, revision: str, version: str) -> None:
+    production = "refs/papyrus/production-master"
     subprocess.run(
         [
             "git",
             "fetch",
             "--quiet",
             "--no-tags",
-            "--no-recurse-submodules",
-            "https://github.com/PapyrusReader/papyrus.git",
-            f"+refs/heads/master:{workspace_ref}",
+            "https://github.com/PapyrusReader/client.git",
+            f"+refs/heads/master:{production}",
         ],
         cwd=checkout,
         check=True,
     )
+    approved = subprocess.check_output(["git", "rev-parse", production], cwd=checkout, text=True).strip()
 
-    def read(*args: str) -> str:
-        return subprocess.check_output(["git", *args], cwd=checkout, text=True).strip()
+    if revision != approved:
+        raise JobError("Production master no longer authorizes this revision")
 
-    ancestry = subprocess.run(["git", "merge-base", "--is-ancestor", manifest, workspace_ref], cwd=checkout)
-    changed = subprocess.run(
-        ["git", "diff", "--quiet", manifest, workspace_ref, "--", "release.json", "client", "server", "reader"],
-        cwd=checkout,
+    manifest = subprocess.check_output(["git", "show", f"{revision}:app/pubspec.yaml"], cwd=checkout, text=True)
+
+    if not re.search(rf"(?m)^version: {re.escape(version)}\+[1-9][0-9]*$", manifest):
+        raise JobError("Version differs from the approved release")
+
+
+def verify_running(container: str, image: str, revision: str, version: str) -> None:
+    """Check the running image and migrated database before allowing publication."""
+    state = json.loads(subprocess.check_output(["docker", "inspect", container], text=True))[0]
+    labels = state["Config"]["Labels"]
+    health = state["State"].get("Health", {}).get("Status")
+    digests = json.loads(
+        subprocess.check_output(
+            ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", state["Image"]],
+            text=True,
+        )
     )
-
-    if ancestry.returncode or changed.returncode:
-        raise JobError("Workspace master no longer authorizes this release")
-
-    settings = json.loads(read("show", f"{manifest}:release.json"))
-    entry = read("ls-tree", manifest, "server")
 
     if (
-        settings.get("orchestrator") != "octopus"
-        or settings.get("version") != version
-        or entry != f"160000 commit {revision}\tserver"
+        not state["State"].get("Running")
+        or health != "healthy"
+        or image not in digests
+        or labels.get("org.opencontainers.image.revision") != revision
     ):
-        raise JobError("Server revision or version differs from the approved workspace manifest")
+        raise JobError("Running server health, revision or image digest differs from release")
 
-    subprocess.run(
-        ["git", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", revision],
-        cwd=checkout,
-        check=True,
+    probe = """
+import asyncio, json
+from importlib.metadata import version
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from papyrus.config import get_settings
+
+async def main():
+    engine = create_async_engine(get_settings().database_url)
+    try:
+        async with engine.connect() as connection:
+            heads = await connection.scalars(text("SELECT version_num FROM alembic_version"))
+            expected = ScriptDirectory.from_config(Config("alembic.ini")).get_heads()
+            print(json.dumps([version("papyrus-server"), sorted(heads), sorted(expected)]))
+    finally:
+        await engine.dispose()
+
+asyncio.run(main())
+"""
+    package, database, expected = json.loads(
+        subprocess.check_output(
+            ["docker", "exec", container, "python", "-c", probe],
+            text=True,
+        )
     )
+
+    if package != version or not expected or database != expected:
+        raise JobError("Running server package or database migration heads differ from release")
 
 
 def require_clean_checkout(checkout: Path) -> None:
@@ -130,21 +166,45 @@ def require_clean_checkout(checkout: Path) -> None:
         raise JobError("Server checkout has tracked changes")
 
 
-def verify_copied_files(checkout: Path, deployment: Path, container: str) -> None:
+def running_revision(container: str) -> str:
     revision = subprocess.check_output(
         ["docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', container],
         text=True,
     ).strip()
-
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise JobError("Could not identify the running server revision")
 
+    return revision
+
+
+def verify_copied_files(checkout: Path, deployment: Path, running: str, *, staged: str | None = None) -> None:
+    """On a resumed deployment, each file can be either the old or the approved replacement."""
+    has_prefix = (
+        subprocess.run(
+            ["git", "cat-file", "-e", f"{running}:server/deploy/compose.yml"],
+            cwd=checkout,
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+    prefix = "server/" if has_prefix else ""
+
     for filename in RELEASE_FILES:
         deployed = deployment / filename
-        published = subprocess.check_output(["git", "show", f"{revision}:{filename}"], cwd=checkout)
+        published = subprocess.check_output(["git", "show", f"{running}:{prefix}{filename}"], cwd=checkout)
 
-        if not deployed.is_file() or deployed.is_symlink() or deployed.read_bytes() != published:
-            raise JobError(f"Production file differs from the running release: {filename}")
+        if deployed.is_file() and not deployed.is_symlink():
+            content = deployed.read_bytes()
+
+            if content == published:
+                continue
+
+            if staged and content == subprocess.check_output(
+                ["git", "show", f"{staged}:server/{filename}"], cwd=checkout
+            ):
+                continue
+
+        raise JobError(f"Production file differs from the running release: {filename}")
 
 
 def deploy(
@@ -156,7 +216,6 @@ def deploy(
     container: str = "papyrus-production-api-1",
 ) -> None:
     version, revision, image = request_fields(request)
-    manifest = request.get("manifest") if isinstance(request, dict) else None
     directory = (deployment or checkout) / "deploy"
     settings = directory / "production.env"
 
@@ -173,10 +232,30 @@ def deploy(
             raise JobError("Another server deployment job is running") from error
 
         require_clean_checkout(checkout)
-        check_release(checkout, revision, version, manifest)
+        check_release(checkout, revision, version)
+
+        receipt = directory / ".release-job-state.json"
+        identity = {"version": version, "revision": revision, "image": image}
+        running = running_revision(container)
+        previous = running
+
+        if receipt.exists():
+            state = json.loads(receipt.read_text())
+
+            if state.get("release") != identity:
+                raise JobError("An interrupted deployment must be recovered before starting a different release")
+
+            previous = state["previous"]
+
+            if running not in {previous, revision}:
+                raise JobError("Running revision changed during deployment recovery")
 
         if deployment is not None:
-            verify_copied_files(checkout, deployment, container)
+            verify_copied_files(checkout, deployment, previous, staged=revision if receipt.exists() else None)
+
+        if running == revision and not receipt.exists():
+            verify_running(container, image, revision, version)
+            return
 
         subprocess.run(["docker", "pull", image], check=True, cwd=directory)
         labels = subprocess.check_output(
@@ -192,19 +271,22 @@ def deploy(
         ):
             raise JobError("Pulled server image does not identify the requested release")
 
-        subprocess.run(
-            [str(backup_check)],
-            cwd=directory,
-            input=json.dumps(request),
-            text=True,
-            check=True,
-            pass_fds=(lock.fileno(),),
-        )
+        if not receipt.exists():
+            subprocess.run(
+                [str(backup_check)],
+                cwd=directory,
+                input=json.dumps(request),
+                text=True,
+                check=True,
+                pass_fds=(lock.fileno(),),
+            )
+            replace_file(receipt, json.dumps({"release": identity, "previous": previous}).encode())
+
         require_clean_checkout(checkout)
-        check_release(checkout, revision, version, manifest)
+        check_release(checkout, revision, version)
 
         if deployment is not None:
-            verify_copied_files(checkout, deployment, container)
+            verify_copied_files(checkout, deployment, previous, staged=revision)
 
         subprocess.run(
             ["git", "checkout", "--quiet", "--no-overwrite-ignore", "--detach", revision], cwd=checkout, check=True
@@ -241,8 +323,10 @@ def deploy(
             for filename, content in sources.items():
                 replace_file(deployment / filename, content)
 
-        set_version(settings, version)
+        set_image(settings, version, image)
         subprocess.run(["sh", "deploy.sh"], cwd=directory, env=environment, check=True, pass_fds=(lock.fileno(),))
+        verify_running(container, image, revision, version)
+        receipt.unlink()
 
 
 def main() -> int:

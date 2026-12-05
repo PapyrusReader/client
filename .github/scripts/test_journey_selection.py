@@ -10,21 +10,22 @@ class JourneySelectionTest(unittest.TestCase):
         reader = "app/lib/reader/reader_bookmark_button.dart"
         gestures = "app/patrol_test/reader_gestures_test.dart"
         cases = [
-            ([gestures], "full", False, False),
-            ([gestures, toolbar, upload], "full", True, True),
-            ([reader, gestures], "full", False, False),
-            ([toolbar], "navigation", False, True),
-            ([upload], "none", True, False),
-            ([toolbar, upload], "navigation", True, True),
-            ([toolbar, reader], "pr", False, True),
-            ([reader, toolbar], "pr", False, True),
-            (["app/lib/data/data_store.dart"], "pr", True, True),
-            (["app/pubspec.lock"], "pr", True, True),
-            (["app/lib/pages/notes_page.dart"], "pr", True, False),
-            (["tools/test_browser_history.py"], "none", False, True),
-            (["app/test/pages/book_edit_page_layout_test.dart"], "none", False, False),
+            (["reader/lib/engine.dart"], "full", False),
+            ([gestures], "full", False),
+            ([gestures, toolbar, upload], "full", True),
+            ([reader, gestures], "full", False),
+            ([toolbar], "navigation", True),
+            ([upload], "none", False),
+            ([toolbar, upload], "navigation", True),
+            ([toolbar, reader], "pr", True),
+            ([reader, toolbar], "pr", True),
+            (["app/lib/data/data_store.dart"], "pr", True),
+            (["app/pubspec.lock"], "pr", True),
+            (["app/lib/pages/notes_page.dart"], "pr", False),
+            (["tools/client/test_browser_history.py"], "none", True),
+            (["app/test/pages/book_edit_page_layout_test.dart"], "none", False),
         ]
-        for paths, android, sync, history in cases:
+        for paths, android, history in cases:
             with self.subTest(paths=paths):
                 output = subprocess.check_output(
                     ["bash", Path(__file__).with_name("select_journeys.sh")],
@@ -33,5 +34,5 @@ class JourneySelectionTest(unittest.TestCase):
                 )
                 self.assertEqual(
                     dict(line.split("=") for line in output.splitlines()),
-                    {"android": android, "sync": str(sync).lower(), "history": str(history).lower()},
+                    {"android": android, "history": str(history).lower()},
                 )

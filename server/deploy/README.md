@@ -5,19 +5,7 @@ Cloud. It is separate from the local `docker-compose.yml`. Nothing here provisio
 or changes a live server automatically.
 
 The API and migration job use `ghcr.io/papyrusreader/server:<version>`, built for
-amd64 and arm64 when Octopus dispatches the server build on `master`. API version
-metadata comes from the installed Python package. GitHub releases record the
-image digest; deploy a recorded digest instead of a mutable tag when stronger
-artifact pinning is needed. The runtime uses UID/GID 10001, not root.
-
-## Branch workflow
-
-Feature/fix PRs target the default `development` branch and leave versions
-unchanged. CI checks integration work without publishing a container. Octopus pins
-the versioned server commit in a protected workspace manifest and dispatches
-the build with the approved manifest SHA. It deploys the resulting image by
-digest before publishing client downloads. See the
-[workspace release guide](https://github.com/PapyrusReader/papyrus/blob/development/RELEASING.md).
+amd64 and arm64 from the approved monorepo `master` commit. The deployment uses the published image digest. See the [product release guide](../../RELEASING.md).
 
 ## Host and domains
 
@@ -33,7 +21,7 @@ The registered domain is `papyrus-reader.com`. Use `api.papyrus-reader.com`,
 `sync.papyrus-reader.com` and `app.papyrus-reader.com`.
 Point their DNS A records to the VM (add AAAA only if IPv6 routing works). The
 independent `papyrus-edge` Compose project owns public ports and HTTPS certificates.
-Its configuration is in `PapyrusReader/observability` (`observability/edge` in the workspace) and
+Its configuration is in `observability/edge` and
 uses `papyrus-api:8080`, `papyrus-sync:8080` and `papyrus-app:8080` as upstreams.
 The `web` service here serves the built Flutter app over internal HTTP, including
 verification/password-reset routes. The client
@@ -204,43 +192,21 @@ deployment; local container compilation is not a deployment test.
 
 ### Unattended release job
 
-Install `release_job.py` and a launcher on the deployment host to allow the
-workspace release runner to invoke this deployment. The release's `compose.yml`
-must support `PAPYRUS_SERVER_IMAGE` for both the API and migrations. The server
-checkout must have access to workspace `master`, the pinned server commit, and the published GHCR image. Use
-the existing production checkout containing the ignored `deploy/production.env`,
-secrets, and active web layout.
+Install the reviewed `server/deploy/release_job.py` outside the source checkout. Give the
+release SSH key a forced command for this job and disable forwarding and PTY access.
+Use a clean monorepo clone. Pass its `server/` directory as `--checkout` and the
+existing production directory containing `deploy/` and `powersync/` as `--deployment-root`.
+Keep the existing off-host backup-and-restore executable, secrets, and volumes.
 
-If production is populated from copied release files, keep a separate source
-checkout and pass the live path as `--deployment-root`. The job compares the live
-Compose, deployment scripts, and PowerSync files with the commit running in the
-API container. It stops on local changes before replacing any release files.
+The first deployment compares the running legacy server SHA with the live files.
+Fetch that exact commit from the archived server repository into the new clone
+before switching the launcher. Inspect the running image label to obtain the SHA.
+Subsequent deployments compare against files under `server/` in the monorepo.
 
-Install the job and an executable launcher outside that checkout. For example,
-`/usr/local/bin/papyrus-release-server` could contain:
-
-```sh
-#!/bin/sh
-exec python3 /opt/papyrus/release_job.py \
-  --checkout /srv/papyrus/server \
-  --backup-check /opt/papyrus/backup-and-restore-check \
-  >> /var/log/papyrus-release.log 2>&1
-```
-
-Point `--backup-check` at the host's executable backup procedure. It runs in the
-current deployment directory before checkout, configuration changes, or migrations.
-It receives the workspace manifest SHA, requested version, revision, and pinned image as JSON on standard
-input. It must exit successfully only after taking the documented encrypted off-host
-backup and checking restoration in an isolated environment. A nonzero exit aborts
-the deployment. Keep the host log private and accessible to the release operator.
-
-Octopus calls the launcher over the configured deployment SSH connection. The host job locks
-the deployment, checks the requested commit against the approved workspace manifest, pulls and
-checks the published image, and uses the release's `deploy.sh` with that digest.
-It records the new `PAPYRUS_VERSION` in `production.env`. The workspace runner
-checks the live API, container digest and revision, package version, and migration
-heads after the job returns. If the SSH job fails, inspect the host log and current
-deployment state before retrying or restoring service.
+The host accepts JSON with `version`, `revision`, and the digest-qualified `image`.
+It verifies the protected master commit, checks the installed files, takes and
+restores the encrypted backup, deploys, and verifies the healthy image and database
+migration heads. The release job then checks the public API before publication.
 
 References:
 - [Hetzner Cloud firewalls](https://docs.hetzner.com/cloud/firewalls/overview/)

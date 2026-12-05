@@ -13,8 +13,7 @@ issue. You do not need an existing issue to start that discussion. Agree on the
 implementation scope with the maintainer before beginning the change.
 
 Product requirements and acceptance criteria live in the
-[documentation repository](https://github.com/PapyrusReader/docs). Requirement
-tracking issues belong there. Client implementation issues belong here and link
+[documentation directory](docs/). Product tracking and implementation issues belong here and link
 the relevant requirement IDs, such as `FR-1_1`.
 
 Keep one branch and pull request focused on one bounded implementation issue.
@@ -22,7 +21,7 @@ Use fully qualified issue links for cross-repository dependencies. Agree on
 shared API or data contracts before implementing dependent client behavior.
 
 Locally launched agents take scoped, unassigned Ready tasks from the project.
-The [workflow guide](https://github.com/PapyrusReader/docs/blob/development/implementation/github-workflow.rst)
+The [workflow guide](docs/implementation/github-workflow.rst)
 explains specification synchronization, task claims, and dependency checks.
 
 ## Branches and commits
