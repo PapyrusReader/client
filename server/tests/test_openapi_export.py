@@ -30,5 +30,5 @@ def test_export_ignores_environment_and_dev_routes(tmp_path: Path) -> None:
     registration = schema["paths"]["/v1/auth/register"]["post"]["responses"]["201"]
     assert registration["content"]["application/json"]["schema"]["$ref"].endswith("/PendingVerificationResponse")
     assert "access_token" not in schema["components"]["schemas"]["PendingVerificationResponse"]["properties"]
-    assert schema["info"]["contact"]["url"] == "https://github.com/PapyrusReader/papyrus"
+    assert schema["info"]["contact"]["url"] == "https://github.com/PapyrusReader/client"
     subprocess.run([*command, "--check"], check=True)
