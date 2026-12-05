@@ -39,7 +39,7 @@ scheduled monitor. The edge does not enable cross-origin browser health checks.
 
 ## Monitoring integration
 
-This configuration is owned by `PapyrusReader/observability`. Keep its deployment
+This configuration is maintained in `observability/edge`. Keep its deployment
 at `/srv/apps/papyrus-edge`. Port 9180 serves metrics only on the Docker network;
 there is no published host port or public route. `monitor.<WEBSITE_DOMAIN>` routes
 to authenticated Grafana only for actual WireGuard peer addresses in

@@ -397,7 +397,9 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
-        run: python3 tools/client/release_assets.py publish artifacts --tag "$TAG" --revision "$GITHUB_SHA" --notes docs/RELEASE_NOTES.md
+        run: |
+          test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$GITHUB_SHA"
+          python3 tools/client/release_assets.py publish artifacts --tag "$TAG" --revision "$GITHUB_SHA" --notes docs/RELEASE_NOTES.md
 
   deliver:
     needs: [version, publish]

@@ -236,7 +236,7 @@ PowerSync exposes Prometheus metrics on private container port 9090. The shared
 observability collector joins `papyrus-production_default` and scrapes that port.
 Do not publish it on the host or add a public Caddy route. Applying this YAML
 change only requires restarting PowerSync, followed by its readiness check.
-The `PapyrusReader/observability` repository owns dashboards, collection, alerts,
+The `observability/` directory owns dashboards, collection, alerts,
 and the bootstrap for restricted `papyrus_monitor` database roles.
 
 ## Google Books metadata

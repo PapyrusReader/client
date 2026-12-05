@@ -1,6 +1,6 @@
 # Reader validation
 
-Use the workspace-pinned SDK when available. From this repository:
+Use the workspace-pinned SDK when available. From the reader directory:
 
 ```sh
 flutter pub get --enforce-lockfile
@@ -40,11 +40,10 @@ EPUB inputs and checksums. Serve a temporary local directory on port 8755 with:
 - `reader.pdf`: `example/assets/a_tiny_pdf.pdf`.
 - Optionally `sql.epub`: a locally licensed SQL book, outside the repository.
 
-With the [local reader override](INTEGRATION.md#local-papyrus-verification)
-installed, run from the workspace's `client/app` on an isolated iOS simulator:
+From `app/`, use an isolated iOS simulator:
 
 ```sh
-../../tools/flutter drive --no-pub -d <simulator-id> \
+../tools/flutter drive --no-pub -d <simulator-id> \
   --driver=test_driver/reading_tracking_driver.dart \
   --target=integration_test/reader_real_books_test.dart \
   --dart-define=RUN_READER_VALIDATION=true \
@@ -53,7 +52,7 @@ installed, run from the workspace's `client/app` on an isolated iOS simulator:
 
 Add `--dart-define=READER_INCLUDE_SQL=true` only when that file is available.
 The test uses the client's ReaderPage, DataStore and an isolated guest database.
-The driver writes screenshots and timings under `client/app/build/`. Keep run
+The driver writes screenshots and timings under `app/build/`. Keep run
 results with the relevant PR, including the tested revisions, platform and unrun
 checks. Debug turn timings include deliberate observation frames and test overhead;
 they are not production latency benchmarks.

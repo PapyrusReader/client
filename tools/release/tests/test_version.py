@@ -142,6 +142,15 @@ class CommittedGateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("already belongs to another commit", result.stderr)
 
+    def test_first_monorepo_release_must_exceed_already_published_products(self) -> None:
+        self.command("tag", "v1.0.1+4")
+        self.manifest.write_text("version: 1.0.1+5\n")
+        self.commit()
+        self.assertIn("advance beyond v1.0.1+4", self.run_gate("--production", "--base", self.base).stderr)
+        self.manifest.write_text("version: 1.0.2+5\n")
+        self.commit()
+        self.assertEqual(self.run_gate("--production", "--base", self.base).returncode, 0)
+
     def test_bootstrap_requires_explicit_manual_build(self) -> None:
         self.assertNotEqual(self.run_gate("--base", "0" * 40).returncode, 0)
         self.assertEqual(self.run_gate("--manual").returncode, 0)

@@ -311,7 +311,7 @@ def section(item, revision, config, issues):
     )
     return (
         f"{START}\n<!-- papyrus-work {json.dumps(info, sort_keys=True)} -->\n"
-        f"[Specification]({source}) · **{item['priority']}** · Target branch: `development`\n\n"
+        f"[Specification]({source}) · **{item['priority']}** · Component: `{item['component']}` · Target branch: `development`\n\n"
         f"Requirements: {requirements}\n\n"
         f"Implementation status in docs: `{item['implementation_status']}`. "
         "This is separate from issue execution status.\n\n"

@@ -44,20 +44,7 @@ external links do not launch anything.
 
 ## Local Papyrus verification
 
-`client/app/pubspec.yaml` pins a separately released reader revision. Temporarily
-create the ignored `client/app/pubspec_overrides.yaml`:
-
-```yaml
-dependency_overrides:
-  papyrus_reader:
-    path: ../../reader
-```
-
-Run dependency resolution, reader-related client tests, analyze and a web build
-against this path. Remove the override afterward and restore the released lockfile
-and dependency resolution. Publishing the integration requires committing reader
-changes, updating the client's Git revision/lockfile and recording the new reader
-submodule revision in the workspace. A sibling edit alone does not update client.
+The app consumes this package through `path: ../reader` in `app/pubspec.yaml`. From the monorepo root run `tools/papyrus deps client`, the affected app integration tests, and `tools/papyrus check reader`. Include the app and reader changes in the same PR.
 
 ## Browser hosts
 

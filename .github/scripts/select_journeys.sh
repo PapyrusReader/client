@@ -21,6 +21,8 @@ while IFS= read -r -d '' path; do
     app/lib/providers/book_edit_provider.dart|app/lib/widgets/book/*|app/lib/widgets/book_details/*|\
     app/lib/widgets/book_form/*|app/lib/widgets/add_book/*|app/lib/widgets/shared/*|app/lib/widgets/library/*|app/lib/themes/*)
       android="pr"; history=true ;;
+    .fvmrc|.github/actions/setup-flutter/*)
+      gestures=true; history=true ;;
     reader/*|app/patrol_test/reader_gestures_test.dart)
       gestures=true ;;
     app/web/*|tools/client/test_browser_history.py)

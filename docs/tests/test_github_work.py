@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from github_work import (
-    END, START, GitHub, completed, desired_status, export_items, metadata, replace_managed, section, synchronize,
+    END, START, GitHub, completed, desired_status, export_items, managed_issues, metadata, replace_managed, section, synchronize,
 )
 from work_issue import eligible, prepare
 
@@ -64,6 +64,24 @@ class ExportTests(unittest.TestCase):
         items = export_items(exported(requirement(), task(), use_case), CONFIG)
         self.assertEqual(set(items), {"FR-1_1", "TASK-AUTH-01"})
         self.assertEqual(items["TASK-AUTH-01"]["repository"], "PapyrusReader/client")
+
+    def test_completed_history_is_read_only_and_checked_for_duplicate_work_ids(self):
+        record = issue(state="closed", state_reason="completed")
+
+        class History:
+            def issues(self, repository):
+                return []
+
+            def api(self, endpoint):
+                if endpoint != "repos/PapyrusReader/server/issues/22":
+                    raise AssertionError(endpoint)
+                return record
+
+        config = {**CONFIG, "completed_issues": {"TASK-AUTH-01": "server#22"}}
+        self.assertEqual(managed_issues(History(), config), {"TASK-AUTH-01": record})
+        record["state"] = "open"
+        with self.assertRaisesRegex(ValueError, "needs reconciliation"):
+            managed_issues(History(), config)
 
     def test_requirement_change_invalidates_task_fingerprint(self):
         data = exported(requirement(), task())

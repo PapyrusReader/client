@@ -3,6 +3,9 @@ name: Reader journeys and recovery
 on:
   workflow_call:
     inputs:
+      full:
+        type: boolean
+        default: false
       contract:
         type: boolean
         default: false
@@ -38,10 +41,11 @@ jobs:
           fetch-depth: 0
       - id: paths
         env:
+          FULL: ${{ inputs.full }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
+          if [[ "$FULL" != true && -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
             git diff --no-renames --name-only -z "$BASE...$HEAD_SHA" | bash .github/scripts/select_journeys.sh >> "$GITHUB_OUTPUT"
           else
             printf 'android=full\nhistory=true\n' >> "$GITHUB_OUTPUT"

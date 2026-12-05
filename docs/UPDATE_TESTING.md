@@ -14,7 +14,7 @@ tools/papyrus test client -- test/updates
 tools/papyrus check client
 ```
 
-From `client/app`, run the browser-specific regression:
+From `app`, run the browser-specific regression:
 
 ```sh
 ../../tools/flutter test --platform chrome test/updates/update_web_test.dart
@@ -42,7 +42,7 @@ On an Android emulator or connected test device:
 ../../tools/flutter drive --driver=test_driver/app_updates_driver.dart --target=integration_test/app_updates_test.dart --flavor direct -d DEVICE_ID
 ```
 
-Screenshots are saved in `client/app/build/update-screenshots`. The test covers
+Screenshots are saved in `app/build/update-screenshots`. The test covers
 light, dark, enlarged text, e-ink, check errors/retry, and download progress. Release metadata and installer results are simulated in
 this UI test; it does not prove an operating-system upgrade succeeded.
 

@@ -71,7 +71,8 @@ jobs:
           NOTES: ${{ inputs.notes }}
         run: |
           set -euo pipefail
-          test -n "$NOTES"
+          [[ "$NOTES" =~ [^[:space:]] ]]
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
           test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$GITHUB_SHA"
           branch="release/$NUMBER-${GITHUB_SHA:0:12}"
           git archive "$GITHUB_SHA" tools/release | tar -x -C "$RUNNER_TEMP"
@@ -83,7 +84,7 @@ jobs:
             [[ "$source" =~ ^[0-9a-f]{40}$ ]]
             git merge-base --is-ancestor "$source" HEAD
             git merge-base --is-ancestor "$source" "$SOURCE"
-            test "$(git show HEAD:docs/RELEASE_NOTES.md)" = "$NOTES"
+            git show HEAD:docs/RELEASE_NOTES.md | cmp - "$RUNNER_TEMP/notes.md"
             test "$(sed -n 's/^version: //p' app/pubspec.yaml)" = "$NUMBER"
           else
             source="$SOURCE"
@@ -92,7 +93,7 @@ jobs:
             git switch -c "$branch"
             git merge --no-ff --no-commit "$source"
             python3 "$RUNNER_TEMP/tools/release/prepare.py" write "${NUMBER%+*}" "${NUMBER#*+}"
-            printf '%s\n' "$NOTES" > docs/RELEASE_NOTES.md
+            cp "$RUNNER_TEMP/notes.md" docs/RELEASE_NOTES.md
             git add app/pubspec.yaml server/{pyproject.toml,uv.lock} docs/{_static/openapi.json,RELEASE_NOTES.md}
             git commit -m "Release Papyrus $NUMBER" -m "Papyrus-Source: $source"
           fi

@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       lanes: ${{ steps.diff.outputs.lanes }}
+      full: ${{ steps.diff.outputs.full }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,11 +28,13 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          all=$(python3 .github/scripts/affected.py --all </dev/null)
           if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
-            lanes=$(python3 .github/scripts/affected.py --all </dev/null)
+            lanes=$all
           else
             lanes=$(git diff --no-renames --name-only -z "$BASE...$HEAD" | python3 .github/scripts/affected.py)
           fi
+          if [[ "$lanes" == "$all" ]]; then echo "full=true" >> "$GITHUB_OUTPUT"; fi
           echo "lanes=$lanes" >> "$GITHUB_OUTPUT"
           echo "Selected jobs: $lanes" >> "$GITHUB_STEP_SUMMARY"
 
@@ -83,6 +86,7 @@ jobs:
     uses: ./.github/workflows/resilience.yml
     with:
       contract: ${{ contains(fromJSON(needs.select.outputs.lanes), 'contract') }}
+      full: ${{ needs.select.outputs.full == 'true' }}
 
   tooling:
     needs: select

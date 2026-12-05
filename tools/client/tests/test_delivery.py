@@ -123,6 +123,35 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.assertEqual(assets.digest(self.root / "SHA256SUMS"), previous)
 
 
+    def test_interrupted_draft_upload_keeps_verified_assets_and_completes_the_remainder(self):
+        existing = "release-manifest.json"
+        calls = []
+
+        def fake_gh(*args):
+            calls.append(args)
+
+            if args[:2] == ("release", "download"):
+                target = Path(args[-1])
+                (target / existing).write_bytes((self.root / existing).read_bytes())
+
+            return ""
+
+        with (
+            patch.object(assets.subprocess, "run") as run,
+            patch.object(assets.subprocess, "check_output", return_value=""),
+            patch.object(assets, "gh", side_effect=fake_gh),
+        ):
+            run.return_value.returncode = 0
+            run.return_value.stdout = json.dumps({
+                "isDraft": True, "targetCommitish": REVISION, "assets": [{"name": existing}],
+            })
+            assets.publish(self.root, TAG, REVISION, Path("RELEASE_NOTES.md"))
+
+        upload = next(call for call in calls if call[:2] == ("release", "upload"))
+        self.assertEqual({Path(path).name for path in upload[3:]}, {p.name for p in self.root.iterdir()} - {existing})
+        self.assertEqual(calls[-1], ("release", "edit", TAG, "--draft=false"))
+
+
 class PlayRetryTest(unittest.TestCase):
     def test_new_upload(self):
         self.assertEqual(play.inspect([], [], 2, "abc"), "upload")

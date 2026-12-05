@@ -98,19 +98,10 @@ requirement's remaining criteria before updating its specification status.
 Create separate issues for deferred follow-up work. Keep implementation diaries,
 rollout results and review screenshots with the issue or PR; generated local
 evidence belongs under ignored `app/build/`. Product behavior belongs in the
-central documentation repository. Keep component documentation limited to setup,
+docs directory. Keep component documentation limited to setup,
 public integration contracts and operating procedures. Do not add a feature
 summary or a prose copy of code, tests or design tokens for each implementation.
 
 ## Releases and hotfixes
 
-Follow the workspace
-[release guide](https://github.com/PapyrusReader/papyrus/blob/development/RELEASING.md).
-Promote `development` to `master` with a release PR and merge commit, then bring
-`master` back into `development`. Use the existing version bump process.
-Do not deploy ordinary work from `development`.
-
-An urgent release hotfix may start from `master` when explicitly coordinated.
-Bring the fix back into `development` afterwards. Component changes use their
-own repository PRs. A separate workspace PR solely to advance a submodule
-pointer is not part of the ordinary contribution workflow.
+Follow the [release guide](RELEASING.md). Integrate features through `development`. Review the versioned promotion into `master` and use a merge commit. Bring production hotfixes back into `development`.
