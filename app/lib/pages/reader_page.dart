@@ -99,20 +99,45 @@ class _ReaderPageState extends State<ReaderPage> {
     final dataStore = context.read<DataStore>();
     final repository = dataStore.requireBookRepository();
     final trackingRepository = dataStore.trackingRepository;
-    var book = dataStore.getBook(widget.bookId);
-    book ??= await repository.getById(widget.bookId);
+    final bookId = widget.bookId;
 
-    if (book == null && !dataStore.isLoaded) {
-      await dataStore.waitUntilLoaded();
-      book = dataStore.getBook(widget.bookId);
+    bool checkLibrary() {
+      if (dataStore.isBookRepositoryCurrent(repository) && trackingRepository?.isCurrent != false) {
+        return true;
+      }
+
+      setState(() => _error = 'Your library changed. Reopen this book from the library.');
+      return false;
     }
 
-    if (!mounted) {
+    Book? book;
+    var lookupFailed = false;
+
+    try {
+      // A tracking write can commit before the library snapshot publishes the new locator.
+      book = await repository.getById(bookId);
+    } catch (_) {
+      lookupFailed = true;
+    }
+
+    if (!mounted || !checkLibrary()) {
       return;
     }
 
+    book ??= dataStore.getBook(bookId);
+
+    if (book == null && !lookupFailed && !dataStore.isLoaded) {
+      await dataStore.waitUntilLoaded();
+
+      if (!mounted || !checkLibrary()) {
+        return;
+      }
+
+      book = dataStore.getBook(bookId);
+    }
+
     if (book == null) {
-      setState(() => _error = 'Book not found.');
+      setState(() => _error = lookupFailed ? 'Could not load this book.' : 'Book not found.');
       return;
     }
 
@@ -148,12 +173,7 @@ class _ReaderPageState extends State<ReaderPage> {
         downloadMedia: context.read<AuthProvider>().downloadMedia,
       );
 
-      if (!mounted) {
-        return;
-      }
-
-      if (!dataStore.isBookRepositoryCurrent(repository) || trackingRepository?.isCurrent == false) {
-        setState(() => _error = 'Your library changed. Reopen this book from the library.');
+      if (!mounted || !checkLibrary()) {
         return;
       }
 
