@@ -134,5 +134,3 @@ def send_email(recipient: str, subject: str, body: str, *, html_body: str | None
             smtp.send_message(message)
     except (OSError, smtplib.SMTPException) as exc:
         raise ServiceUnavailableError("Email delivery failed") from exc
-
-# Exercise the server CI lane.
