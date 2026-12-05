@@ -104,9 +104,14 @@ jobs:
             OPEN) ;;
             CLOSED|MERGED) echo "This release candidate was already $state." >&2; exit 1 ;;
             "")
+              published=$(gh release view --json tagName --jq .tagName)
+              published_sha=$(git rev-parse --verify "refs/tags/${published}^{commit}")
+              repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
               {
-                printf 'Promote %s from development at %s (production source %s, version %s).\n\n' "$NUMBER" "$source" "$GITHUB_SHA" "$base_number"
+                printf '## Summary\n\nPromote %s from development at %s. The protected master branch records %s at %s.\n\n' "$NUMBER" "$source" "$base_number" "$GITHUB_SHA"
+                printf 'The last published release was [%s](%s/releases/tag/%s). [Compare its source with this candidate](%s/compare/%s..%s).\n\n' "$published" "$repo_url" "$published" "$repo_url" "$published_sha" "$source"
                 git show HEAD:docs/RELEASE_NOTES.md
+                printf '\n## Verification\n\nReview the required CI check before merging.\n\n## Requirements\n\n-\n'
               } > "$RUNNER_TEMP/release-pr.md"
               gh pr create --base master --head "$branch" --title "Release Papyrus $NUMBER" --body-file "$RUNNER_TEMP/release-pr.md"
               ;;
