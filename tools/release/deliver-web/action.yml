@@ -1,0 +1,38 @@
+name: Deploy the published web app
+description: Verify the published web archive and deploy it using the pinned SSH host key
+inputs:
+  tag:
+    description: Published release tag
+    required: true
+  ssh-host:
+    description: Deployment SSH host
+    required: true
+  ssh-user:
+    description: Deployment SSH user
+    required: true
+  ssh-known-hosts:
+    description: Pinned SSH host keys
+    required: true
+  ssh-private-key:
+    description: Deployment SSH private key
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Download and verify published assets
+      id: assets
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ inputs.tag }}
+      shell: bash
+      run: python3 tools/client/release_assets.py download artifacts --tag "$RELEASE_TAG"
+    - name: Deploy and verify web app
+      env:
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_REVISION: ${{ steps.assets.outputs.revision }}
+        WEB_SSH_HOST: ${{ inputs.ssh-host }}
+        WEB_SSH_USER: ${{ inputs.ssh-user }}
+        WEB_SSH_KNOWN_HOSTS: ${{ inputs.ssh-known-hosts }}
+        WEB_SSH_PRIVATE_KEY: ${{ inputs.ssh-private-key }}
+      shell: bash
+      run: python3 tools/client/deploy_web.py artifacts --tag "$RELEASE_TAG" --revision "$RELEASE_REVISION"

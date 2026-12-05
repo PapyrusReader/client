@@ -82,8 +82,9 @@ an actionable message; they cannot silently use the debug certificate.
    `bundletool dump config --bundle=app-play-release.aab` to verify
    `PAGE_ALIGNMENT_16K`, and test an APK generated from the bundle.
 
-After GitHub publication, the delivery workflow automatically sends the signed
-bundle to Play internal testing and deploys the web app in independent jobs.
+After GitHub publication, **Release Papyrus** sends the signed bundle to Play
+internal testing and deploys the web app in independent jobs. **Deliver published
+release** uses the same steps when retrying either destination.
 The first app upload/setup remains manual. Configure the restricted Play service
 account described below before the next release. Delivery failures do not remove
 published downloads.
