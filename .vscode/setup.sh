@@ -20,7 +20,6 @@ if ! docker compose version >/dev/null 2>&1; then
   exit 1
 fi
 
-
 echo "Preparing project Flutter SDK..."
 "${workspace_root}/tools/papyrus" sdk
 
@@ -36,38 +35,10 @@ fi
 )
 
 echo "Preparing server..."
-if [[ ! -f "${server_dir}/.env" ]]; then
-  cp "${server_dir}/.env.example" "${server_dir}/.env"
-  echo "Created server/.env from the example."
-fi
-
 (
   cd "${server_dir}"
   uv sync --locked --extra dev
-
-  set -a
-  # shellcheck disable=SC1091
-  source ./.env
-  set +a
-
-  private_key_file="${POWERSYNC_JWT_PRIVATE_KEY_FILE:-.local/powersync/private.pem}"
-  public_key_file="${POWERSYNC_JWT_PUBLIC_KEY_FILE:-.local/powersync/public.pem}"
-
-  if [[ ! -f "${private_key_file}" || ! -f "${public_key_file}" ]]; then
-    if [[ "${private_key_file}" != ".local/powersync/private.pem" ||
-          "${public_key_file}" != ".local/powersync/public.pem" ]]; then
-      echo "Configured PowerSync key files are missing. Create them before rerunning setup:"
-      echo "  ${private_key_file}"
-      echo "  ${public_key_file}"
-      exit 1
-    fi
-
-    ./scripts/generate_dev_powersync_keys.sh
-  fi
-
-  docker compose up -d --wait database powersync-storage mailpit
-  uv run alembic upgrade head
-  ./scripts/setup_local_powersync.sh
+  ./scripts/bootstrap_local.sh --setup-only
 )
 
 echo
