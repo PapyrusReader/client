@@ -1,0 +1,33 @@
+name: Documentation checks
+
+on: workflow_call
+
+defaults:
+  run:
+    working-directory: docs
+
+jobs:
+  documentation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: true
+      - name: Install Graphviz
+        run: sudo apt-get update && sudo apt-get install -y graphviz
+      - name: Install locked documentation dependencies
+        run: uv sync --locked --extra dev
+      - name: Build documentation
+        run: make build
+      - name: Validate requirement and task export
+        run: make requirements
+      - name: Test GitHub synchronization and task gates
+        run: make test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: requirements
+          path: |
+            docs/_build/needs/needs.json
+            docs/_build/work-items.json

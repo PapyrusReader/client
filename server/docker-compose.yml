@@ -1,0 +1,102 @@
+services:
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "wal_level=logical"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  powersync-storage:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POWERSYNC_STORAGE_USER}
+      POSTGRES_PASSWORD: ${POWERSYNC_STORAGE_PASSWORD}
+      POSTGRES_DB: ${POWERSYNC_STORAGE_DB}
+    volumes:
+      - powersync_storage_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POWERSYNC_STORAGE_USER} -d ${POWERSYNC_STORAGE_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mailpit:
+    image: axllent/mailpit:v1.26
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  powersync:
+    image: journeyapps/powersync-service:1.23.0
+    restart: unless-stopped
+    command: ["start", "-r", "unified"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      POWERSYNC_CONFIG_PATH: /config/service.yaml
+      PS_DATA_SOURCE_URI: postgresql://${POWERSYNC_SOURCE_ROLE}:${POWERSYNC_SOURCE_PASSWORD}@database:5432/${POSTGRES_DB}
+      PS_STORAGE_URI: postgresql://${POWERSYNC_STORAGE_USER}:${POWERSYNC_STORAGE_PASSWORD}@powersync-storage:5432/${POWERSYNC_STORAGE_DB}
+      PS_JWKS_URI: ${POWERSYNC_JWKS_URI:-http://host.docker.internal:8080/v1/auth/jwks}
+      PS_AUDIENCE: ${POWERSYNC_JWT_AUDIENCE}
+    volumes:
+      - ./powersync:/config:ro
+    ports:
+      - "${POWERSYNC_SERVICE_PORT:-8081}:8080"
+    depends_on:
+      database:
+        condition: service_healthy
+      powersync-storage:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:8080/probes/liveness').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 2s
+      retries: 15
+
+  server:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8080"
+    env_file: .env
+    depends_on:
+      database:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    command: >
+      sh -c "alembic upgrade head && papyrus-server"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  postgres_data:
+  powersync_storage_data:

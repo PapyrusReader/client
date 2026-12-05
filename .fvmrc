@@ -1,0 +1,6 @@
+{
+  "flutter": "3.47.9",
+  "runPubGetOnSdkChanges": false,
+  "updateVscodeSettings": false,
+  "updateGitIgnore": false
+}

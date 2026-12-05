@@ -1,0 +1,32 @@
+{
+  "owner": "PapyrusReader",
+  "number": 1,
+  "source_repository": "PapyrusReader/client",
+  "repositories": [
+    "client",
+    "website"
+  ],
+  "components": [
+    "docs",
+    "client",
+    "server",
+    "reader",
+    "website",
+    "papyrus",
+    "observability"
+  ],
+  "completed_issues": {
+    "TASK-OBS-03": "papyrus#32",
+    "TASK-AUTH-01": "docs#81",
+    "FR-7_5": "docs#46",
+    "FR-7_1_1": "docs#42",
+    "FR-6_3": "docs#39",
+    "FR-2_14": "docs#16",
+    "FR-2_13": "docs#15",
+    "TASK-OBS-02": "server#23",
+    "TASK-AUTH-02": "server#22",
+    "TASK-OBS-05": "observability#20",
+    "TASK-OBS-04": "observability#15",
+    "TASK-OBS-01": "observability#1"
+  }
+}

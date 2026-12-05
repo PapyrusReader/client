@@ -1,0 +1,199 @@
+logging {
+  level = "warn"
+}
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+    queue_config {
+      capacity = 2500
+      max_shards = 2
+    }
+  }
+  wal {
+    truncate_frequency = "5m"
+    min_keepalive_time = "5m"
+    max_keepalive_time = "1h"
+  }
+}
+
+prometheus.exporter.unix "host" {
+  rootfs_path = "/rootfs"
+  procfs_path = "/rootfs/proc"
+  sysfs_path = "/sys"
+  disable_collectors = ["arp", "bcache", "bonding", "btrfs", "fibrechannel", "infiniband", "ipvs", "nfs", "nfsd", "rapl", "tapestats", "xfs", "zfs"]
+  textfile {
+    directory = "/textfile"
+  }
+  filesystem {
+    mount_points_exclude = "^/(dev|proc|sys|run|var/lib/docker|rootfs)($|/)"
+  }
+}
+
+prometheus.exporter.cadvisor "containers" {
+  containerd_host = "/run/containerd/containerd.sock"
+  containerd_namespace = "moby"
+  docker_only = true
+  storage_duration = "1m"
+  store_container_labels = false
+  allowlisted_container_labels = ["com.docker.compose.project", "com.docker.compose.service"]
+  disabled_metrics = ["percpu", "tcp", "udp", "sched", "hugetlb", "referenced_memory", "resctrl"]
+}
+
+local.file "postgres_dsn" {
+  filename = "/run/secrets/postgres_dsn"
+  is_secret = true
+}
+local.file "powersync_storage_dsn" {
+  filename = "/run/secrets/powersync_storage_dsn"
+  is_secret = true
+}
+
+prometheus.exporter.postgres "application" {
+  data_source_names = [local.file.postgres_dsn.content]
+  custom_queries_config_path = "/etc/alloy/postgres-queries.yml"
+}
+prometheus.exporter.postgres "sync_storage" {
+  data_source_names = [local.file.powersync_storage_dsn.content]
+}
+
+prometheus.scrape "host" {
+  targets = prometheus.exporter.unix.host.targets
+  scrape_interval = "30s"
+  job_name = "host"
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+prometheus.scrape "containers" {
+  targets = prometheus.exporter.cadvisor.containers.targets
+  scrape_interval = "30s"
+  job_name = "containers"
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+prometheus.scrape "databases" {
+  targets = array.concat(prometheus.exporter.postgres.application.targets, prometheus.exporter.postgres.sync_storage.targets)
+  scrape_interval = "60s"
+  job_name = "postgres"
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+prometheus.scrape "services" {
+  targets = [
+    {"__address__" = "papyrus-sync:9090", "service" = "powersync"},
+  ]
+  scrape_interval = "30s"
+  job_name = "services"
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+prometheus.scrape "edge" {
+  targets = [{"__address__" = "proxy:9180", "service" = "edge"}]
+  scrape_interval = "5s"
+  scrape_timeout = "4s"
+  job_name = "services"
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.exporter.blackbox "public" {
+  config_file = "/etc/alloy/blackbox.yml"
+  target {
+    name = "website"
+    address = "https://papyrus-reader.com/"
+    module = "http_2xx"
+  }
+  target {
+    name = "app"
+    address = "https://app.papyrus-reader.com/"
+    module = "http_2xx"
+  }
+  target {
+    name = "api"
+    address = "https://api.papyrus-reader.com/health"
+    module = "api_health"
+  }
+  target {
+    name = "sync"
+    address = "https://sync.papyrus-reader.com/probes/readiness"
+    module = "sync_ready"
+  }
+}
+prometheus.scrape "probes" {
+  targets = prometheus.exporter.blackbox.public.targets
+  scrape_interval = "60s"
+  job_name = "probes_from_production"
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+
+discovery.docker "local" {
+  host = "unix:///var/run/docker.sock"
+  refresh_interval = "30s"
+}
+discovery.relabel "logs" {
+  targets = discovery.docker.local.targets
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex = "papyrus-(edge|production|website|observability)"
+    action = "keep"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label = "project"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label = "service_name"
+  }
+}
+loki.source.docker "local" {
+  host = "unix:///var/run/docker.sock"
+  targets = discovery.relabel.logs.output
+  forward_to = [loki.process.sanitize.receiver]
+}
+loki.process "sanitize" {
+  // Preserve paths and client IPs only in Caddy's structured access logs.
+  stage.match {
+    selector = "{project=\"papyrus-edge\",service_name=\"proxy\"} |~ \"\\\"logger\\\"[[:space:]]*:[[:space:]]*\\\"http[.]log[.]access[.]\""
+    stage.static_labels {
+      values = {papyrus_access_log = "true"}
+    }
+  }
+  stage.replace {
+    expression = "\\?([^\\s\\\"]+)"
+    replace = "[REDACTED]"
+  }
+  stage.replace {
+    expression = "(?i)bearer ([A-Za-z0-9._~+/-]+)"
+    replace = "[REDACTED]"
+  }
+  stage.replace {
+    expression = "(?i)(?:password|token|secret|authorization|cookie)[\\\"\\s:=]+([^\\s\\\",;]+)"
+    replace = "[REDACTED]"
+  }
+  stage.replace {
+    expression = "([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})"
+    replace = "[REDACTED]"
+  }
+  stage.match {
+    selector = "{papyrus_access_log!=\"true\"}"
+    stage.replace {
+      expression = "(\\b(?:[0-9]{1,3}\\.){3}[0-9]{1,3}\\b)"
+      replace = "[REDACTED]"
+    }
+    stage.replace {
+      expression = "(/(?:books|users|media)/[A-Za-z0-9_-]+)"
+      replace = "/[REDACTED]"
+    }
+  }
+  stage.label_drop {
+    values = ["papyrus_access_log"]
+  }
+  forward_to = [loki.write.local.receiver]
+}
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+    batch_size = "256KiB"
+    batch_wait = "1s"
+    remote_timeout = "5s"
+    min_backoff_period = "500ms"
+    max_backoff_period = "5s"
+    max_backoff_retries = 3
+  }
+}
