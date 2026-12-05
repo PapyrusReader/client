@@ -9,13 +9,11 @@ Component instructions still define architecture, ownership, and validation.
 
 ### Implement the current contract
 
-Papyrus is pre-release. Do not add backwards-compatibility aliases, legacy data
-fallbacks, old payload promotion, or version-specific behavior for previous app
-versions. Update producers, consumers, and tests together when a contract changes.
-Keep validation for malformed data, offline retry behavior, and support for current
-external file formats and dependency APIs. Database schema revisions remain the
-mechanism for creating and evolving the database; do not rewrite applied migration
-history or reset local libraries as part of routine code cleanup.
+Update internal producers, consumers and tests together. Keep the public API and
+sync protocol usable by already distributed apps, and preserve saved libraries,
+locators and queued writes across upgrades. Add compatibility handling for a
+specific supported format, persisted record or client contract. Use migrations
+to evolve stored data and keep applied migration history intact.
 
 ### Put blank lines around blocks
 

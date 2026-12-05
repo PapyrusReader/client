@@ -135,6 +135,45 @@ void main() {
     });
   }
 
+  testWidgets('reopening uses the committed locator while the library snapshot is one page behind', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = PreferencesProvider(await SharedPreferences.getInstance());
+    final previous = EpubReaderLocator(spineIndex: 1, textOffset: 120, localProgression: .7, totalProgression: .05);
+    final saved = EpubReaderLocator(spineIndex: 2, textOffset: 0, localProgression: 0, totalProgression: .06);
+
+    final book = buildTestBook(
+      id: 'reopening',
+      fileFormat: BookFormat.epub,
+      customMetadata: {'reader_locator': saved.toJson()},
+    );
+
+    final repository = InMemoryBookRepository();
+    await repository.upsert(book);
+    final store = DataStore(bookRepository: repository);
+    addTearDown(store.dispose);
+    await tester.pump();
+
+    store.replaceBooksFromSync([
+      book.copyWith(customMetadata: {'reader_locator': previous.toJson()}),
+    ]);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: store),
+          ChangeNotifierProvider.value(value: preferences),
+          Provider<MediaCacheService>.value(value: _ReaderMediaCache()),
+          Provider<BookImportService>(create: (_) => BookImportService()),
+          ChangeNotifierProvider<AuthProvider>(create: (_) => _ReaderAuth()),
+        ],
+        child: MaterialApp(home: ReaderPage(bookId: book.id)),
+      ),
+    );
+
+    await tester.pump();
+    expect(tester.widget<PapyrusReader>(find.byType(PapyrusReader)).initialLocator, saved);
+  });
+
   testWidgets('invalid requested location does not fall back to the resume position', (tester) async {
     final store = DataStore()
       ..loadData(

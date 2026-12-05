@@ -401,8 +401,57 @@ jobs:
           test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$GITHUB_SHA"
           python3 tools/client/release_assets.py publish artifacts --tag "$TAG" --revision "$GITHUB_SHA" --notes docs/RELEASE_NOTES.md
 
-  deliver:
+  web:
     needs: [version, publish]
-    uses: ./.github/workflows/delivery.yml
-    with:
-      tag: ${{ needs.version.outputs.tag }}
+    if: github.ref == 'refs/heads/master' && github.event_name == 'push' && needs.version.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 15
+    concurrency:
+      group: web-production-delivery
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Deploy the published web app
+        uses: ./tools/release/deliver-web
+        with:
+          tag: ${{ needs.version.outputs.tag }}
+          ssh-host: ${{ vars.WEB_SSH_HOST }}
+          ssh-user: ${{ vars.WEB_SSH_USER }}
+          ssh-known-hosts: ${{ vars.WEB_SSH_KNOWN_HOSTS }}
+          ssh-private-key: ${{ secrets.WEB_SSH_PRIVATE_KEY }}
+
+  play:
+    needs: [version, publish]
+    if: github.ref == 'refs/heads/master' && github.event_name == 'push' && needs.version.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 30
+    concurrency:
+      group: play-internal-delivery
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Deliver the published Play internal bundle
+        uses: ./tools/release/deliver-play
+        with:
+          tag: ${{ needs.version.outputs.tag }}
+          service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+
+  delivery-summary:
+    if: always() && needs.publish.result == 'success'
+    needs: [version, publish, web, play]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Report delivery results
+        env:
+          WEB_RESULT: ${{ needs.web.result }}
+          PLAY_RESULT: ${{ needs.play.result }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          printf '## Delivery: %s\n\n| Destination | Result |\n| --- | --- |\n| Web | %s |\n| Play internal | %s |\n' \
+            "$RELEASE_TAG" "$WEB_RESULT" "$PLAY_RESULT" >> "$GITHUB_STEP_SUMMARY"
