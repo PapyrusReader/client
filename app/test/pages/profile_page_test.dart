@@ -272,7 +272,8 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(buildApp(screenSize: size, textScaler: TextScaler.linear(2)));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.widgetWithText(ListTile, 'About'), 200);
+      await tester.scrollUntilVisible(find.widgetWithText(ListTile, 'About').hitTestable(), 200);
+      await tester.pumpAndSettle();
       final before = tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels;
       await tester.tap(find.widgetWithText(ListTile, 'About'));
       await tester.pumpAndSettle();
@@ -349,6 +350,7 @@ void main() {
         final labels = [
           'Account',
           'Appearance',
+          'Reading',
           'Library',
           'Storage',
           'Accessibility',
@@ -405,9 +407,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('System default'), findsOneWidget);
 
-      for (final label in ['Reading', 'Developer options']) {
-        expect(find.text(label), findsNothing);
-      }
+      expect(find.widgetWithText(InkWell, 'Reading'), findsOneWidget);
+      expect(find.text('Developer options'), findsNothing);
 
       final semantics = tester.ensureSemantics();
 

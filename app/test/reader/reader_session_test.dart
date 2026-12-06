@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/reader/reader_session.dart';
+import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
 
 import '../helpers/test_helpers.dart';
@@ -76,6 +77,36 @@ void main() {
       });
     }
   }
+
+  test('a completed book resumes on a deliberate scroll, including a delayed viewport report', () async {
+    final saved = <Book>[];
+    final session = ReaderSession(
+      book: buildTestBook(readingStatus: LibraryReadingStatus.completed),
+      saveBook: saved.add,
+    );
+    final last = PdfReaderLocator(pageIndex: 9, pageOffset: 0, totalProgression: 1);
+    final earlier = PdfReaderLocator(pageIndex: 7, pageOffset: 0, totalProgression: .8);
+
+    void report(ReaderLocator locator, ReaderNavigationCause cause, {bool atEnd = false, bool ready = true}) {
+      session.updateLocator(locator);
+      session.onActivity(
+        ReaderActivityEvent(ready: ready, visible: true, cause: cause, locator: locator, atEnd: atEnd),
+      );
+    }
+
+    report(last, ReaderNavigationCause.restore, atEnd: true);
+    report(earlier, ReaderNavigationCause.reflow);
+    await session.flush();
+    expect(saved.last.readingStatus, LibraryReadingStatus.completed);
+    report(last, ReaderNavigationCause.viewport, atEnd: true);
+    session.recordScrollIntent();
+    report(last, ReaderNavigationCause.viewport, ready: false);
+    report(earlier, ReaderNavigationCause.viewport);
+    await session.flush();
+    expect(saved.last.readingStatus, LibraryReadingStatus.inProgress);
+    expect(saved.last.currentPosition, .8);
+    session.dispose();
+  });
 
   test('coalesces rapid locator changes into the latest saved book', () async {
     final saved = <Book>[];

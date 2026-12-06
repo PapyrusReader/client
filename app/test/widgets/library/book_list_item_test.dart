@@ -88,8 +88,8 @@ void main() {
       expect(find.byType(LinearProgressIndicator), findsNothing);
     });
 
-    testWidgets('hides progress bar when progress is 0', (tester) async {
-      final noProgressBook = testBook.copyWith(currentPosition: 0.0);
+    testWidgets('hides progress bar for an unread book', (tester) async {
+      final noProgressBook = testBook.copyWith(currentPosition: 0.0, readingStatus: LibraryReadingStatus.unread);
       await tester.pumpWidget(buildListItem(book: noProgressBook));
       expect(find.byType(LinearProgressIndicator), findsNothing);
     });
@@ -285,10 +285,19 @@ void main() {
       expect(find.text('Physical'), findsNothing);
     });
 
-    testWidgets('displays 100% progress for finished book', (tester) async {
-      final finishedBook = testBook.copyWith(readingStatus: LibraryReadingStatus.completed, currentPosition: 1.0);
+    testWidgets('displays Completed even when saved progress is below 100%', (tester) async {
+      final finishedBook = testBook.copyWith(readingStatus: LibraryReadingStatus.completed, currentPosition: 0.6);
       await tester.pumpWidget(buildListItem(book: finishedBook));
-      expect(find.text('100%'), findsOneWidget);
+      expect(find.text('Completed'), findsOneWidget);
+      final bar = find.byType(LinearProgressIndicator);
+      expect(tester.widget<LinearProgressIndicator>(bar).value, 1);
+      expect(tester.widget<LinearProgressIndicator>(bar).color, Theme.of(tester.element(bar)).colorScheme.primary);
+      await tester.pumpWidget(
+        buildListItem(book: finishedBook.copyWith(readingStatus: LibraryReadingStatus.inProgress)),
+      );
+      expect(find.text('Completed'), findsNothing);
+      expect(find.text('60%'), findsOneWidget);
+      expect(tester.widget<LinearProgressIndicator>(bar).value, .6);
     });
   });
 }

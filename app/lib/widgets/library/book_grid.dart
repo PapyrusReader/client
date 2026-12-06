@@ -4,6 +4,7 @@ import 'package:papyrus/utils/book_actions.dart';
 import 'package:flutter/material.dart';
 import 'package:papyrus/acquisition/acquisition_models.dart';
 import 'package:papyrus/models/book.dart';
+import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/providers/book_storage_status_controller.dart';
@@ -96,7 +97,7 @@ class BookGrid extends StatelessWidget {
       preferredWidth: libraryProvider.gridDensity.width,
       padding: padding ?? const EdgeInsets.only(left: Spacing.md, right: Spacing.md, bottom: Spacing.md),
       itemCount: books.length + orphanJobs.length,
-      hasTransferDetails: hasTransferDetails,
+      hasDetailLabel: hasTransferDetails || books.any((book) => book.readingStatus == LibraryReadingStatus.completed),
       itemBuilder: (context, index, metrics) {
         if (index >= books.length) {
           final job = orphanJobs[index - books.length];
@@ -104,7 +105,7 @@ class BookGrid extends StatelessWidget {
 
           return AcquisitionPlaceholderCard(
             compact: metrics.compact,
-            transferDetailsLineHeight: metrics.transferDetailsLineHeight,
+            detailLineHeight: metrics.detailLineHeight,
             job: job,
             onTap: onAcquisitionTap == null ? null : () => onAcquisitionTap!(job),
             isSelectionMode: canSelect && selectedAcquisitionJobIds.isNotEmpty,
@@ -128,7 +129,7 @@ class BookGrid extends StatelessWidget {
 
         return BookCard(
           compact: metrics.compact,
-          transferDetailsLineHeight: metrics.transferDetailsLineHeight,
+          detailLineHeight: metrics.detailLineHeight,
           book: book,
           onRemoveFromShelf: onRemoveFromShelf == null ? null : () => onRemoveFromShelf!(book),
           isFavorite: isFavorite,
@@ -154,7 +155,6 @@ class BookGrid extends StatelessWidget {
             null => () => libraryProvider.enterSelectionMode(book.id),
           },
           acquisitionJob: job,
-          accountStatus: job == null ? storageStatusController?.accountStatus(book) : null,
           deviceStatus: job == null ? storageStatusController?.deviceStatus(book) : null,
         );
       },

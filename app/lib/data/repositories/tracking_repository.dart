@@ -11,9 +11,11 @@ abstract interface class TrackingRepository {
     List<ReadingGoal> goals = const [],
     List<ReadingActivity> activities = const [],
     List<GoalPeriodRecord> periods = const [],
+    DateTime? statisticsResetAt,
     String? deleteGoalId,
     Book? book,
     Book? previousBook,
+    ReadingActivity? readerCompletion,
     String? readerBookId,
     Map<String, dynamic>? readerPatch,
   });

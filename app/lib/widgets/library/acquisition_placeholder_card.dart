@@ -17,7 +17,7 @@ class AcquisitionPlaceholderCard extends StatefulWidget {
   final VoidCallback? onSelectToggle;
   final VoidCallback? onEnterSelectionMode;
   final bool compact;
-  final double? transferDetailsLineHeight;
+  final double? detailLineHeight;
 
   const AcquisitionPlaceholderCard({
     super.key,
@@ -28,7 +28,7 @@ class AcquisitionPlaceholderCard extends StatefulWidget {
     this.onSelectToggle,
     this.onEnterSelectionMode,
     this.compact = false,
-    this.transferDetailsLineHeight,
+    this.detailLineHeight,
   });
 
   @override
@@ -80,8 +80,8 @@ class _AcquisitionPlaceholderCardState extends State<AcquisitionPlaceholderCard>
                       subtitleStyle: widget.job.requiresAttention
                           ? TextStyle(color: colorScheme.error, fontWeight: FontWeight.w600)
                           : null,
-                      transferDetails: details,
-                      transferDetailsLineHeight: widget.transferDetailsLineHeight,
+                      detailLabel: details,
+                      detailLineHeight: widget.detailLineHeight,
                       progress: widget.job.progress == null
                           ? null
                           : AppLinearProgressIndicator(

@@ -219,7 +219,11 @@ final class _PdfrxFacade extends PdfReaderTools
   bool _applyingView = false;
 
   @override
-  bool get isReady => !_disposed && _controller.isReady && !_restoring;
+  bool get isReady =>
+      !_disposed &&
+      !_restoring &&
+      _activeSpread.ready.isCompleted &&
+      _controller.isReady;
   @override
   int get pageNumber => _pageIndex + 1;
   @override
@@ -443,7 +447,7 @@ final class _PdfrxFacade extends PdfReaderTools
   }
 
   PdfViewState? _captureView() {
-    if (!_controller.isReady || _configuration == null || _restoring) {
+    if (!isReady || _configuration == null) {
       return null;
     }
     final page = _controller.layout.pageLayouts[_pageIndex];
@@ -577,14 +581,10 @@ final class _PdfrxFacade extends PdfReaderTools
     _controller.viewSize.height / _spread.height,
   );
 
-  bool get _atFit =>
-      _controller.isReady && _controller.currentZoom <= _fitZoom * 1.02;
+  bool get _atFit => isReady && _controller.currentZoom <= _fitZoom * 1.02;
 
   bool _canTurnWithWheel(Offset delta) {
-    if (_disposed ||
-        _restoring ||
-        _configuration?.layoutMode != ReaderLayoutMode.paginated ||
-        !_controller.isReady) {
+    if (!isReady || _configuration?.layoutMode != ReaderLayoutMode.paginated) {
       return false;
     }
     if (_atFit) return true;
@@ -659,7 +659,7 @@ final class _PdfrxFacade extends PdfReaderTools
 
   Future<void> _turnSpread(int direction, {bool fromWheel = false}) async {
     final config = _configuration;
-    if (_disposed || _restoring || config == null || !_controller.isReady) {
+    if (!isReady || config == null) {
       return;
     }
     final step = config.facingPages ? 2 : 1;
@@ -1258,11 +1258,11 @@ final class _PdfrxFacade extends PdfReaderTools
   }
 
   void _positionChanged() {
-    if (_disposed || _restoring || _scheduled || !_controller.isReady) return;
+    if (!isReady || _scheduled) return;
     _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
-      if (_disposed || _restoring || !_controller.isReady) return;
+      if (!isReady) return;
       final config = _configuration;
       final index = config?.layoutMode == ReaderLayoutMode.paginated
           ? _pageIndex

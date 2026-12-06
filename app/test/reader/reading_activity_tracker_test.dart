@@ -24,9 +24,11 @@ class RecordingRepository implements TrackingRepository {
     List<ReadingGoal> goals = const [],
     List<ReadingActivity> activities = const [],
     List<GoalPeriodRecord> periods = const [],
+    DateTime? statisticsResetAt,
     String? deleteGoalId,
     Book? book,
     Book? previousBook,
+    ReadingActivity? readerCompletion,
     String? readerBookId,
     Map<String, dynamic>? readerPatch,
   }) async {
@@ -37,7 +39,7 @@ class RecordingRepository implements TrackingRepository {
       throw StateError('Disk unavailable');
     }
 
-    for (final activity in activities) {
+    for (final activity in [...activities, ?readerCompletion]) {
       records[activity.id] = activity;
     }
 
@@ -84,6 +86,7 @@ void main() {
         ready: true,
         visible: true,
         cause: ReaderNavigationCause.restore,
+        atEnd: true,
         locator: target,
         coverage: pages,
       ),
@@ -92,6 +95,7 @@ void main() {
     await session.flush();
     expect(repository.records, isNotEmpty);
     expect(repository.patches, isEmpty);
+    expect(repository.records.values.any((item) => item.kind == 'completion'), isFalse);
     final continued = PdfReaderLocator(pageIndex: 2, pageOffset: 0, totalProgression: .2);
     session.updateLocator(continued);
     session.onActivity(
@@ -120,6 +124,38 @@ void main() {
     await tracker.close();
     session.dispose();
     expect(repository.patches.every((patch) => patch['current_position'] == .2), isTrue);
+  });
+
+  test('final-page resume waits for foreground and commits once on immediate close', () async {
+    final repository = RecordingRepository()..failures = 1;
+    final book = Book(id: 'last', title: 'Last page', author: '', addedAt: start);
+    final tracker = ReadingActivityTracker(
+      repository: repository,
+      book: book,
+      shelfIds: [],
+      deviceId: 'one',
+      now: () => start,
+      onError: (_) {},
+    );
+    final session = ReaderSession(book: book, tracker: tracker, saveBook: (_) => fail('Unexpected fallback'));
+    final last = ReaderActivityEvent(
+      ready: true,
+      visible: true,
+      atEnd: true,
+      cause: ReaderNavigationCause.restore,
+      locator: PdfReaderLocator(pageIndex: 0, pageOffset: 0, totalProgression: 0),
+    );
+    session.setForeground(false);
+    session.onActivity(last);
+    await session.flush();
+    expect(repository.records, isEmpty);
+    session.setForeground(true);
+    session.onActivity(last);
+    await tracker.close();
+    expect(repository.records.values.single.kind, 'completion');
+    expect(repository.records.values.single.source, 'reader');
+    expect(repository.patches.last['current_position'], 0);
+    session.dispose();
   });
 
   test('ready foreground time includes no inactivity timeout; panels and lifecycle pause', () async {
