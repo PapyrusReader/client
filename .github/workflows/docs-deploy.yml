@@ -35,10 +35,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y graphviz
 
       - name: Install dependencies
-        run: uv sync --locked
+        run: make install
 
       - name: Build site
-        run: uv run --locked sphinx-build -W --keep-going -b html . _build/html
+        run: make build
 
       - uses: actions/upload-pages-artifact@v3
         with:

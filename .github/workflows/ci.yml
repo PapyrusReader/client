@@ -17,7 +17,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       lanes: ${{ steps.diff.outputs.lanes }}
-      full: ${{ steps.diff.outputs.full }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,13 +27,11 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          all=$(python3 .github/scripts/affected.py --all </dev/null)
           if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
-            lanes=$all
+            lanes=$(python3 .github/scripts/affected.py --all)
           else
             lanes=$(git diff --no-renames --name-only -z "$BASE...$HEAD" | python3 .github/scripts/affected.py)
           fi
-          if [[ "$lanes" == "$all" ]]; then echo "full=true" >> "$GITHUB_OUTPUT"; fi
           echo "lanes=$lanes" >> "$GITHUB_OUTPUT"
           echo "Selected jobs: $lanes" >> "$GITHUB_STEP_SUMMARY"
 
@@ -97,14 +94,6 @@ jobs:
     if: contains(fromJSON(needs.select.outputs.lanes), 'android')
     uses: ./.github/workflows/release-checks.yml
 
-  journeys:
-    needs: select
-    if: contains(fromJSON(needs.select.outputs.lanes), 'journeys')
-    uses: ./.github/workflows/resilience.yml
-    with:
-      contract: ${{ contains(fromJSON(needs.select.outputs.lanes), 'contract') }}
-      full: ${{ needs.select.outputs.full == 'true' }}
-
   tooling:
     needs: select
     if: contains(fromJSON(needs.select.outputs.lanes), 'tooling')
@@ -116,9 +105,6 @@ jobs:
           python-version: '3.12'
       - run: python3 tools/release/prepare.py check
       - run: tools/papyrus check tooling
-      - run: python3 -m unittest discover -s tools/client/tests
-      - run: python3 -m unittest discover -s tools/release/tests
-      - run: python3 -m unittest discover -s .github/scripts
 
   layout:
     needs: select
@@ -133,22 +119,15 @@ jobs:
       - run: python3 -m unittest discover -s server/tools/tests -v
       - run: python3 server/tools/check_powersync_config.py
 
-  contract:
+  sync:
     needs: select
-    if: contains(fromJSON(needs.select.outputs.lanes), 'contract')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: '3.12'
-      - working-directory: server
-        run: uv run --locked python scripts/export_openapi.py ../docs/_static/openapi.json --check
+    if: contains(fromJSON(needs.select.outputs.lanes), 'sync')
+    uses: ./.github/workflows/sync-ci.yml
 
   quality:
     name: Code quality checks
     if: ${{ always() }}
-    needs: [select, app, server, dev_pages, reader, docs, observability, linux, windows, android, journeys, tooling, layout, contract]
+    needs: [select, app, server, dev_pages, reader, docs, observability, linux, windows, android, tooling, layout, sync]
     runs-on: ubuntu-latest
     steps:
       - env:

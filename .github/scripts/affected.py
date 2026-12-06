@@ -5,15 +5,17 @@ import sys
 from fnmatch import fnmatchcase
 
 
-FLUTTER = {"app", "reader", "linux", "windows", "android", "journeys"}
-CONTRACT = {"app", "server", "contract", "journeys"}
+FLUTTER = {"app", "reader", "linux", "windows", "android", "sync"}
+CONTRACT = {"app", "server", "sync"}
 LANES = FLUTTER | CONTRACT | {"docs", "observability", "layout", "tooling", "dev_pages"}
 COMPONENT_INSTRUCTIONS = {
     "app/AGENTS.md", "reader/AGENTS.md", "server/AGENTS.md", "observability/AGENTS.md",
 }
 RULES = [
-    (("app/**",), {"app", "journeys"}),
-    (("reader/**",), {"reader", "app", "linux", "windows", "journeys"}),
+    (("app/**",), {"app"}),
+    (("reader/**",), {"reader"}),
+    (("reader/lib/**", "reader/bin/**", "reader/assets/**", "reader/third_party/**",
+      "reader/pubspec.yaml", "reader/tool/epub_worker.dart", "reader/LICENSE"), {"app", "linux", "windows"}),
     (("server/**",), {"server"}),
     (("docs/**",), {"docs"}),
     (("observability/**",), {"observability", "layout"}),
@@ -40,14 +42,12 @@ RULES = [
       "app/lib/updates/**", "app/pubspec.*", "tools/client/*packaged*", "tools/client/run_packaged_smoke.py"),
      {"windows", "linux"}),
     (("app/android/**", "app/lib/updates/**", "app/pubspec.*", "tools/client/*android*"), {"android"}),
-    ((".vscode/tasks.json", "tools/client/**", "tools/release/**", "tools/backup/**", "tools/tests/**", "app/pubspec.yaml",
-      "server/pyproject.toml", "server/uv.lock", "docs/_static/openapi.json"), {"tooling"}),
-    (("tools/client/*journey*", "tools/client/*resilience*", "tools/client/test_browser_history.py",
-      ".github/scripts/select_journeys.sh", ".github/scripts/test_journey_selection.py"), {"journeys"}),
-    (("tools/client/generate_icons.py", "tools/client/test_public_covers.py", "public/**", "codecov.yml"), {"app"}),
-    ((".github/scripts/select_journeys.sh", ".github/scripts/test_journey_selection.py"), {"tooling"}),
+    (("tools/papyrus",), {"server", "tooling"}),
+    ((".github/scripts/test_affected.py", "tools/dart", "tools/flutter", "tools/dart-mcp",
+      "tools/client/**", "tools/release/**", "tools/backup/**", "tools/tests/**",
+      "app/pubspec.yaml", "server/pyproject.toml", "server/uv.lock", "docs/_static/openapi.json"), {"tooling"}),
     ((".fvmrc", ".github/actions/setup-flutter/**"), FLUTTER),
-    ((".github/workflows/client-ci.yml", ".github/scripts/*test_report*", ".github/scripts/*test_timing*"), {"app"}),
+    ((".github/workflows/client-ci.yml", "codecov.yml"), {"app"}),
     ((".github/workflows/reader-ci.yml",), {"reader"}),
     ((".github/workflows/server-ci.yml",), {"server"}),
     ((".github/workflows/docs-*.yml",), {"docs"}),
@@ -55,11 +55,11 @@ RULES = [
     ((".github/workflows/windows-packaging.yml",), {"windows"}),
     ((".github/workflows/release-checks.yml",), {"android"}),
     ((".github/workflows/observability-ci.yml",), {"observability", "layout"}),
-    ((".github/workflows/resilience.yml",), {"journeys", "contract"}),
+    ((".github/workflows/sync-ci.yml",), {"sync"}),
     ((".github/workflows/release.yml", ".github/workflows/prepare-release.yml", ".github/workflows/delivery.yml"),
      {"tooling", "layout", "android", "linux", "windows"}),
-    (("*.md", ".agents/**", ".codex/**", ".github/ISSUE_TEMPLATE/**",
-      ".github/FUNDING.yml", ".gitattributes", "LICENSE"), set()),
+    ((".vscode/**", "public/**", ".github/workflows/resilience.yml", "*.md", ".agents/**", ".codex/**",
+      ".github/ISSUE_TEMPLATE/**", ".github/FUNDING.yml", ".gitattributes", "LICENSE"), set()),
 ]
 
 
@@ -67,10 +67,6 @@ def select(paths):
     selected = set()
     for path in paths:
         if path in COMPONENT_INSTRUCTIONS:
-            continue
-        if path == "server/README.md":
-            # uv builds the server package (including its README) in the contract job.
-            selected.add("contract")
             continue
         if path.startswith("server/frontend/dev-pages/"):
             selected.add("dev_pages")
@@ -91,5 +87,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--all", action="store_true")
     args = parser.parse_args()
-    paths = sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0")
-    print(json.dumps(sorted(LANES) if args.all else select(filter(None, paths))))
+    if args.all:
+        print(json.dumps(sorted(LANES)))
+    else:
+        paths = sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0")
+        print(json.dumps(select(filter(None, paths))))

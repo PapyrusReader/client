@@ -1,8 +1,8 @@
 # Reader journeys and recovery tests
 
-The **Reader journeys and recovery** workflow selects pull-request jobs using the changed paths. Router, shared toolbar, or navigation-shell changes run the Android Back journey and Chrome history check. Changes to the upload connector run the disposable sync tests. Shared data models, persistence, or package dependencies run Chrome, sync, and the Android PR suite. That suite covers import/resume, EPUB bookmark reflow, goal correction, book notes, and Back navigation. Changes to the gesture test itself run the full Android journey suite. A new push cancels the previous journey run for that PR.
+Pull requests that change the sync contract run the disposable offline recovery tests.
 
-Nightly and manual runs exercise all jobs, including iPhone edge swipes, Android and iOS highlight selection and PDF zoom/pan, native Live Activity tests, Android process recovery, and 1,000 Android Monkey events. GitHub runs the schedule from the default branch. The optional workflow seed repeats a sequence on the same OS image, app revision, and starting library.
+The **Reader journeys and recovery** workflow runs nightly and on demand. It exercises Chrome history, Android and iPhone navigation, highlight selection, PDF zoom and pan, native Live Activity tests, Android process recovery, and 1,000 Android Monkey events. The optional workflow seed repeats a sequence on the same OS image, app revision, and starting library.
 
 ## Chrome history
 

@@ -22,7 +22,6 @@ jobs:
         working-directory: reader/example
       - run: flutter build web
         working-directory: reader/example
-      - run: python3 tool/check_worker_build.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

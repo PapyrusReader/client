@@ -46,7 +46,7 @@ must finish before HTTPS can be verified.
 
 Run `make requirements` to validate and export the structured requirements and
 tasks, and `make test` to test the synchronization and task eligibility rules.
-CI also performs these checks and uploads the generated JSON as an artifact.
+CI runs the same build, export and tests.
 
 With GitHub CLI authenticated for repository and Projects access:
 
@@ -72,7 +72,7 @@ uv run --locked python scripts/export_openapi.py ../docs/_static/openapi.json
 uv run --locked python scripts/export_openapi.py ../docs/_static/openapi.json --check
 ```
 
-The exporter uses isolated documentation settings. Contract CI checks the snapshot against the server in the same commit.
+The exporter uses isolated documentation settings. Server CI checks the snapshot against the server in the same commit.
 Deployment-specific API prefixes and debug routes remain documented by each
 server's runtime OpenAPI endpoint.
 

@@ -40,7 +40,7 @@ cp .dart_tool/powersync_db.worker.js web/powersync_db.worker.js
 | Reader | `tools/papyrus sdk`, then `tools/papyrus deps reader`, `tools/papyrus check reader` and `tools/papyrus test reader`. The app uses this package directly. Check its callers when changing the reader API. See [browser, example and format checks](reader/docs/VALIDATION.md). |
 | Server | Install uv, Python 3.12 and Docker with Compose. Run `tools/papyrus deps server`, then `(cd server && ./scripts/bootstrap_local.sh)` to start the local API, PostgreSQL, Mailpit and PowerSync. Run `tools/papyrus check server` or `tools/papyrus test server -- tests/services/test_sync.py`. See [server setup](server/README.md) for auth and the development sandbox. |
 | Documentation | Install uv, Python 3.12, Make and Graphviz. Run `make -C docs install-dev`, then `make -C docs serve` to preview or `make -C docs build` to check the published pages. See the [docs guide](docs/README.md). |
-| Tooling and operations | Run `tools/papyrus check tooling` for CLI and shell checks (ShellCheck required). Run `python3 tools/check_deployments.py` for Compose routing and network checks. See [observability](observability/README.md) for service-specific checks. |
+| Tooling and operations | Run `tools/papyrus check tooling` for tooling tests and shell checks (ShellCheck required). Run `python3 tools/check_deployments.py` for Compose routing and network checks. See [observability](observability/README.md) for service-specific checks. |
 
 Server tests truncate data and migration tests rebuild tables. Use a separate local
 test database named `*_test` or `test_*`. The CLI validates the target and
@@ -51,10 +51,11 @@ Provider-backed auth tests require separate credentials and are opt-in.
 
 - `tools/papyrus --help` lists commands. `tools/papyrus doctor` diagnoses a full
   workspace, including optional tools for work outside your component.
-- In VS Code, **Tasks → Run Task → Setup workspace** prepares both the Flutter
-  app and local server storage. Start **Storage**, **Back-end** and **Client**
-  for that setup. The standalone server bootstrap above already starts the API
-  and PowerSync in Docker.
+- Open the monorepo root (`client/`, which contains `app/` and `server/`) in
+  VS Code. For first-time setup, follow the app setup above and run
+  `(cd server && ./scripts/bootstrap_local.sh --setup-only)` to prepare storage
+  for the host API. Under **Tasks → Run Task**, start **Storage**, then
+  **Back-end** for the API and **Client** for the Flutter app in Chrome.
 - For native reader, notification and offline recovery checks, use the
   [journey guide](docs/JOURNEY_TESTING.md). For desktop and browser updater
   checks, use the [update guide](docs/UPDATE_TESTING.md).
