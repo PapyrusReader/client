@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/widgets/profile/profile_picker_sheet.dart';
 import 'package:papyrus/widgets/settings/settings_row.dart';
 import 'package:papyrus/widgets/settings/settings_section.dart';
@@ -35,7 +38,7 @@ class ReadingSettingsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SettingsSectionHeader(title: 'Reading'),
+        const SettingsSectionHeader(title: 'Reader preferences'),
         SettingsRow(label: 'Default font', value: prefs.defaultFont, onTap: () => _showFontPicker(context)),
         SettingsRow(
           label: 'Line spacing',
@@ -52,7 +55,8 @@ class ReadingSettingsSection extends StatelessWidget {
           value: prefs.pageTurnAnimation,
           onChanged: (value) => prefs.pageTurnAnimation = value,
         ),
-        SettingsRow(label: 'Reading profiles', onTap: () {}),
+        const SettingsSectionHeader(title: 'Statistics'),
+        const _ResetStatisticsRow(),
       ],
     );
   }
@@ -89,10 +93,10 @@ class ReadingSettingsSection extends StatelessWidget {
               children: [
                 Expanded(
                   child: Slider(
-                    value: prefs.defaultFontSize,
-                    min: 10,
-                    max: 32,
-                    divisions: 22,
+                    value: prefs.defaultFontSize.clamp(8, 72),
+                    min: 8,
+                    max: 72,
+                    divisions: 64,
                     onChanged: (value) => prefs.defaultFontSize = value,
                   ),
                 ),
@@ -106,14 +110,6 @@ class ReadingSettingsSection extends StatelessWidget {
               value: prefs.lineSpacing,
               options: const {'compact': 'Compact', 'normal': 'Normal', 'relaxed': 'Relaxed'},
               onChanged: (value) => prefs.lineSpacing = value,
-            ),
-            const SizedBox(height: Spacing.md),
-            _buildSegmentedField<String>(
-              context,
-              label: 'Text alignment',
-              value: prefs.textAlignment,
-              options: const {'left': 'Left', 'justify': 'Justify'},
-              onChanged: (value) => prefs.textAlignment = value,
             ),
             const SizedBox(height: Spacing.md),
             _buildSegmentedField<String>(
@@ -145,57 +141,7 @@ class ReadingSettingsSection extends StatelessWidget {
           ],
         ),
         const SizedBox(height: Spacing.lg),
-        SettingsCard(title: 'Annotations', children: [_buildHighlightColorField(context)]),
-        const SizedBox(height: Spacing.lg),
-        SettingsCard(
-          children: [SettingsRow(label: 'Reading profiles', onTap: () {})],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildHighlightColorField(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final prefs = context.watch<PreferencesProvider>();
-
-    const highlightColors = {
-      'yellow': Color(0xFFFFF176),
-      'green': Color(0xFFA5D6A7),
-      'blue': Color(0xFF90CAF9),
-      'pink': Color(0xFFF48FB1),
-      'orange': Color(0xFFFFCC80),
-    };
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Default highlight color', style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant)),
-        const SizedBox(height: Spacing.sm),
-        Row(
-          children: highlightColors.entries.map((entry) {
-            final isSelected = prefs.defaultHighlightColor == entry.key;
-
-            return Padding(
-              padding: const EdgeInsets.only(right: Spacing.sm),
-              child: GestureDetector(
-                onTap: () => prefs.defaultHighlightColor = entry.key,
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: entry.value,
-                    shape: BoxShape.circle,
-                    border: isSelected
-                        ? Border.all(color: colorScheme.primary, width: 3)
-                        : Border.all(color: colorScheme.outline, width: 1),
-                  ),
-                  child: isSelected ? Icon(Icons.check, size: 18, color: colorScheme.primary) : null,
-                ),
-              ),
-            );
-          }).toList(),
-        ),
+        const SettingsCard(title: 'Statistics', children: [_ResetStatisticsRow()]),
       ],
     );
   }
@@ -307,5 +253,55 @@ class ReadingSettingsSection extends StatelessWidget {
       selected: prefs.readingMode,
       onSelected: (value) => prefs.readingMode = value,
     );
+  }
+}
+
+class _ResetStatisticsRow extends StatelessWidget {
+  const _ResetStatisticsRow();
+
+  @override
+  Widget build(BuildContext context) => SettingsRow(
+    label: 'Reset',
+    onTap: () => _confirm(context),
+  );
+
+  Future<void> _confirm(BuildContext context) async {
+    final store = context.read<DataStore>();
+    final messenger = ScaffoldMessenger.of(context);
+
+    try {
+      final scope = store.requireBookRepository();
+      final signedIn = context.read<AuthProvider?>()?.user != null;
+
+      final confirmed = await showDialog<bool>(
+        animationStyle: AppMotion.animationStyle(context),
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Reset reading statistics?'),
+          content: Text(
+            'Reading time, pages, sessions, streaks, activity history, and goal progress will start over. '
+            "${signedIn ? ' This applies across your synced devices.' : ''}",
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Reset statistics')),
+          ],
+        ),
+      );
+
+      if (confirmed != true || !context.mounted || !store.isBookRepositoryCurrent(scope)) {
+        return;
+      }
+
+      await store.commitTracking(statisticsResetAt: DateTime.now().toUtc());
+
+      if (context.mounted && store.isBookRepositoryCurrent(scope)) {
+        messenger.showSnackBar(const SnackBar(content: Text('Reading statistics reset.')));
+      }
+    } catch (_) {
+      if (context.mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text('Could not reset reading statistics. Try again.')));
+      }
+    }
   }
 }

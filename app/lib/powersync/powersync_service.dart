@@ -13,6 +13,7 @@ import 'package:papyrus/models/note.dart';
 import 'package:papyrus/models/shelf.dart';
 import 'package:papyrus/models/tag.dart';
 import 'package:papyrus/powersync/library_database.dart';
+import 'package:papyrus/powersync/tracking_schema_version.dart';
 import 'package:papyrus/powersync/library_row_mapper.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/powersync/book_metadata_sync_state.dart';
@@ -51,7 +52,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
   final PowerSyncConnectorFactory connectorFactory;
   final LibraryDatabasePathResolver? pathResolver;
   final bool connectAuthenticated;
-  final Future<int> Function()? trackingCapability;
+  final Future<TrackingCapability> Function()? trackingCapability;
 
   @override
   TrackingRepository get trackingRepository => _activeLibrary;
@@ -68,6 +69,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
   LibrarySnapshot? _databaseSnapshot;
   bool _waitingForFirstSync = false;
   bool get supportsTracking => _library?.trackingSupported == true;
+  bool get supportsStatisticsReset => _library?.supportsStatisticsReset == true;
   int get trackingSchemaVersion => _library?.trackingSchemaVersion ?? 0;
   final _libraryController = StreamController<LibrarySnapshot>.broadcast();
 
@@ -335,7 +337,8 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
     await database.initialize();
     _database = database;
-    _library = LibraryDatabase(database, _refreshPendingWrites);
+    _library = LibraryDatabase(database, _refreshPendingWrites, profileId: authenticatedUserId);
+    _library!.supportsStatisticsReset = mode == LibraryDatabaseMode.guest;
     _library!.trackingSupported = mode == LibraryDatabaseMode.guest;
     await _library!.migrateTimer();
     _watchBooks(database);
@@ -377,15 +380,18 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
   Future<void> _refreshTracking(LibraryDatabase library) async {
     try {
-      final version = await trackingCapability?.call() ?? 0;
+      final capability = await trackingCapability?.call() ?? (version: 0, statisticsReset: false);
 
-      if (library.active && version != library.trackingSchemaVersion) {
-        await library.enableTracking(schemaVersion: version);
+      if (library.active &&
+          (capability.version != library.trackingSchemaVersion ||
+              capability.statisticsReset != library.supportsStatisticsReset)) {
+        await library.enableTracking(schemaVersion: capability.version, statisticsReset: capability.statisticsReset);
       }
     } catch (_) {
       // Discovery failure keeps tracking local and does not prevent library sync.
       if (library.active) {
         library.trackingSchemaVersion = 0;
+        library.supportsStatisticsReset = false;
       }
     }
   }

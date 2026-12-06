@@ -8,7 +8,6 @@ import 'package:papyrus/themes/card_overlay_colors.dart';
 import 'package:papyrus/utils/book_actions.dart';
 import 'package:papyrus/widgets/library/collection_cover_preview.dart';
 import 'package:papyrus/widgets/library/acquisition_status_text.dart';
-import 'package:papyrus/widgets/library/book_account_status_badge.dart';
 import 'package:papyrus/widgets/library/collection_grid_layout.dart';
 import 'package:papyrus/widgets/library/collection_grid_card.dart';
 import 'package:papyrus/widgets/library/collection_grid_card_body.dart';
@@ -31,10 +30,9 @@ class BookCard extends StatefulWidget {
   final VoidCallback? onSelectToggle;
   final VoidCallback? onEnterSelectionMode;
   final AcquisitionJob? acquisitionJob;
-  final BookAccountStatus? accountStatus;
   final BookDeviceStatus? deviceStatus;
   final bool compact;
-  final double? transferDetailsLineHeight;
+  final double? detailLineHeight;
 
   const BookCard({
     super.key,
@@ -49,10 +47,9 @@ class BookCard extends StatefulWidget {
     this.onSelectToggle,
     this.onEnterSelectionMode,
     this.acquisitionJob,
-    this.accountStatus,
     this.deviceStatus,
     this.compact = false,
-    this.transferDetailsLineHeight,
+    this.detailLineHeight,
   });
 
   @override
@@ -90,14 +87,8 @@ class _BookCardState extends State<BookCard> {
     final effectiveLongPress = inSelection ? null : widget.onEnterSelectionMode;
     final job = widget.acquisitionJob;
     final transferDetails = job == null ? null : acquisitionTransferDetails(job);
-    final readingProgress = widget.showProgress && widget.book.currentPosition > 0 ? widget.book.currentPosition : null;
+    final readingProgress = widget.showProgress ? widget.book.displayProgress : null;
     final progress = job == null ? readingProgress : job.progress;
-
-    final progressColor = switch (job) {
-      final job? when job.requiresAttention => colorScheme.error,
-      null when widget.book.readingStatus == LibraryReadingStatus.completed => colorScheme.tertiary,
-      _ => colorScheme.primary,
-    };
 
     final isUnavailable =
         widget.acquisitionJob == null && !widget.book.isPhysical && widget.deviceStatus == BookDeviceStatus.missing;
@@ -131,14 +122,16 @@ class _BookCardState extends State<BookCard> {
               subtitle: widget.book.author,
               compact: widget.compact,
               titleFocused: _titleFocused,
-              transferDetails: transferDetails,
-              transferDetailsLineHeight: widget.transferDetailsLineHeight,
+              detailLabel: job == null && widget.book.readingStatus == LibraryReadingStatus.completed
+                  ? widget.book.readingStatus.label
+                  : transferDetails,
+              detailLineHeight: widget.detailLineHeight,
               progress: progress == null
                   ? null
                   : AppLinearProgressIndicator(
                       value: progress,
                       backgroundColor: colorScheme.surfaceContainerHighest,
-                      color: progressColor,
+                      color: job?.requiresAttention == true ? colorScheme.error : colorScheme.primary,
                       minHeight: collectionGridProgressHeight,
                     ),
               preview: Stack(
@@ -227,7 +220,6 @@ class _BookCardState extends State<BookCard> {
                       bottom: Spacing.xs,
                       left: Spacing.xs,
                       child: Container(
-                        // Icon badges match the account badge's 24px footprint.
                         padding: widget.compact
                             ? const EdgeInsets.all(5)
                             : const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -253,13 +245,6 @@ class _BookCardState extends State<BookCard> {
                               ),
                       ),
                     ),
-                  if (widget.acquisitionJob == null)
-                    if (widget.accountStatus case final status?)
-                      Positioned(
-                        bottom: Spacing.xs,
-                        right: Spacing.xs,
-                        child: BookAccountStatusBadge(status: status),
-                      ),
                   if (widget.acquisitionJob case final job?)
                     Positioned(
                       bottom: Spacing.xs,

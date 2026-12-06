@@ -49,9 +49,28 @@ class DataStore extends ChangeNotifier {
       ? (_bookRepository as TrackingRepositoryOwner).trackingRepository
       : null;
 
-  List<ReadingActivity> get readingActivities => _activities.values.toList();
-  List<ReadingActivity> get effectiveReadingActivities => effectiveActivities(_activities.values);
-  List<GoalPeriodRecord> get goalPeriods => _goalPeriods.values.toList();
+  DateTime? _statisticsResetAt;
+  DateTime? get statisticsResetAt => _statisticsResetAt;
+
+  bool isAfterStatisticsReset(DateTime time) => _statisticsResetAt == null || time.isAfter(_statisticsResetAt!);
+
+  List<ReadingActivity> get readingActivities {
+    final cutoff = _statisticsResetAt;
+
+    if (cutoff == null) {
+      return _activities.values.toList();
+    }
+
+    return [
+      for (final activity in _activities.values)
+        if (activity.endTime.isAfter(cutoff))
+          if (activity.startTime.isBefore(cutoff)) activity.fromCutoff(cutoff) else activity,
+    ];
+  }
+
+  List<ReadingActivity> get effectiveReadingActivities => effectiveActivities(readingActivities);
+  List<GoalPeriodRecord> get goalPeriods =>
+      _goalPeriods.values.where((record) => isAfterStatisticsReset(record.definition.endDate)).toList();
   List<ReadingGoal> get goalDefinitions => _readingGoals.values.toList();
 
   // Junction table data
@@ -133,6 +152,7 @@ class DataStore extends ChangeNotifier {
       _series.clear();
     }
 
+    _statisticsResetAt = snapshot.statisticsResetAt;
     _libraryLoadError = snapshot.loadError;
     replaceBooksFromSync(snapshot.books, isLoaded: snapshot.isLoaded);
   }
@@ -185,7 +205,7 @@ class DataStore extends ChangeNotifier {
   List<Bookmark> get bookmarks => _bookmarks.values.toList();
 
   List<ReadingSession> get readingSessions =>
-      _activities.isEmpty ? _readingSessions.values.toList() : _activitySessions();
+      _activities.isEmpty && _statisticsResetAt == null ? _readingSessions.values.toList() : _activitySessions();
 
   List<ReadingGoal> get readingGoals => _readingGoals.values
       .map((goal) => projectGoal(goal, readingActivities, DateTime.now().toUtc()).projected)
@@ -666,6 +686,7 @@ class DataStore extends ChangeNotifier {
     List<ReadingGoal> goals = const [],
     List<ReadingActivity> activities = const [],
     List<GoalPeriodRecord> periods = const [],
+    DateTime? statisticsResetAt,
     String? deleteGoalId,
     Book? book,
     Book? previousBook,
@@ -679,6 +700,7 @@ class DataStore extends ChangeNotifier {
         goals: goals,
         activities: activities,
         periods: periods,
+        statisticsResetAt: statisticsResetAt,
         deleteGoalId: deleteGoalId,
         book: book,
         previousBook: previousBook,
@@ -693,6 +715,10 @@ class DataStore extends ChangeNotifier {
       if (!isBookRepositoryCurrent(scope)) {
         return;
       }
+    }
+
+    if (statisticsResetAt != null && isAfterStatisticsReset(statisticsResetAt)) {
+      _statisticsResetAt = statisticsResetAt;
     }
 
     for (final goal in goals) {
@@ -1057,6 +1083,7 @@ class DataStore extends ChangeNotifier {
     _bookmarks.clear();
     _readingSessions.clear();
     _readingGoals.clear();
+    _statisticsResetAt = null;
     _activities.clear();
     _goalPeriods.clear();
     _bookShelfRelations.clear();

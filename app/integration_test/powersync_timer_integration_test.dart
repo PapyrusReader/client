@@ -59,7 +59,7 @@ void main() {
       Future<PapyrusPowerSyncService> device(AuthRepository account, String user, String label) async {
         final service = PapyrusPowerSyncService(
           connectorFactory: () => PapyrusPowerSyncConnector(authRepository: account, config: config),
-          trackingCapability: () async => 2,
+          trackingCapability: () async => (version: 2, statisticsReset: false),
           pathResolver: (mode, profile, user) async => '${root.path}/$label-${mode.name}-$user.db',
         );
 

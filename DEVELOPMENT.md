@@ -22,6 +22,16 @@ and `::1 papyrus.localhost` to your hosts file. For another target, run
 `../tools/flutter devices` from `app/`, then `../tools/flutter run -d DEVICE_ID --dart-define-from-file=.dart_defines`.
 Shell examples use a POSIX shell.
 
+The web app ships a compiled PowerSync database worker. After updating PowerSync
+or its SQLite dependencies, rebuild the worker against the app's lockfile from
+`app/`:
+
+```sh
+../tools/dart compile js --packages=.dart_tool/package_config.json -O4 --no-source-maps \
+  -o .dart_tool/powersync_db.worker.js package:powersync/web_worker.dart
+cp .dart_tool/powersync_db.worker.js web/powersync_db.worker.js
+```
+
 ## Work on a component
 
 | Component | Setup and checks |

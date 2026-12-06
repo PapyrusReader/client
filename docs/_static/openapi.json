@@ -3809,6 +3809,11 @@
           "file_storage": {
             "$ref": "#/components/schemas/FileStorageSettings"
           },
+          "supports_statistics_reset": {
+            "default": true,
+            "title": "Supports Statistics Reset",
+            "type": "boolean"
+          },
           "tracking_schema_version": {
             "default": 2,
             "title": "Tracking Schema Version",
@@ -5290,7 +5295,8 @@
               "reading_timers",
               "reading_goals",
               "reading_activities",
-              "goal_periods"
+              "goal_periods",
+              "statistics_resets"
             ],
             "title": "Type",
             "type": "string"

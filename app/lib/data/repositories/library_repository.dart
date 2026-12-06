@@ -50,6 +50,7 @@ class LibrarySnapshot {
   /// False while opening storage, switching profiles, or awaiting the first sync of an empty account cache.
   final bool isLoaded;
   final Object? loadError;
+  final DateTime? statisticsResetAt;
   final List<ReadingGoal> goals;
   final List<ReadingActivity> activities;
   final List<GoalPeriodRecord> goalPeriods;
@@ -65,6 +66,7 @@ class LibrarySnapshot {
   const LibrarySnapshot({
     this.isLoaded = true,
     this.loadError,
+    this.statisticsResetAt,
     this.goals = const [],
     this.activities = const [],
     this.goalPeriods = const [],
@@ -81,6 +83,7 @@ class LibrarySnapshot {
   LibrarySnapshot withLoadState({required bool isLoaded, Object? error}) => LibrarySnapshot(
     isLoaded: isLoaded,
     loadError: error,
+    statisticsResetAt: statisticsResetAt,
     goals: goals,
     activities: activities,
     goalPeriods: goalPeriods,

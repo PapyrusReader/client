@@ -43,7 +43,6 @@ void main() {
       bool isSelected = false,
       bool compact = false,
       AcquisitionJob? acquisitionJob,
-      BookAccountStatus? accountStatus,
       BookDeviceStatus? deviceStatus,
       Size cardSize = const Size(200, 300),
       Size screenSize = const Size(400, 800),
@@ -65,7 +64,6 @@ void main() {
           isSelected: isSelected,
           compact: compact,
           acquisitionJob: acquisitionJob,
-          accountStatus: accountStatus,
           deviceStatus: deviceStatus,
         ),
       );
@@ -181,16 +179,16 @@ void main() {
       expect(find.text('EPUB'), findsOneWidget);
     });
 
-    testWidgets('shows an accessible icon-only account status', (tester) async {
+    testWidgets('keeps device availability without announcing sync status', (tester) async {
       final semantics = tester.ensureSemantics();
 
       try {
         await tester.pumpWidget(
-          buildCard(accountStatus: BookAccountStatus.saved, deviceStatus: BookDeviceStatus.missing),
+          buildCard(deviceStatus: BookDeviceStatus.missing),
         );
 
         expect(find.text('Saved'), findsNothing);
-        expect(find.semantics.byPredicate((candidate) => candidate.label.contains('Saved')), findsOneWidget);
+        expect(find.semantics.byPredicate((candidate) => candidate.label.contains('Saved')), findsNothing);
         expect(find.byKey(const ValueKey('book-unavailable-tint-book-1')), findsOneWidget);
       } finally {
         semantics.dispose();
@@ -203,7 +201,7 @@ void main() {
       expect(find.text('Physical'), findsOneWidget);
     });
 
-    testWidgets('compact physical card preserves format and saved status without overlapping badges', (tester) async {
+    testWidgets('compact physical card shows format without a sync badge', (tester) async {
       var opened = false;
 
       await tester.pumpWidget(
@@ -211,14 +209,12 @@ void main() {
           book: testBook.copyWith(isPhysical: true),
           compact: true,
           cardSize: const Size(66, 200),
-          accountStatus: BookAccountStatus.saved,
           onTap: () => opened = true,
         ),
       );
 
       expect(find.byTooltip('Physical'), findsOneWidget);
-      expect(find.byTooltip('Saved'), findsOneWidget);
-      expect(tester.getRect(find.byTooltip('Physical')).overlaps(tester.getRect(find.byTooltip('Saved'))), isFalse);
+      expect(find.byTooltip('Saved'), findsNothing);
       expect(find.text('J.R.R. Tolkien'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.tap(find.byType(BookCard));
@@ -228,37 +224,33 @@ void main() {
     for (final theme in [AppTheme.dark, AppTheme.eink]) {
       for (final physical in [true, false]) {
         for (final width in [66.0, 88.0]) {
-          testWidgets('compact format and account icons align at $width, physical $physical, ${theme.brightness}', (
-            tester,
-          ) async {
-            final book = testBook.copyWith(isPhysical: physical);
+          testWidgets(
+            'compact format and completion remain visible at $width, physical $physical, ${theme.brightness}',
+            (
+              tester,
+            ) async {
+              final book = testBook.copyWith(isPhysical: physical, readingStatus: LibraryReadingStatus.completed);
 
-            await tester.pumpWidget(
-              buildCard(
-                book: book,
-                compact: true,
-                cardSize: Size(width, 240),
-                accountStatus: BookAccountStatus.saved,
-                theme: theme,
-                textScaler: const TextScaler.linear(2),
-              ),
-            );
+              await tester.pumpWidget(
+                buildCard(
+                  book: book,
+                  compact: true,
+                  cardSize: Size(width, 240),
+                  theme: theme,
+                  textScaler: const TextScaler.linear(2),
+                ),
+              );
 
-            final formatIcon = find.byIcon(physical ? Icons.menu_book_outlined : Icons.description_outlined);
-            final accountIcon = find.byIcon(Icons.cloud_done_outlined);
-            final formatSurface = find.ancestor(of: formatIcon, matching: find.byType(Container)).first;
-            final accountSurface = find.ancestor(of: accountIcon, matching: find.byType(Container)).first;
-            final formatRect = tester.getRect(formatSurface);
-            final accountRect = tester.getRect(accountSurface);
-            expect(formatRect.size, accountRect.size);
-            expect(tester.getCenter(formatIcon).dy, tester.getCenter(accountIcon).dy);
-            expect(tester.getCenter(formatIcon), formatRect.center);
-            expect(tester.getCenter(accountIcon), accountRect.center);
-            expect(formatRect.bottom, accountRect.bottom);
-            expect(formatRect.overlaps(accountRect), isFalse);
-            expect(find.byTooltip(book.formatLabel), findsOneWidget);
-            expect(tester.takeException(), isNull);
-          });
+              final formatIcon = find.byIcon(physical ? Icons.menu_book_outlined : Icons.description_outlined);
+              expect(formatIcon, findsOneWidget);
+              expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
+              expect(find.text('Completed'), findsOneWidget);
+              final bar = tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
+              expect(bar.color, theme.colorScheme.primary);
+              expect(find.byTooltip(book.formatLabel), findsOneWidget);
+              expect(tester.takeException(), isNull);
+            },
+          );
         }
       }
     }
@@ -273,8 +265,8 @@ void main() {
       expect(find.byType(LinearProgressIndicator), findsNothing);
     });
 
-    testWidgets('hides progress bar when progress is 0', (tester) async {
-      final noProgressBook = testBook.copyWith(currentPosition: 0.0);
+    testWidgets('hides progress bar for an unread book', (tester) async {
+      final noProgressBook = testBook.copyWith(currentPosition: 0.0, readingStatus: LibraryReadingStatus.unread);
       await tester.pumpWidget(buildCard(book: noProgressBook));
       expect(find.byType(LinearProgressIndicator), findsNothing);
     });

@@ -10,7 +10,6 @@ import 'package:papyrus/themes/app_accessibility.dart';
 import 'package:papyrus/widgets/shared/app_page_bar.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/reader/reading_activity_tracker.dart';
-import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:go_router/go_router.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/media/media_cache_service.dart';
@@ -53,9 +52,6 @@ class _ReaderPageState extends State<ReaderPage> {
   final Map<int, Offset> _viewportPointers = {};
   ReadingActivityTracker? _tracker;
   DataStore? _trackingStore;
-  Timer? _finishTimer;
-  bool _finishPrompted = false;
-  bool _promptOpen = false;
   bool _closing = false;
   bool _foreground = true;
   String? _trackingError;
@@ -73,12 +69,7 @@ class _ReaderPageState extends State<ReaderPage> {
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
         _foreground = state == AppLifecycleState.resumed;
-        _tracker?.setForeground(_foreground && !_promptOpen);
-
-        if (!_foreground) {
-          _finishTimer?.cancel();
-          _finishTimer = null;
-        }
+        _session?.setForeground(_foreground);
       },
     );
   }
@@ -197,8 +188,6 @@ class _ReaderPageState extends State<ReaderPage> {
             )?.showSnackBar(const SnackBar(content: Text('Reading activity could not be saved. Retrying.')));
           },
         );
-
-        tracker.setForeground(_foreground);
       }
 
       _tracker = tracker;
@@ -210,8 +199,17 @@ class _ReaderPageState extends State<ReaderPage> {
         book: book,
         preserveLocation: widget.location != null,
         tracker: tracker,
-        saveBook: (updated) => unawaited(dataStore.updateBookAndWait(updated, repository: repository, previous: book)),
-      );
+        saveBook: (updated) async {
+          if (dataStore.isBookRepositoryCurrent(repository)) {
+            await dataStore.updateBookAndWait(
+              updated,
+              repository: repository,
+              previous: dataStore.getBook(bookId),
+              completionSource: 'reader',
+            );
+          }
+        },
+      )..setForeground(_foreground);
 
       final preferenceStore = context.read<PreferencesProvider>();
       final auth = context.read<AuthProvider>();
@@ -281,7 +279,6 @@ class _ReaderPageState extends State<ReaderPage> {
   void dispose() {
     FocusManager.instance.removeEarlyKeyEventHandler(_observeScrollKey);
     _trackingStore?.removeListener(_scopeChanged);
-    _finishTimer?.cancel();
     _lifecycle.dispose();
     _session?.dispose();
     _controller.dispose();
@@ -340,21 +337,19 @@ class _ReaderPageState extends State<ReaderPage> {
               onPointerMove: (event) {
                 final start = _viewportPointers[event.pointer];
 
-                if (_viewportPointers.length == 1 &&
-                    start != null &&
-                    (event.position.dy - start.dy).abs() > kTouchSlop) {
+                if (_viewportPointers.length == 1 && start != null && (event.position - start).distance > kTouchSlop) {
                   _recordScrollIntent();
                 }
               },
               onPointerUp: (event) => _viewportPointers.remove(event.pointer),
               onPointerCancel: (event) => _viewportPointers.remove(event.pointer),
               onPointerSignal: (event) {
-                if (event is PointerScrollEvent && event.scrollDelta.dy != 0) {
+                if (event is PointerScrollEvent && event.scrollDelta != Offset.zero) {
                   _recordScrollIntent();
                 }
               },
               onPointerPanZoomUpdate: (event) {
-                if (event.panDelta.dy != 0 && event.scale == 1) {
+                if (event.panDelta != Offset.zero && event.scale == 1) {
                   _recordScrollIntent();
                 }
               },
@@ -396,7 +391,7 @@ class _ReaderPageState extends State<ReaderPage> {
                 buildReaderPanelRoute(context, panel, bookTitle: book.title, showTitle: false),
           ),
           onLocatorChanged: _session!.updateLocator,
-          onActivity: _onActivity,
+          onActivity: _session!.onActivity,
           onPreferencesChanged: (updated) {
             if (_lastReaderPreferences == updated) {
               return;
@@ -450,85 +445,8 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   void _recordScrollIntent() {
-    if (_controller.preferences.layoutMode == ReaderLayoutMode.scroll &&
-        !HardwareKeyboard.instance.isControlPressed &&
-        !HardwareKeyboard.instance.isMetaPressed) {
+    if (!HardwareKeyboard.instance.isControlPressed && !HardwareKeyboard.instance.isMetaPressed) {
       _session?.recordScrollIntent();
-    }
-  }
-
-  void _onActivity(ReaderActivityEvent event) {
-    _session?.onActivity(event);
-
-    if (_session?.isLocationVisit == true || !event.atEnd || !event.visible || !event.ready) {
-      _finishTimer?.cancel();
-      _finishTimer = null;
-
-      if (!event.atEnd) {
-        _finishPrompted = false;
-      }
-
-      return;
-    }
-
-    if (_foreground &&
-        !_finishPrompted &&
-        _finishTimer == null &&
-        context.read<DataStore>().getBook(widget.bookId)?.readingStatus != LibraryReadingStatus.completed) {
-      _finishTimer = Timer(const Duration(seconds: 10), _confirmFinished);
-    }
-  }
-
-  Future<void> _confirmFinished() async {
-    _finishTimer = null;
-
-    if (!mounted || _closing || !_foreground || _tracker?.repository.isCurrent == false) {
-      return;
-    }
-
-    _finishPrompted = true;
-    _promptOpen = true;
-    _tracker?.setForeground(false);
-
-    final finished = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Finished this book?'),
-        content: const Text('Mark it as finished to update your library and reading goals.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Not yet')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Mark finished')),
-        ],
-      ),
-    );
-
-    if (!mounted) {
-      return;
-    }
-
-    try {
-      if (finished == true && _tracker?.repository.isCurrent != false) {
-        final store = context.read<DataStore>();
-        final book = store.getBook(widget.bookId);
-
-        if (book != null) {
-          await store.updateBookAndWait(
-            book.copyWith(readingStatus: LibraryReadingStatus.completed, completedAt: DateTime.now()),
-            previous: book,
-            completionSource: 'reader',
-            completionDeviceId: _tracker?.deviceId,
-          );
-        }
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('Could not save completion. Please try again from book details.')),
-        );
-      }
-    } finally {
-      _promptOpen = false;
-      _tracker?.setForeground(_foreground);
     }
   }
 
@@ -538,7 +456,6 @@ class _ReaderPageState extends State<ReaderPage> {
     }
 
     _closing = true;
-    _finishTimer?.cancel();
 
     try {
       await _tracker?.close();
