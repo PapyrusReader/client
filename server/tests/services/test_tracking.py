@@ -10,8 +10,8 @@ from papyrus.core.exceptions import ForbiddenError, ValidationError
 from papyrus.models import SyncGoalPeriod, SyncReadingActivity, SyncReadingGoal
 from papyrus.schemas.goal import GoalType
 from papyrus.schemas.sync import PowerSyncCrudMutation
-from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule, PeriodRecord
-from papyrus.services import goal_history
+from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule, PeriodRecord, StatisticsReset
+from papyrus.services import goal_history, goals, progress
 from papyrus.services.sync import apply_powersync_upload_batch
 from tests.services.test_sync import _create_book, _create_user
 
@@ -350,3 +350,39 @@ async def test_completion_target_is_bounded_by_distinct_selected_books(test_sess
             await apply_powersync_upload_batch(session, owner, [mutation("reading_goals", single)])
 
         assert await session.get(SyncReadingGoal, goal.id) is None
+
+
+async def test_offline_resets_advance_only_the_owner_and_clip_late_sessions(test_session_maker):
+    async with test_session_maker() as session:
+        owner, _, goal, activity = await setup(session)
+        cutoff = activity.start_time + timedelta(minutes=6)
+        latest = StatisticsReset(id=owner, reset_at=cutoff)
+        earlier = StatisticsReset(id=owner, reset_at=activity.start_time)
+        # A queued insert staged against an older server can replay as a PATCH.
+        first_reset = mutation("statistics_resets", latest).model_copy(update={"op": "PATCH"})
+        await apply_powersync_upload_batch(session, owner, [first_reset])
+        stale = activity.model_copy(update={"id": uuid4(), "end_time": cutoff})
+        await apply_powersync_upload_batch(
+            session,
+            owner,
+            [
+                mutation("statistics_resets", earlier),
+                mutation("reading_goals", goal),
+                mutation("reading_activities", stale),
+                mutation("reading_activities", activity),
+            ],
+        )
+        ledger = await goals.activities(session, owner)
+        assert [entry.id for entry in ledger] == [activity.id]
+        assert ledger[0].start_time == cutoff
+        assert (await goals.get_goal(session, owner, goal.id)).current_value == 4
+        stats = await progress.statistics(session, owner, activity.start_time.date(), activity.end_time.date())
+        assert stats.totals.reading_time_minutes == 4
+        attacker = await _create_user(session, f"{uuid4()}@example.com")
+        attacker_id = attacker.user_id
+        await session.commit()
+
+        with pytest.raises(ForbiddenError):
+            await apply_powersync_upload_batch(session, attacker_id, [mutation("statistics_resets", latest)])
+
+        assert await goals.activities(session, attacker_id) == []

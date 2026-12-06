@@ -15,8 +15,8 @@ class CollectionGridCardBody extends StatelessWidget {
     this.leading,
     this.subtitleStyle,
     this.progress,
-    this.transferDetails,
-    this.transferDetailsLineHeight,
+    this.detailLabel,
+    this.detailLineHeight,
   });
 
   final Widget preview;
@@ -27,8 +27,8 @@ class CollectionGridCardBody extends StatelessWidget {
   final Widget? leading;
   final TextStyle? subtitleStyle;
   final Widget? progress;
-  final String? transferDetails;
-  final double? transferDetailsLineHeight;
+  final String? detailLabel;
+  final double? detailLineHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -75,16 +75,14 @@ class CollectionGridCardBody extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              if (transferDetails != null || transferDetailsLineHeight != null) ...[
+              if (detailLabel != null || detailLineHeight != null) ...[
                 const SizedBox(height: collectionGridMetadataGap),
                 SizedBox(
-                  height: transferDetailsLineHeight,
-                  child: switch (transferDetails) {
-                    final details? => Text(
-                      details,
+                  height: detailLineHeight,
+                  child: switch (detailLabel) {
+                    final details? => CollectionGridTitle(
+                      title: details,
                       style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                     null => null,
                   },

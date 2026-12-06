@@ -58,6 +58,7 @@ UPLOAD_FIELDS = {
     "reading_timers": ENTITY_FIELDS | {"payload", "status", "base_version"},
     "reading_goals": ENTITY_FIELDS | {"payload"},
     "reading_activities": ENTITY_FIELDS | {"payload"},
+    "statistics_resets": ENTITY_FIELDS | {"payload"},
     "goal_periods": ENTITY_FIELDS | {"payload"},
     "books": BOOK_UPLOAD_FIELDS,
     "shelves": ENTITY_FIELDS
@@ -102,6 +103,7 @@ class PowerSyncCrudMutation(BaseModel):
         "reading_goals",
         "reading_activities",
         "goal_periods",
+        "statistics_resets",
     ] = Field(alias="type")
 
     op: Literal["PUT", "PATCH", "DELETE", "put", "patch", "delete"]
@@ -143,5 +145,6 @@ class DataSyncSettingsResponse(BaseModel):
     """Public sync settings used by clients for custom server discovery."""
 
     tracking_schema_version: int = 2
+    supports_statistics_reset: bool = True
     data_sync_url: str
     file_storage: FileStorageSettings

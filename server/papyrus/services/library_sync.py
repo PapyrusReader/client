@@ -20,6 +20,7 @@ from papyrus.models import (
     SyncReadingActivity,
     SyncReadingGoal,
     SyncShelf,
+    SyncStatisticsReset,
     SyncTag,
     SyncTombstone,
 )
@@ -31,6 +32,7 @@ MODELS: dict[str, Any] = {
     "reading_goals": SyncReadingGoal,
     "reading_activities": SyncReadingActivity,
     "goal_periods": SyncGoalPeriod,
+    "statistics_resets": SyncStatisticsReset,
     "books": SyncBook,
     "shelves": SyncShelf,
     "tags": SyncTag,
@@ -45,6 +47,7 @@ PRIMARY_KEYS = {
     "reading_goals": "id",
     "reading_activities": "id",
     "goal_periods": "id",
+    "statistics_resets": "id",
     "books": "book_id",
     "shelves": "shelf_id",
     "tags": "tag_id",
@@ -251,7 +254,10 @@ async def apply_library_mutation(
     ):
         return 0, []
 
-    if mutation.op.upper() == "PATCH" and row is None:
+    if table == "statistics_resets" and (row_id != user_id or mutation.op.upper() == "DELETE"):
+        raise ValidationError("A statistics reset must advance the current user's cutoff")
+
+    if mutation.op.upper() == "PATCH" and row is None and table != "statistics_resets":
         return 0, []
 
     if mutation.op.upper() == "DELETE":
@@ -289,7 +295,7 @@ async def apply_library_mutation(
 
         return int(row is not None), paths
 
-    if table in {"reading_goals", "reading_activities", "goal_periods"}:
+    if table in {"reading_goals", "reading_activities", "goal_periods", "statistics_resets"}:
         from papyrus.services.tracking_validation import validate_tracking_mutation
 
         payload = await validate_tracking_mutation(

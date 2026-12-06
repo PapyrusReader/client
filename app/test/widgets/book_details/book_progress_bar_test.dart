@@ -55,6 +55,8 @@ void main() {
       testWidgets('100% progress', (tester) async {
         await tester.pumpWidget(buildWidget(progress: 1.0));
         expect(find.text('100%'), findsOneWidget);
+        final bar = find.byType(LinearProgressIndicator);
+        expect(tester.widget<LinearProgressIndicator>(bar).color, Theme.of(tester.element(bar)).colorScheme.primary);
       });
 
       testWidgets('rounds to nearest percentage', (tester) async {

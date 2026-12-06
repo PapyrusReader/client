@@ -2,10 +2,11 @@ import 'dart:async';
 import 'package:papyrus/reader/reading_activity_tracker.dart';
 
 import 'package:papyrus/models/book.dart';
+import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/reader/reader_book_adapter.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
 
-typedef BookSaveCallback = void Function(Book book);
+typedef BookSaveCallback = FutureOr<void> Function(Book book);
 typedef ReaderClock = DateTime Function();
 
 final class ReaderSession {
@@ -33,21 +34,35 @@ final class ReaderSession {
   bool _locationVisit;
   ReaderLocator? _observedLocator;
   bool _scrollPending = false;
+  ReaderLocator? _navigationOrigin;
+  ReaderLocator? _visibleLocator;
+  Future<void>? _fallbackWrite;
+  bool _fallbackDirty = false;
+  bool _foreground = true;
+  ReaderActivityEvent? _lastActivity;
+
+  void setForeground(bool foreground) {
+    _foreground = foreground;
+    tracker?.setForeground(foreground);
+    _updateReadingStatus();
+  }
 
   /// Saved-location visits do not replace resume data until reading continues.
   bool get isLocationVisit => _locationVisit;
 
   void beginLocationVisit() {
     _locationVisit = true;
-    _scrollPending = false;
+    clearScrollIntent();
   }
 
   void recordScrollIntent() {
     _scrollPending = true;
+    _navigationOrigin ??= _visibleLocator;
   }
 
   void clearScrollIntent() {
     _scrollPending = false;
+    _navigationOrigin = null;
   }
 
   void onActivity(ReaderActivityEvent event) {
@@ -77,7 +92,54 @@ final class ReaderSession {
       _observedLocator = locator;
     }
 
+    if (event.cause == ReaderNavigationCause.turn || event.cause == ReaderNavigationCause.jump) {
+      if (!_locationVisit) _navigationOrigin ??= _visibleLocator;
+    } else if (event.cause == ReaderNavigationCause.reflow) {
+      _navigationOrigin = null;
+    }
+
+    if (event.ready && event.visible && _foreground && locator != null) {
+      _visibleLocator = locator;
+    }
+
+    _lastActivity = event;
     tracker?.onActivity(event, savePosition: !_locationVisit);
+    _updateReadingStatus();
+  }
+
+  void _updateReadingStatus() {
+    final event = _lastActivity;
+
+    if (_disposed ||
+        !_foreground ||
+        _locationVisit ||
+        event == null ||
+        !event.ready ||
+        !event.visible ||
+        tracker?.repository.isCurrent == false) {
+      return;
+    }
+
+    if (event.atEnd && _book.readingStatus != LibraryReadingStatus.completed) {
+      final at = _now().toUtc();
+      _book = _book.copyWith(readingStatus: LibraryReadingStatus.completed, completedAt: _book.completedAt ?? at);
+      tracker?.completeBook(at);
+    } else if (!event.atEnd &&
+        _navigationOrigin != null &&
+        event.locator != _navigationOrigin &&
+        event.locator != null &&
+        _book.readingStatus == LibraryReadingStatus.completed) {
+      _book = _book.copyWith(readingStatus: LibraryReadingStatus.inProgress);
+      tracker?.resumeReading();
+    } else {
+      return;
+    }
+
+    _navigationOrigin = null;
+    if (tracker == null) {
+      _fallbackDirty = true;
+      unawaited(flush().catchError((Object _) {}));
+    }
   }
 
   void updateLocator(ReaderLocator locator) {
@@ -88,16 +150,11 @@ final class ReaderSession {
     _pendingLocator = locator;
     tracker?.updateLocator(locator);
     _timer?.cancel();
-    _timer = Timer(debounceDuration, () => unawaited(flush()));
+    _timer = Timer(debounceDuration, () => unawaited(flush().catchError((Object _) {})));
   }
 
   Future<void> flush() async {
     final locator = _pendingLocator;
-
-    if (locator == null) {
-      await tracker?.flush();
-      return;
-    }
 
     _timer?.cancel();
     _timer = null;
@@ -108,8 +165,32 @@ final class ReaderSession {
       return;
     }
 
-    _book = ReaderBookAdapter.applyLocator(_book, locator, now: _now());
-    _saveBook(_book);
+    if (locator != null) {
+      _book = ReaderBookAdapter.applyLocator(_book, locator, now: _now());
+      _fallbackDirty = true;
+    }
+
+    while (_fallbackDirty || _fallbackWrite != null) {
+      final pending = _fallbackWrite;
+
+      if (pending != null) {
+        await pending;
+        continue;
+      }
+
+      _fallbackDirty = false;
+      final save = Future.sync(() => _saveBook(_book));
+      _fallbackWrite = save;
+
+      try {
+        await save;
+      } catch (_) {
+        _fallbackDirty = true;
+        rethrow;
+      } finally {
+        _fallbackWrite = null;
+      }
+    }
   }
 
   void dispose() {
@@ -117,7 +198,7 @@ final class ReaderSession {
       return;
     }
 
-    unawaited(flush());
+    unawaited(flush().catchError((Object _) {}));
     unawaited(tracker?.close().catchError((Object error) => tracker!.onError(error)));
     _disposed = true;
   }

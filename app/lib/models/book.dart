@@ -122,6 +122,13 @@ class Book {
     return value is String && value.trim().isNotEmpty ? value.trim() : null;
   }
 
+  /// Reading progress shown in the library. The locator retains the exact resume position.
+  double? get displayProgress => switch (readingStatus) {
+    LibraryReadingStatus.completed => isPhysical ? currentPosition : 1,
+    LibraryReadingStatus.inProgress => currentPosition,
+    _ => hasProgress ? currentPosition : null,
+  };
+
   /// Progress as a percentage (0-100).
   int get progressPercent => (currentPosition * 100).round();
 

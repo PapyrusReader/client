@@ -12,6 +12,7 @@ class PapyrusPowerSyncConnector extends PowerSyncBackendConnector {
   final PapyrusApiConfig config;
   final Future<void> Function()? onUploadComplete;
   final bool Function()? supportsTracking;
+  final bool Function()? supportsStatisticsReset;
   final int Function()? trackingSchemaVersion;
 
   PapyrusPowerSyncConnector({
@@ -19,6 +20,7 @@ class PapyrusPowerSyncConnector extends PowerSyncBackendConnector {
     required this.config,
     this.onUploadComplete,
     this.supportsTracking,
+    this.supportsStatisticsReset,
     this.trackingSchemaVersion,
   });
 
@@ -54,9 +56,13 @@ class PapyrusPowerSyncConnector extends PowerSyncBackendConnector {
           ? 0
           : trackingSchemaVersion?.call() ?? currentTrackingSchemaVersion;
       final timerTransaction = transaction.crud.any((entry) => entry.table == 'reading_timers');
-      final deferred = version == currentTrackingSchemaVersion || timerTransaction
-          ? <CrudEntry>[]
-          : transaction.crud.where((entry) => trackingTableNames.contains(entry.table)).toList();
+      final deferred = transaction.crud.where((entry) {
+        if (entry.table == 'statistics_resets') {
+          return supportsStatisticsReset?.call() != true;
+        }
+
+        return !timerTransaction && version != currentTrackingSchemaVersion && trackingTableNames.contains(entry.table);
+      }).toList();
 
       if (deferred.isNotEmpty) {
         await database.writeTransaction((tx) async {
@@ -64,8 +70,11 @@ class PapyrusPowerSyncConnector extends PowerSyncBackendConnector {
             final row = await tx.getOptional('SELECT payload FROM ${entry.table} WHERE id = ?', [entry.id]);
             final payload = row?['payload'] as String? ?? jsonEncode({'id': entry.id});
 
+            // A reset staged while offline already includes any earlier queued cutoff.
+            final conflict = entry.table == 'statistics_resets' ? 'IGNORE' : 'REPLACE';
+
             await tx.execute(
-              'INSERT OR REPLACE INTO tracking_staging (id, table_name, row_id, payload, deleted) VALUES (?, ?, ?, ?, ?)',
+              'INSERT OR $conflict INTO tracking_staging (id, table_name, row_id, payload, deleted) VALUES (?, ?, ?, ?, ?)',
               ['${entry.table}:${entry.id}', entry.table, entry.id, payload, row == null ? 1 : 0],
             );
           }

@@ -7,8 +7,7 @@ import 'package:papyrus/folders/watched_folders.dart';
 import 'package:papyrus/updates/update_controller.dart';
 import 'package:papyrus/services/reading_device_identity.dart';
 import 'dart:async';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
+import 'package:papyrus/powersync/tracking_schema_version.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -277,18 +276,9 @@ class _PapyrusState extends State<Papyrus> {
     _powerSyncService =
         widget._database ??
         PapyrusPowerSyncService(
-          trackingCapability: () async {
-            final response = await http
-                .get(_syncSettingsProvider.activeApiConfig.endpoint('/sync/settings'))
-                .timeout(const Duration(seconds: 5));
-
-            if (response.statusCode != 200) {
-              return 0;
-            }
-
-            return (jsonDecode(response.body) as Map)['tracking_schema_version'] as int? ?? 0;
-          },
+          trackingCapability: () => fetchTrackingCapability(_syncSettingsProvider.activeApiConfig),
           connectorFactory: () => PapyrusPowerSyncConnector(
+            supportsStatisticsReset: () => _powerSyncService.supportsStatisticsReset,
             supportsTracking: () => _powerSyncService.supportsTracking,
             trackingSchemaVersion: () => _powerSyncService.trackingSchemaVersion,
             authRepository: _authRepository,

@@ -98,6 +98,49 @@ void main() {
     expect(await db.getAll('SELECT * FROM ps_crud'), isEmpty);
   });
 
+  test('reading back preserves earned credit and re-finishing after an undo or reset earns it again', () async {
+    final db = service();
+    addTearDown(db.close);
+    await db.activateGuest();
+    await db.upsert(book);
+    final repo = db.trackingRepository;
+    ReadingActivity entry(String id, int day, {String? reverses}) {
+      final at = now.add(Duration(days: day));
+      return ReadingActivity(
+        id: id,
+        bookId: book.id,
+        bookTitle: book.title,
+        startTime: at,
+        endTime: at,
+        createdAt: at,
+        kind: reverses == null ? 'completion' : 'reversal',
+        correctionOf: reverses,
+      );
+    }
+
+    Future<void> finish(String id, int day) =>
+        repo.commitTracking(readerBookId: book.id, readerCompletion: entry(id, day));
+    Future<void> resume() => repo.commitTracking(
+      readerBookId: book.id,
+      readerPatch: {'reading_status': 'inProgress', 'current_position': .5},
+    );
+
+    await finish('first', 0);
+    await resume();
+    await finish('revisit', 1);
+    expect((await db.getById(book.id))!.completedAt, now);
+    await resume();
+    await repo.commitTracking(activities: [entry('undo', 2, reverses: 'first')]);
+    await finish('after-undo', 3);
+    expect((await db.getById(book.id))!.completedAt, now.add(const Duration(days: 3)));
+    await repo.commitTracking(statisticsResetAt: now.add(const Duration(days: 4)));
+    await resume();
+    await finish('after-reset', 5);
+    expect((await db.getById(book.id))!.completedAt, now.add(const Duration(days: 5)));
+    final snapshot = await db.watchLibrary().firstWhere((s) => s.activities.any((a) => a.id == 'after-reset'));
+    expect(snapshot.activities.map((e) => e.id), unorderedEquals(['first', 'undo', 'after-undo', 'after-reset']));
+  });
+
   test('reconnect refreshes tracking availability after discovery changes', () async {
     var version = 2;
     var failDiscovery = false;
@@ -110,7 +153,7 @@ void main() {
           throw StateError('Server unavailable');
         }
 
-        return version;
+        return (version: version, statisticsReset: false);
       },
       pathResolver: (mode, profile, user) async => '${directory.path}/refresh.db',
     );
@@ -272,20 +315,49 @@ void main() {
     await db.close();
   });
 
+  test('older server stages only reset and replays the latest cutoff after upgrade', () async {
+    final db = PowerSyncDatabase(path: '${directory.path}/reset.db', schema: papyrusAccountSchema);
+    await db.initialize();
+    addTearDown(db.close);
+    final library = LibraryDatabase(db, () async {}, profileId: 'owner');
+    await library.enableTracking(statisticsReset: true);
+    await library.commitTracking(statisticsResetAt: now.subtract(const Duration(hours: 1)));
+    await library.enableTracking();
+    await library.commitTracking(activities: [activity], statisticsResetAt: now);
+    await library.commitTracking(statisticsResetAt: now.subtract(const Duration(days: 1)));
+    expect((await library.snapshot()).statisticsResetAt, now);
+    final auth = CapturingUploadRepository();
+    final connector = PapyrusPowerSyncConnector(
+      authRepository: auth,
+      config: PapyrusApiConfig.fromEnvironment(),
+      supportsStatisticsReset: () => library.supportsStatisticsReset,
+    );
+    await connector.uploadData(db);
+    expect((await library.snapshot()).statisticsResetAt, now);
+    expect(auth.batches.expand((b) => b).map((m) => m['type']), ['reading_activities']);
+    await library.enableTracking(statisticsReset: true);
+    await connector.uploadData(db);
+    expect(auth.batches.last.single['id'], 'owner');
+    expect(auth.batches.last.single['type'], 'statistics_resets');
+    expect(await db.getAll('SELECT * FROM tracking_staging'), isEmpty);
+  });
+
   test('captured repository is invalidated on account switch and guest data is isolated', () async {
     final db = service();
     await db.activateGuest();
     await db.upsert(book);
     final original = db.trackingRepository;
-    await original.commitTracking(goals: [goal], activities: [activity]);
+    await original.commitTracking(goals: [goal], activities: [activity], statisticsResetAt: now);
     await db.activateAuthenticated('one');
     expect(original.isCurrent, isFalse);
     await expectLater(original.commitTracking(activities: [activity]), throwsStateError);
     final empty = await db.watchLibrary().firstWhere((item) => item.activities.isEmpty && item.books.isEmpty);
     expect(empty.goals, isEmpty);
+    expect(empty.statisticsResetAt, isNull);
     await db.activateGuest();
     final restored = await db.watchLibrary().firstWhere((item) => item.activities.isNotEmpty);
     expect(restored.goals.single.id, goal.id);
+    expect(restored.statisticsResetAt, now);
     await db.close();
   });
 

@@ -13,12 +13,14 @@ import 'package:papyrus/widgets/profile/accessibility_settings_section.dart';
 import 'package:papyrus/widgets/profile/account_settings_section.dart';
 import 'package:papyrus/widgets/profile/appearance_settings_section.dart';
 import 'package:papyrus/widgets/profile/metadata_settings_section.dart';
+import 'package:papyrus/widgets/profile/reading_settings_section.dart';
 import 'package:papyrus/widgets/profile/storage_sync_settings_section.dart';
 import 'package:provider/provider.dart';
 
 enum ProfileSection {
   account('account', 'Account', Icons.person_outline),
   appearance('appearance', 'Appearance', Icons.palette_outlined),
+  reading('reading', 'Reading', Icons.auto_stories_outlined),
   library('library', 'Library', Icons.local_library_outlined),
   storageSync('storage', 'Storage', Icons.cloud_outlined),
   accessibility('accessibility', 'Accessibility', Icons.accessibility_outlined),
@@ -84,6 +86,7 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
             _buildMobileItem(context, ProfileSection.accessibility, subtitle: 'Text size, contrast, motion'),
             const Divider(height: Spacing.lg),
+            _buildMobileItem(context, ProfileSection.reading, subtitle: 'Reader preferences and statistics'),
             _buildMobileItem(context, ProfileSection.library, subtitle: preferences.metadataSource),
             _buildMobileItem(
               context,
@@ -180,6 +183,12 @@ class _ProfilePageState extends State<ProfilePage> {
                     icon: Icons.palette_outlined,
                     label: 'Appearance',
                     section: ProfileSection.appearance,
+                  ),
+                  _buildNavItem(
+                    context,
+                    icon: ProfileSection.reading.icon,
+                    label: ProfileSection.reading.title,
+                    section: ProfileSection.reading,
                   ),
                   _buildNavItem(
                     context,
@@ -323,6 +332,7 @@ class _ProfilePageState extends State<ProfilePage> {
     return switch (_selectedSection) {
       ProfileSection.account => AccountSettingsSection(isDesktop: isDesktop, showHeader: false),
       ProfileSection.appearance => AppearanceSettingsSection(isDesktop: isDesktop, showHeader: false),
+      ProfileSection.reading => ReadingSettingsSection(isDesktop: isDesktop),
       ProfileSection.library => MetadataSettingsSection(isDesktop: isDesktop),
       ProfileSection.storageSync => StorageSyncSettingsSection(isDesktop: isDesktop, showHeader: false),
       ProfileSection.accessibility => AccessibilitySettingsSection(isDesktop: isDesktop, showHeader: false),

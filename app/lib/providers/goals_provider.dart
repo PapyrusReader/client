@@ -97,6 +97,10 @@ class GoalsProvider extends ChangeNotifier {
         (includeArchived || store.getReadingGoal(goal.id)?.isArchived != true);
 
     void add(ReadingGoal goal, GoalRange range) {
+      if (!store.isAfterStatisticsReset(range.end)) {
+        return;
+      }
+
       if (dates == null || range.start.isBefore(dates.end) && range.end.isAfter(dates.start)) {
         periods[(goal.id, range.start)] = (goal: goal, range: range);
       }
@@ -136,6 +140,10 @@ class GoalsProvider extends ChangeNotifier {
 
       for (final goal in store.goalDefinitions) {
         for (final period in GoalCalendar.pastPeriods(goal, now)) {
+          if (!store.isAfterStatisticsReset(period.end)) {
+            continue;
+          }
+
           final id = const Uuid().v5(
             Namespace.url.value,
             'papyrus:goal-period:${goal.id}:${period.start.microsecondsSinceEpoch}',

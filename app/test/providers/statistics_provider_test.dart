@@ -114,6 +114,53 @@ void main() {
     expect(provider.totalBooks, 1);
     expect(store.readingActivities.where((activity) => activity.bookId.startsWith('legacy')), isEmpty);
   });
+  test('reset excludes legacy completions and late history and counts only elapsed time after reset', () async {
+    final cutoff = DateTime.utc(2026, 11, 2, 12);
+    final before = cutoff.subtract(const Duration(minutes: 10));
+    final after = cutoff.add(const Duration(minutes: 2));
+    final book = Book(
+      id: 'book',
+      title: 'Book',
+      author: '',
+      addedAt: before,
+      completedAt: before,
+      currentPosition: .6,
+      readingStatus: LibraryReadingStatus.completed,
+    );
+    final store = DataStore()..loadData(books: [book]);
+    addTearDown(store.dispose);
+    final stats = StatisticsProvider(now: () => after)..attach(store);
+    addTearDown(stats.dispose);
+    stats.setPeriod(StatsPeriod.allTime);
+    expect(stats.totalBooks, 1);
+    await store.commitTracking(statisticsResetAt: cutoff);
+    await store.commitTracking(
+      activities: [
+        ReadingActivity(
+          id: 'late',
+          bookId: book.id,
+          bookTitle: book.title,
+          startTime: before,
+          endTime: cutoff,
+          createdAt: after,
+        ),
+        ReadingActivity(
+          id: 'overlap',
+          bookId: book.id,
+          bookTitle: book.title,
+          startTime: before,
+          endTime: after,
+          createdAt: after,
+        ),
+      ],
+    );
+    expect(stats.totalBooks, 0);
+    expect(stats.totalReadingSeconds, 120);
+    expect(stats.sessionStats.totalSessions, 1);
+    expect(store.getBook(book.id)!.currentPosition, .6);
+    expect(store.getBook(book.id)!.readingStatus, LibraryReadingStatus.completed);
+  });
+
   test('full-period buckets preserve old activity and fractional minutes', () async {
     final store = DataStore()..loadData();
     addTearDown(store.dispose);
