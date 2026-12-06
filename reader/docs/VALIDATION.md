@@ -7,7 +7,6 @@ From the monorepo’s `reader/` directory, run the checks with the pinned SDK.
 ../tools/papyrus check reader
 ../tools/papyrus test reader
 (cd example && ../../tools/flutter test && ../../tools/flutter build web)
-python3 tool/check_worker_build.py --flutter ../tools/flutter
 (cd tool/browser && npm ci && npx playwright install chromium && npm test)
 ```
 
@@ -21,9 +20,10 @@ worker processing. Browser checks require the built example and its
 packaged worker. `PAPYRUS_CHROME_EXECUTABLE` selects an installed Chrome;
 `PAPYRUS_SCREENSHOT_DIR` saves review images outside source control.
 
-The worker build check uses disposable consumers to verify source and notice
-invalidation, dependency resolution, compile failures, native exclusion and Git
-package consumption.
+When changing the worker build or its dependencies, run
+`python3 tool/check_worker_build.py --flutter ../tools/flutter` from `reader/`.
+It rebuilds disposable consumers to verify source and license invalidation,
+dependency resolution, compile failures, native exclusion and Git package consumption.
 
 Record tested revisions, platforms and remaining checks in the PR. Synthetic
 fixtures and CI builds do not establish real-device or arbitrary publisher-book

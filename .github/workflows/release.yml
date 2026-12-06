@@ -81,7 +81,7 @@ jobs:
         run: flutter pub get --enforce-lockfile
       - name: Build signed Google Play bundle
         run: |
-          flutter build appbundle --flavor play --release \
+          flutter build appbundle --no-pub --flavor play --release \
             --dart-define=PAPYRUS_API_BASE_URL="$PAPYRUS_API_BASE_URL" \
             --dart-define=POWERSYNC_SERVICE_URL="$POWERSYNC_SERVICE_URL"
       - name: Check Play distribution permissions
@@ -96,7 +96,7 @@ jobs:
       - name: Package signed direct-install APK
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
-          flutter build appbundle --flavor direct --release \
+          flutter build appbundle --no-pub --flavor direct --release \
             --dart-define=PAPYRUS_API_BASE_URL="$PAPYRUS_API_BASE_URL" \
             --dart-define=POWERSYNC_SERVICE_URL="$POWERSYNC_SERVICE_URL"
           python ../tools/client/check_android_distribution.py build/app/intermediates/merged_manifests/directRelease/processDirectReleaseManifest/AndroidManifest.xml --flavor direct
@@ -148,7 +148,7 @@ jobs:
 
       - name: Build web
         run: |
-          flutter build web --release \
+          flutter build web --no-pub --release \
             --dart-define=PAPYRUS_BUILD_NUMBER=${{ needs.version.outputs.build_number }} \
             --dart-define=PAPYRUS_API_BASE_URL="${PAPYRUS_API_BASE_URL}" \
             --dart-define=POWERSYNC_SERVICE_URL="${POWERSYNC_SERVICE_URL}" \
@@ -201,7 +201,7 @@ jobs:
 
       - name: Build Linux
         run: |
-          flutter build linux --release \
+          flutter build linux --no-pub --release \
             --dart-define=PAPYRUS_API_BASE_URL="${PAPYRUS_API_BASE_URL}" \
             --dart-define=POWERSYNC_SERVICE_URL="${POWERSYNC_SERVICE_URL}" \
             --build-name=${{ needs.version.outputs.version }} \
@@ -254,7 +254,7 @@ jobs:
 
       - name: Build Windows
         run: |
-          flutter build windows --release `
+          flutter build windows --no-pub --release `
             --dart-define=PAPYRUS_API_BASE_URL="$env:PAPYRUS_API_BASE_URL" `
             --dart-define=POWERSYNC_SERVICE_URL="$env:POWERSYNC_SERVICE_URL" `
             --build-name=${{ needs.version.outputs.version }} `

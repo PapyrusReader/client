@@ -33,7 +33,6 @@ when a change affects app storage, upload payloads or replication.
 - When a database regression needs a new test, cover it with the narrowest query or transaction check.
 - Mark schema-changing tests with `pytest.mark.migration`. Ordinary tests share the schema and truncate rows after each case; migration tests rebuild it before and after each case, including failures.
 - Use `public_client` or `public_debug_client` for routes that do not access the database. These fixtures reject accidental database access.
-- Set `PAPYRUS_TEST_TIMING=/tmp/pytest-timing.json` to export setup, call, and teardown timings. CI uploads the timing report as an artifact.
 - Do not claim success without running the most relevant checks, or explicitly stating why they were not run.
 
 ## Migration Rules

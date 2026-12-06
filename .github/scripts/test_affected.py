@@ -6,9 +6,11 @@ from affected import CONTRACT, FLUTTER, LANES, select
 class AffectedTests(unittest.TestCase):
     def test_selects_affected_consumers(self):
         for path, jobs in [
-            ("app/lib/widgets/buttons/action.dart", {"app", "journeys"}),
+            ("app/lib/widgets/buttons/action.dart", {"app"}),
             ("server/papyrus/services/email.py", {"server"}),
-            ("reader/lib/engine.dart", {"reader", "app", "linux", "windows", "journeys"}),
+            ("reader/lib/engine.dart", {"reader", "app", "linux", "windows"}),
+            ("reader/test/reader_test.dart", {"reader"}),
+            ("tools/papyrus", {"tooling", "server"}),
             ("docs/manual/reader.rst", {"docs"}),
             ("server/papyrus/services/library_sync.py", CONTRACT),
             ("app/lib/acquisition/acquisition_api_client.dart", CONTRACT),
@@ -20,8 +22,8 @@ class AffectedTests(unittest.TestCase):
             ("new-component/input.json", LANES),
             ("CONTRIBUTING.md", set()),
             ("reader/AGENTS.md", set()),
-            ("server/README.md", {"contract"}),
-            (".vscode/tasks.json", {"tooling"}),
+            ("server/README.md", {"server"}),
+            (".vscode/tasks.json", set()),
             ("docs/INSTALL.md", {"docs", "linux", "windows"}),
             ("server/frontend/dev-pages/src/lib/api.ts", {"dev_pages"}),
             ("server/frontend/dev-pages/package-lock.json", {"dev_pages"}),
@@ -36,5 +38,5 @@ class AffectedTests(unittest.TestCase):
 
     def test_multiple_changes_include_removed_source_and_new_destination(self):
         paths = ["app/lib/widgets/original.dart", "docs/manual/new.rst"]
-        self.assertEqual(select(paths), ["app", "docs", "journeys"])
+        self.assertEqual(select(paths), ["app", "docs"])
         self.assertEqual(select(reversed(paths)), select(paths))
