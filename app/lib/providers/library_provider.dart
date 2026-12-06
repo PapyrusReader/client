@@ -451,8 +451,13 @@ class LibraryProvider extends ChangeNotifier implements CollectionViewControls {
   bool isBookSelected(String bookId) => _selectedBookIds.contains(bookId);
 
   /// Select all given book IDs.
-  void selectAll(List<String> bookIds) {
+  void selectAll(Iterable<String> bookIds) {
     _selectedBookIds.addAll(bookIds);
+    notifyListeners();
+  }
+
+  void deselectBooks(Iterable<String> bookIds) {
+    _selectedBookIds.removeAll(bookIds);
     notifyListeners();
   }
 

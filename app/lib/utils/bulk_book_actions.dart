@@ -208,13 +208,17 @@ void handleBulkDelete(BuildContext context, LibraryProvider libraryProvider) {
   );
 }
 
-/// Build a [BulkActionBar] wired to all bulk action handlers.
-BulkActionBar buildBulkActionBar(
+Widget buildBookSelectionBar(
   BuildContext context,
   LibraryProvider libraryProvider, {
+  required Widget selectionToggle,
   VoidCallback? onRemoveFromShelf,
 }) {
-  return BulkActionBar(
+  final colorScheme = Theme.of(context).colorScheme;
+  final compact = MediaQuery.sizeOf(context).width < 360;
+
+  final actions = BulkActionBar(
+    enabled: libraryProvider.selectedCount > 0,
     onAddToShelf: () => handleBulkAddToShelf(context, libraryProvider),
     onManageTopics: () => handleBulkManageTopics(context, libraryProvider),
     onChangeStatus: () => handleBulkChangeStatus(context, libraryProvider),
@@ -222,15 +226,6 @@ BulkActionBar buildBulkActionBar(
     onDelete: onRemoveFromShelf == null ? () => handleBulkDelete(context, libraryProvider) : null,
     onRemoveFromShelf: onRemoveFromShelf,
   );
-}
-
-/// Build the mobile bottom action bar container with bulk actions.
-Widget buildMobileBottomActionBar(
-  BuildContext context,
-  LibraryProvider libraryProvider, {
-  VoidCallback? onRemoveFromShelf,
-}) {
-  final colorScheme = Theme.of(context).colorScheme;
 
   return Container(
     decoration: BoxDecoration(
@@ -238,9 +233,16 @@ Widget buildMobileBottomActionBar(
       border: Border(top: BorderSide(color: colorScheme.outlineVariant)),
     ),
     child: SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.sm),
-        child: buildBulkActionBar(context, libraryProvider, onRemoveFromShelf: onRemoveFromShelf),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: compact ? Spacing.xs : Spacing.md, vertical: Spacing.sm),
+        child: Row(
+          spacing: Spacing.xs,
+          children: [
+            selectionToggle,
+            actions,
+          ],
+        ),
       ),
     ),
   );

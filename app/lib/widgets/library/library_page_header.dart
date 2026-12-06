@@ -142,19 +142,28 @@ class LibraryPageHeader extends StatelessWidget {
 
 /// Mobile navigation, search and actions in one row.
 class LibraryMobileToolbar extends StatelessWidget {
-  const LibraryMobileToolbar({super.key, required this.onMenuPressed, this.search, this.actions = const []});
+  const LibraryMobileToolbar({
+    super.key,
+    required this.onMenuPressed,
+    this.leading,
+    this.search,
+    this.actions = const [],
+  });
 
   final VoidCallback onMenuPressed;
+  final Widget? leading;
   final Widget? search;
   final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) => AppPageToolbar(
-    leading: IconButton(
-      icon: const Icon(Icons.menu),
-      onPressed: onMenuPressed,
-      tooltip: 'Library sections',
-    ),
+    leading:
+        leading ??
+        IconButton(
+          icon: const Icon(Icons.menu),
+          onPressed: onMenuPressed,
+          tooltip: 'Library sections',
+        ),
     content: search,
     actions: actions,
   );
@@ -162,14 +171,15 @@ class LibraryMobileToolbar extends StatelessWidget {
 
 /// A compact desktop toolbar; the sidebar supplies the collection's name.
 class LibraryToolbar extends StatelessWidget {
-  const LibraryToolbar({super.key, this.search, this.actions = const []});
+  const LibraryToolbar({super.key, this.leading, this.search, this.actions = const []});
 
+  final Widget? leading;
   final Widget? search;
   final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
-    if (actions.isEmpty) {
+    if (leading == null && actions.isEmpty) {
       return search ?? const SizedBox.shrink();
     }
 
@@ -180,7 +190,7 @@ class LibraryToolbar extends StatelessWidget {
       children: actions,
     );
 
-    if (search == null) {
+    if (leading == null && search == null) {
       return Align(alignment: Alignment.centerRight, child: actionGroup);
     }
 
@@ -189,9 +199,9 @@ class LibraryToolbar extends StatelessWidget {
         compactActions: constraints.maxWidth < Breakpoints.tablet || MediaQuery.textScalerOf(context).scale(1) > 1.4,
         child: Row(
           children: [
-            Expanded(child: search!),
-            const SizedBox(width: Spacing.md),
-            actionGroup,
+            if (leading != null) ...[leading!, const SizedBox(width: Spacing.sm)],
+            Expanded(child: search ?? const SizedBox.shrink()),
+            if (actions.isNotEmpty) ...[const SizedBox(width: Spacing.md), actionGroup],
           ],
         ),
       ),
