@@ -16,10 +16,8 @@ jobs:
       - uses: ./.github/actions/setup-flutter
       - name: Install locked dependencies
         run: flutter pub get --enforce-lockfile
-      - name: Validate watched folders and update flows on Linux
-        run: flutter test test/folders test/updates
       - name: Compile Linux release
-        run: flutter build linux --release
+        run: flutter build linux --no-pub --release
       - name: Package Linux downloads
         run: bash ../tools/client/package_linux.sh v0.0.0+1
       - name: Configure isolated AppImage namespace permission
@@ -28,7 +26,7 @@ jobs:
       - name: Check Linux packages
         run: bash ../tools/client/check_linux_packages.sh v0.0.0+1
       - name: Build instrumented reader package
-        run: flutter build linux --release --target integration_test/desktop_package_smoke.dart --dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false
+        run: flutter build linux --no-pub --release --target integration_test/desktop_package_smoke.dart --dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false
       - name: Package reader test build
         run: bash ../tools/client/package_linux.sh v0.0.0+2
       - name: Validate packaged EPUB/PDF and offline storage

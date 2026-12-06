@@ -8,13 +8,7 @@ args=(--no-label -d "$device"
       --dart-define="JOURNEY_EPUB=$(base64 < patrol_test/fixtures/waypoints.epub | tr -d '\n')"
       --dart-define="JOURNEY_PDF=$(base64 < patrol_test/fixtures/landmarks.pdf | tr -d '\n')"
       --dart-define="JOURNEY_SEED=${JOURNEY_SEED:-42}")
-if (( $# )); then
-  for target in "$@"; do args+=(--target "$target"); done
-elif [[ "${JOURNEY_SUITE:-full}" == navigation ]]; then
-  args+=(--target patrol_test/back_navigation_test.dart)
-elif [[ "${JOURNEY_SUITE:-full}" == pr ]]; then
-  args+=(--exclude patrol_test/reader_gestures_test.dart)
-fi
+for target in "$@"; do args+=(--target "$target"); done
 if [[ "$device" == emulator-* ]]; then
   export ANDROID_SERIAL="$device"
   # A freshly booted emulator can report boot completion before Downloads is writable.

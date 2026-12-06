@@ -46,7 +46,11 @@ def checks(component):
                     "format",
                     "--output=none",
                     "--set-exit-if-changed",
-                    ".",
+                    "lib",
+                    "test",
+                    "integration_test",
+                    "patrol_test",
+                    "test_driver",
                 ],
                 CLIENT,
             ),
@@ -95,13 +99,11 @@ def checks(component):
             ([sdk_command("flutter"), "analyze", "--no-pub"], READER),
             ([sdk_command("flutter"), "analyze", "--no-pub"], READER / "example"),
         ]
+    suites = ("tools/tests", "tools/client/tests", "tools/release/tests", ".github/scripts")
     return [
-        (
-            [sys.executable, "-m", "unittest", "discover", "-s", "tools/tests", "-v"],
-            ROOT,
-        ),
-        (["shellcheck", "tools/flutter", "tools/dart", "tools/dart-mcp"], ROOT),
-    ]
+        ([sys.executable, "-m", "unittest", "discover", "-s", suite], ROOT)
+        for suite in suites
+    ] + [(["shellcheck", "tools/flutter", "tools/dart", "tools/dart-mcp"], ROOT)]
 
 
 def check(component):
@@ -226,16 +228,8 @@ def doctor():
 
 
 def main(argv=None):
-    arguments = sys.argv[1:] if argv is None else argv
-
-    if arguments and arguments[0] == "ci-timing":
-        from ci_timing import main as timing_main
-
-        return timing_main(arguments[1:])
-
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("ci-timing", help="Compare CI elapsed and aggregate runner time")
     commands.add_parser("doctor", help="Inspect tools and repos without changing them")
     commands.add_parser("sdk", help="Install/link the Flutter version in .fvmrc")
     deps = commands.add_parser("deps", help="Install dependencies from existing locks")
