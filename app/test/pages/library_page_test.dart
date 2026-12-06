@@ -68,6 +68,79 @@ void main() {
       return tester.widget<BookGrid>(find.byType(BookGrid)).books;
     }
 
+    for (final (width, viewMode) in [(320.0, LibraryViewMode.grid), (1200.0, LibraryViewMode.list)]) {
+      testWidgets('local book selection keeps search and Add book available at $width', (tester) async {
+        final size = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final gateway = _LibraryAcquisitionGateway(jobs: [_libraryJob(AcquisitionJobStatus.downloading)]);
+        final downloads = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
+        addTearDown(downloads.dispose);
+        await downloads.refreshConfiguration();
+        await downloads.refreshJobs();
+        libraryProvider.setViewMode(viewMode);
+        await tester.pumpWidget(buildPage(screenSize: size, downloadsProvider: downloads));
+        await tester.pumpAndSettle();
+        final search = find.byType(TextField);
+        final searchState = tester.state(search);
+        await tester.enterText(search, 'Dune');
+        await tester.pumpAndSettle();
+
+        if (viewMode == LibraryViewMode.grid) {
+          await tester.longPress(find.byType(BookCard));
+        } else {
+          await tester.tap(find.byTooltip('More options'));
+        }
+
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Select'));
+        await tester.pumpAndSettle();
+        expect(tester.state(search), same(searchState));
+        expect(libraryProvider.selectedBookIds, {'book-2'});
+        final toggle = tester.getRect(find.byTooltip('Deselect all'));
+        final delete = tester.getRect(find.byTooltip('Delete'));
+        expect(toggle.center.dy, delete.center.dy);
+        expect(toggle.left, lessThan(delete.left));
+        expect(toggle.top, greaterThan(size.height / 2));
+
+        final addBook = viewMode == LibraryViewMode.grid ? find.byTooltip('Add book') : find.byType(LibraryAddButton);
+        await tester.tap(addBook);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Find books online'));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Delete'), findsNothing);
+        await tester.tap(find.byTooltip('Back'));
+        await tester.pumpAndSettle();
+        expect(libraryProvider.selectedBookIds, {'book-2'});
+
+        await tester.enterText(search, '1984');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Select all'));
+        await tester.pumpAndSettle();
+        expect(libraryProvider.selectedBookIds, {'book-2', 'book-3'});
+        await tester.tap(find.byTooltip('Deselect all'));
+        await tester.pumpAndSettle();
+        expect(libraryProvider.selectedBookIds, {'book-2'});
+        await tester.enterText(search, '');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Select all'));
+        await tester.pumpAndSettle();
+        expect(libraryProvider.selectedBookIds, {'book-2', 'book-3', 'book-4', 'book-5'});
+        expect(downloads.selectedJobIds, isEmpty);
+        await tester.tap(find.byTooltip('Deselect all'));
+        await tester.pumpAndSettle();
+        expect(libraryProvider.selectedBookIds, isEmpty);
+        expect(libraryProvider.isSelectionMode, isTrue);
+        expect(tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.delete_outline)).onPressed, isNull);
+        await tester.tap(find.byTooltip('Exit selection'));
+        await tester.pumpAndSettle();
+        expect(libraryProvider.isSelectionMode, isFalse);
+        expect(find.byTooltip('Select all'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     for (final width in [400.0, 1200.0]) {
       testWidgets('shows loading through profile transitions and first sync at $width', (tester) async {
         final repository = _ControlledLibraryRepository();

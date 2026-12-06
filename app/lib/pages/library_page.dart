@@ -66,11 +66,20 @@ class LibraryPage extends StatefulWidget {
 enum _BooksPresentationMode { local, online }
 
 class _AcquisitionLibraryView {
-  const _AcquisitionLibraryView({required this.books, required this.placeholderJobs, required this.selectableJobs});
+  const _AcquisitionLibraryView({
+    required this.books,
+    required this.placeholderJobs,
+    required this.selectableJobs,
+    required this.linkedJobsByBookId,
+  });
 
   final List<Book> books;
   final List<AcquisitionJob> placeholderJobs;
   final List<AcquisitionJob> selectableJobs;
+  final Map<String, AcquisitionJob> linkedJobsByBookId;
+
+  Iterable<String> get selectableBookIds =>
+      books.map((book) => book.id).where((id) => !linkedJobsByBookId.containsKey(id));
 }
 
 class _LibraryPageState extends State<LibraryPage> {
@@ -250,8 +259,6 @@ class _LibraryPageState extends State<LibraryPage> {
     final isOnline =
         !widget.isShelfView && _presentationMode == _BooksPresentationMode.online && downloadsProvider != null;
 
-    final isBookSelection = libraryProvider.isSelectionMode;
-
     final localItems = buildAcquisitionLibraryItems(
       books: sourceBooks,
       jobs: widget.isShelfView ? const [] : downloadsProvider?.jobs ?? const [],
@@ -268,7 +275,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
     final selectedJobs = _visibleSelectedJobs(downloadsProvider, acquisitionView.selectableJobs);
     final hasJobSelection = selectedJobs.isNotEmpty;
-    final hideLocalControls = isOnline || hasJobSelection || isBookSelection || widget.selectBooksForShelf;
+    final hideLocalControls = widget.selectBooksForShelf || isOnline || hasJobSelection;
     _pruneHiddenJobSelection(downloadsProvider, acquisitionView.selectableJobs);
     _clearUnavailableDownloadingFilter(localItems);
 
@@ -287,14 +294,6 @@ class _LibraryPageState extends State<LibraryPage> {
                 includeActions: false,
               ),
               _ when widget.isShelfView => _buildShelfPageHeader(libraryProvider, books),
-              _ when isBookSelection => SelectionHeader(
-                compact: true,
-                selectedCount: libraryProvider.selectedCount,
-                totalCount: books.length,
-                onClose: libraryProvider.exitSelectionMode,
-                onSelectAll: () => libraryProvider.selectAll(books.map((book) => book.id).toList()),
-                onDeselectAll: libraryProvider.deselectAll,
-              ),
               _ => _buildMobileLocalHeader(libraryProvider),
             },
 
@@ -334,21 +333,14 @@ class _LibraryPageState extends State<LibraryPage> {
           ? null
           : FloatingActionButton(
               onPressed: widget.isShelfView ? _openShelfBookSelection : () => _showAddBook(downloadsProvider),
-              tooltip: widget.isShelfView ? 'Add to shelf' : null,
+              tooltip: widget.isShelfView ? 'Add to shelf' : 'Add book',
               child: const Icon(Icons.add),
             ),
       bottomNavigationBar: switch (downloadsProvider) {
-        final provider? when isOnline && provider.selectedReleaseTokens.isNotEmpty => _buildMobileOnlineAction(
-          provider,
-        ),
+        final provider? when isOnline =>
+          provider.selectedReleaseTokens.isEmpty ? null : _buildMobileOnlineAction(provider),
         _ when hasJobSelection => _buildMobileJobActions(downloadsProvider!, selectedJobs),
-        _ when widget.selectBooksForShelf => _buildShelfSelectionAction(libraryProvider),
-        _ when isBookSelection => buildMobileBottomActionBar(
-          context,
-          libraryProvider,
-          onRemoveFromShelf: widget.isShelfView ? () => _removeBooksFromShelf(libraryProvider) : null,
-        ),
-        _ => null,
+        _ => _buildLocalSelectionBar(libraryProvider, acquisitionView),
       },
     );
   }
@@ -395,25 +387,43 @@ class _LibraryPageState extends State<LibraryPage> {
     context.push('/library/shelves/${widget.shelf!.id}/add-books');
   }
 
-  Widget _buildShelfPageHeader(LibraryProvider provider, List<Book> books) {
-    final allVisibleSelected = books.isNotEmpty && books.every((book) => provider.isBookSelected(book.id));
-    final compact = MediaQuery.sizeOf(context).width < Breakpoints.desktopSmall;
+  Widget? _buildLocalSelectionBar(LibraryProvider provider, _AcquisitionLibraryView view) {
+    if (widget.selectBooksForShelf) {
+      return _buildShelfSelectionAction(provider);
+    }
 
-    final selectionAction = IconButton(
+    if (!provider.isSelectionMode) {
+      return null;
+    }
+
+    return buildBookSelectionBar(
+      context,
+      provider,
+      selectionToggle: _buildBookSelectionToggle(provider, view.selectableBookIds),
+      onRemoveFromShelf: widget.isShelfView ? () => _removeBooksFromShelf(provider) : null,
+    );
+  }
+
+  Widget _buildBookSelectionToggle(LibraryProvider provider, Iterable<String> bookIds) {
+    final allVisibleSelected = bookIds.isNotEmpty && bookIds.every(provider.isBookSelected);
+
+    return IconButton(
       tooltip: allVisibleSelected ? 'Deselect all' : 'Select all',
       icon: Icon(allVisibleSelected ? Icons.deselect : Icons.select_all),
-      onPressed: books.isEmpty || _isAddingToShelf || _isRemovingFromShelf
+      onPressed: bookIds.isEmpty || _isAddingToShelf || _isRemovingFromShelf
           ? null
           : () {
               if (allVisibleSelected) {
-                for (final book in books) {
-                  provider.toggleBookSelection(book.id);
-                }
+                provider.deselectBooks(bookIds);
               } else {
-                provider.selectAll(books.map((book) => book.id).toList());
+                provider.selectAll(bookIds);
               }
             },
     );
+  }
+
+  Widget _buildShelfPageHeader(LibraryProvider provider, List<Book> books) {
+    final compact = MediaQuery.sizeOf(context).width < Breakpoints.desktopSmall;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -424,10 +434,10 @@ class _LibraryPageState extends State<LibraryPage> {
             backTooltip: 'Back to shelf',
             compact: compact,
             onBack: _isAddingToShelf ? null : widget.onBack,
-            actions: [selectionAction],
+            actions: [_buildBookSelectionToggle(provider, books.map((book) => book.id))],
           )
         else
-          _buildShelfIdentity(context, compact: compact, provider: provider, selectionAction: selectionAction),
+          _buildShelfIdentity(context, compact: compact, provider: provider),
 
         Padding(
           padding: compact
@@ -442,13 +452,7 @@ class _LibraryPageState extends State<LibraryPage> {
             search: _buildSearchBar(provider),
             actions: [
               if (!compact && !widget.selectBooksForShelf)
-                Visibility(
-                  visible: !provider.isSelectionMode,
-                  maintainState: true,
-                  maintainAnimation: true,
-                  maintainSize: true,
-                  child: LibraryAddButton(label: 'Add to shelf', onPressed: _openShelfBookSelection),
-                ),
+                LibraryAddButton(label: 'Add to shelf', onPressed: _openShelfBookSelection),
             ],
           ),
         ),
@@ -541,10 +545,15 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Widget _buildMobileLocalHeader(LibraryProvider libraryProvider) {
     return LibraryMobileToolbar(
+      leading: _exitBookSelectionButton(libraryProvider),
       onMenuPressed: () => openAppDrawer(context, _scaffoldKey.currentState),
       search: _buildSearchBar(libraryProvider),
     );
   }
+
+  Widget? _exitBookSelectionButton(LibraryProvider provider) => provider.isSelectionMode
+      ? IconButton(icon: const Icon(Icons.close), tooltip: 'Exit selection', onPressed: provider.exitSelectionMode)
+      : null;
 
   Widget _buildSearchBar(LibraryProvider libraryProvider) {
     return LibrarySearchBar(
@@ -858,8 +867,6 @@ class _LibraryPageState extends State<LibraryPage> {
     final isOnline =
         !widget.isShelfView && _presentationMode == _BooksPresentationMode.online && downloadsProvider != null;
 
-    final isBookSelection = libraryProvider.isSelectionMode;
-
     final localItems = buildAcquisitionLibraryItems(
       books: sourceBooks,
       jobs: widget.isShelfView ? const [] : downloadsProvider?.jobs ?? const [],
@@ -884,15 +891,9 @@ class _LibraryPageState extends State<LibraryPage> {
       child: Focus(
         autofocus: true,
         child: Scaffold(
-          bottomNavigationBar: switch (widget) {
-            _ when widget.selectBooksForShelf => _buildShelfSelectionAction(libraryProvider),
-            _ when widget.isShelfView && isBookSelection => buildMobileBottomActionBar(
-              context,
-              libraryProvider,
-              onRemoveFromShelf: () => _removeBooksFromShelf(libraryProvider),
-            ),
-            _ => null,
-          },
+          bottomNavigationBar: isOnline || hasJobSelection
+              ? null
+              : _buildLocalSelectionBar(libraryProvider, acquisitionView),
           body: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -910,18 +911,6 @@ class _LibraryPageState extends State<LibraryPage> {
                     includeActions: true,
                   ),
                   _ when widget.isShelfView => _buildShelfPageHeader(libraryProvider, books),
-                  _ when isBookSelection => SelectionHeader(
-                    selectedCount: libraryProvider.selectedCount,
-                    totalCount: books.length,
-                    onClose: libraryProvider.exitSelectionMode,
-                    onSelectAll: () => libraryProvider.selectAll(books.map((book) => book.id).toList()),
-                    onDeselectAll: libraryProvider.deselectAll,
-                    actions: buildBulkActionBar(
-                      context,
-                      libraryProvider,
-                      onRemoveFromShelf: widget.isShelfView ? () => _removeBooksFromShelf(libraryProvider) : null,
-                    ),
-                  ),
                   _ => _buildDesktopLocalHeader(libraryProvider, downloadsProvider),
                 },
               ),
@@ -964,6 +953,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Widget _buildDesktopLocalHeader(LibraryProvider libraryProvider, AcquisitionDownloadsProvider? downloadsProvider) {
     return LibraryToolbar(
+      leading: _exitBookSelectionButton(libraryProvider),
       search: _buildSearchBar(libraryProvider),
       actions: [
         LibraryAddButton(label: 'Add book', onPressed: () => _showAddBook(downloadsProvider)),
@@ -1016,7 +1006,6 @@ class _LibraryPageState extends State<LibraryPage> {
     BuildContext context, {
     required bool compact,
     required LibraryProvider provider,
-    required Widget selectionAction,
   }) {
     return _buildShelfHeader(
       title: widget.shelf!.name,
@@ -1025,14 +1014,6 @@ class _LibraryPageState extends State<LibraryPage> {
       onBack: provider.isSelectionMode ? provider.exitSelectionMode : widget.onBack,
       isSelectionMode: provider.isSelectionMode,
       actions: [
-        Visibility(
-          visible: provider.isSelectionMode,
-          maintainState: true,
-          maintainAnimation: true,
-          maintainSize: true,
-          child: selectionAction,
-        ),
-
         if (compact)
           PopupMenuButton<String>(
             popUpAnimationStyle: AppMotion.animationStyle(context),
@@ -1128,7 +1109,7 @@ class _LibraryPageState extends State<LibraryPage> {
         context,
         visibleBooks,
         bottomClearance: bottomClearance,
-        linkedJobsByBookId: _linkedJobsByBookId(acquisitionView.selectableJobs),
+        linkedJobsByBookId: acquisitionView.linkedJobsByBookId,
         placeholderJobs: visiblePlaceholderJobs,
         downloadsProvider: downloadsProvider,
         onAcquisitionTap: showJob,
@@ -1142,7 +1123,7 @@ class _LibraryPageState extends State<LibraryPage> {
       padding: EdgeInsets.fromLTRB(horizontalPadding, Spacing.sm, horizontalPadding, Spacing.md + bottomClearance),
       books: visibleBooks,
       libraryViewMode: libraryProvider.viewMode,
-      acquisitionJobsByBookId: _linkedJobsByBookId(acquisitionView.selectableJobs),
+      acquisitionJobsByBookId: acquisitionView.linkedJobsByBookId,
       placeholderJobs: visiblePlaceholderJobs,
       selectedAcquisitionJobIds: downloadsProvider?.selectedJobIds ?? const {},
       onAcquisitionTap: showJob,
@@ -1199,6 +1180,7 @@ class _LibraryPageState extends State<LibraryPage> {
       books: List.unmodifiable(visibleBooks),
       placeholderJobs: List.unmodifiable(visiblePlaceholderJobs),
       selectableJobs: List.unmodifiable(selectableJobs),
+      linkedJobsByBookId: items.linkedJobsByBookId,
     );
   }
 
@@ -1211,10 +1193,6 @@ class _LibraryPageState extends State<LibraryPage> {
     }
 
     return selectableJobs.where((job) => provider.selectedJobIds.contains(job.id)).toList();
-  }
-
-  Map<String, AcquisitionJob> _linkedJobsByBookId(List<AcquisitionJob> selectableJobs) {
-    return {for (final job in selectableJobs) ?job.bookId: job};
   }
 
   void _pruneHiddenJobSelection(AcquisitionDownloadsProvider? provider, List<AcquisitionJob> selectableJobs) {
