@@ -521,9 +521,16 @@ void main() {
       expect(find.byIcon(Icons.favorite), findsOneWidget);
     });
 
-    testWidgets('shows unfilled heart when not favorite', (tester) async {
-      await tester.pumpWidget(buildCard(isFavorite: false));
-      expect(find.byIcon(Icons.favorite_border), findsOneWidget);
+    testWidgets('tapping the hidden heart area on touch opens the book', (tester) async {
+      var opened = false;
+      var favoriteTaps = 0;
+      await tester.pumpWidget(buildCard(onTap: () => opened = true, onToggleFavorite: (_) => favoriteTaps++));
+      final heart = find.byIcon(Icons.favorite_border);
+      final visibility = find.ancestor(of: heart, matching: find.byType(AnimatedOpacity));
+      expect(tester.widget<AnimatedOpacity>(visibility).opacity, 0);
+      await tester.tapAt(tester.getCenter(heart));
+      expect(opened, isTrue);
+      expect(favoriteTaps, 0);
     });
 
     testWidgets('shows filled heart when favorite', (tester) async {
@@ -533,14 +540,14 @@ void main() {
 
     testWidgets('calls onToggleFavorite when favorite button tapped', (tester) async {
       bool? tappedValue;
-      await tester.pumpWidget(buildCard(isFavorite: false, onToggleFavorite: (current) => tappedValue = current));
+      await tester.pumpWidget(buildCard(isFavorite: true, onToggleFavorite: (current) => tappedValue = current));
 
       // Find and tap the favorite button (InkWell wrapping the heart icon)
-      final favoriteIcon = find.byIcon(Icons.favorite_border);
+      final favoriteIcon = find.byIcon(Icons.favorite);
       expect(favoriteIcon, findsOneWidget);
       await tester.tap(favoriteIcon);
       await tester.pump();
-      expect(tappedValue, false);
+      expect(tappedValue, true);
     });
 
     testWidgets('calls onTap when card is tapped', (tester) async {

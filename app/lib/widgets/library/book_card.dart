@@ -61,20 +61,6 @@ class _BookCardState extends State<BookCard> {
   bool _hasFocus = false;
   bool _titleFocused = false;
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.mouseTracker.addListener(_onMouseConnectionChanged);
-  }
-
-  void _onMouseConnectionChanged() => setState(() {});
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.mouseTracker.removeListener(_onMouseConnectionChanged);
-    super.dispose();
-  }
-
   bool get _isDesktop => MediaQuery.of(context).size.width >= Breakpoints.desktopSmall;
 
   @override
@@ -82,6 +68,7 @@ class _BookCardState extends State<BookCard> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final inSelection = widget.isSelectionMode;
+    final showFavorite = widget.isFavorite || _isHovered || _hasFocus;
     final hoverDuration = AppMotion.duration(context, const Duration(milliseconds: 150));
     final effectiveTap = inSelection ? widget.onSelectToggle : widget.onTap;
     final effectiveLongPress = inSelection ? null : widget.onEnterSelectionMode;
@@ -147,15 +134,10 @@ class _BookCardState extends State<BookCard> {
                       child: AnimatedOpacity(
                         key: ValueKey(AppMotion.disabled(context)),
                         duration: hoverDuration,
-                        opacity:
-                            widget.isFavorite ||
-                                _isHovered ||
-                                _hasFocus ||
-                                !WidgetsBinding.instance.mouseTracker.mouseIsConnected
-                            ? 1
-                            : 0,
+                        opacity: showFavorite ? 1 : 0,
                         alwaysIncludeSemantics: true,
                         child: _CardIconButton(
+                          ignorePointer: !showFavorite,
                           tooltip: widget.isFavorite ? 'Remove from favorites' : 'Add to favorites',
                           icon: widget.isFavorite ? Icons.favorite : Icons.favorite_border,
                           color: widget.isFavorite ? CardOverlayColors.favorite(colorScheme) : Colors.white,
@@ -370,7 +352,16 @@ class _CardIconButton extends StatelessWidget {
   final Color? color;
   final VoidCallback? onTap;
 
-  const _CardIconButton({required this.icon, required this.tooltip, this.semanticLabel, this.color, this.onTap});
+  final bool ignorePointer;
+
+  const _CardIconButton({
+    required this.icon,
+    required this.tooltip,
+    this.semanticLabel,
+    this.color,
+    this.onTap,
+    this.ignorePointer = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -381,15 +372,19 @@ class _CardIconButton extends StatelessWidget {
         label: semanticLabel ?? tooltip,
         container: true,
         button: true,
-        child: Material(
-          color: CardOverlayColors.background,
-          borderRadius: BorderRadius.circular(AppRadius.full),
-          child: InkWell(
+        onTap: ignorePointer ? onTap : null,
+        child: IgnorePointer(
+          ignoring: ignorePointer,
+          child: Material(
+            color: CardOverlayColors.background,
             borderRadius: BorderRadius.circular(AppRadius.full),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(6),
-              child: Icon(icon, size: IconSizes.small, color: color ?? Colors.white),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppRadius.full),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Icon(icon, size: IconSizes.small, color: color ?? Colors.white),
+              ),
             ),
           ),
         ),

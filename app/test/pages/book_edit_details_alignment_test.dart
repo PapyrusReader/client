@@ -32,7 +32,7 @@ void main() {
         continue;
       }
 
-      testWidgets('desktop details/edit covers match at ${layout.width}, scale ${layout.scale}, ${theme.brightness}', (
+      testWidgets('desktop edit cover alignment at ${layout.width}, scale ${layout.scale}, ${theme.brightness}', (
         tester,
       ) async {
         tester.view.devicePixelRatio = 1;
@@ -85,6 +85,7 @@ void main() {
           find.descendant(of: find.byType(BookHeader), matching: find.text('A book')).last,
         );
 
+        final detailsRight = tester.getRect(find.byType(BookHeader)).right;
         final detailsGap = detailsTitle.left - reference.right;
         await pump(const BookEditPage(id: 'book'));
         final preview = find.descendant(of: find.byType(CoverImagePicker), matching: find.byType(AspectRatio));
@@ -94,15 +95,18 @@ void main() {
         expect(find.text('Cover'), findsNothing);
         final metadataHeading = tester.getRect(find.text('Fetch metadata'));
 
-        if (layout.width >= ComponentSizes.bookCoverWidthDesktop + Spacing.md + 420 + Spacing.lg * 2) {
+        if (layout.width >= ComponentSizes.bookCoverWidthDesktop + Spacing.xl + 420 + Spacing.lg * 2) {
           expect(metadataHeading.left - reference.right, detailsGap);
           expect(metadataHeading.top, reference.top);
-          expect(tester.getRect(find.text('Basic information')).left, detailsTitle.left);
+          expect(tester.getRect(find.text('Basic information')).left, metadataHeading.left);
           final search = find.ancestor(of: find.text('Search'), matching: find.byType(TextFormField)).first;
-          expect(tester.getRect(search).left, detailsTitle.left);
+          expect(tester.getRect(search).left, metadataHeading.left);
+        } else {
+          expect(metadataHeading.left, reference.left);
         }
 
         final searchField = find.ancestor(of: find.text('Search'), matching: find.byType(TextFormField)).first;
+        expect(tester.getRect(searchField).right, detailsRight);
         final saveButton = find.widgetWithText(FilledButton, 'Save');
         expect(tester.getRect(saveButton).right, tester.getRect(searchField).right);
         expect(find.ancestor(of: saveButton, matching: find.byType(SingleChildScrollView)), findsNothing);
@@ -112,7 +116,7 @@ void main() {
     }
   }
 
-  testWidgets('mobile edit retains its padding and full-width bordered cover', (tester) async {
+  testWidgets('mobile edit uses the details page gutters and full-width bordered cover', (tester) async {
     const screen = Size(400, 1100);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = screen;
@@ -141,9 +145,9 @@ void main() {
     final image = tester.getRect(find.descendant(of: picker, matching: find.byType(CoverImage)));
     expect(tester.widget<CoverImagePicker>(picker).isDesktop, isFalse);
     expect(tester.widget<CoverImagePicker>(picker).coverWidth, isNull);
-    expect(preview.left, Spacing.md * 2);
+    expect(preview.left, Spacing.md);
     expect(preview.top, tester.getRect(find.byType(AppBar)).bottom + Spacing.md * 2);
-    expect(preview.width, screen.width - Spacing.md * 4);
+    expect(screen.width - preview.right, Spacing.md);
     expect(preview.height, preview.width / CoverImagePicker.coverAspectRatio);
     expect(image, preview.deflate(1));
     expect(tester.takeException(), isNull);

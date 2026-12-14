@@ -103,7 +103,7 @@ void main() {
         final client = _PendingCoverClient();
         await _mount(tester, client, theme: theme, size: size, uri: _coverUri);
         expect(find.byType(CoverLoadingPlaceholder), findsOneWidget);
-        expect(find.byIcon(Icons.auto_stories_rounded), findsOneWidget);
+        expect(find.byIcon(Icons.hourglass_empty_rounded), findsOneWidget);
         expect(find.text('Loading…'), size.width < 72 ? findsNothing : findsOneWidget);
         expect(tester.getSize(find.byType(OpdsCover)), size);
         client.response.completeError(const OpdsException('Artwork unavailable'));

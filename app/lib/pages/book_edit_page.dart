@@ -70,14 +70,11 @@ class BookEditPage extends StatefulWidget {
 }
 
 class _BookEditPageState extends State<BookEditPage> {
-  static const double _desktopContentMaxWidth = 1120;
   static const double _desktopCoverPaneWidth = ComponentSizes.bookCoverWidthDesktop;
   static const double _minimumDesktopFormPaneWidth = 420;
-  // Form sections already inset their contents by Spacing.md.
-  static const double _desktopPaneGap = Spacing.xl - Spacing.md;
 
   static const double _desktopPaneBreakpoint =
-      _desktopCoverPaneWidth + _desktopPaneGap + _minimumDesktopFormPaneWidth + (Spacing.lg * 2);
+      _desktopCoverPaneWidth + Spacing.xl + _minimumDesktopFormPaneWidth + (Spacing.lg * 2);
 
   late BookEditProvider _provider;
   bool _confirmingExit = false;
@@ -272,9 +269,9 @@ class _BookEditPageState extends State<BookEditPage> {
 
     return ConstrainedBox(
       key: const Key('book-edit-desktop-header'),
-      constraints: const BoxConstraints(minHeight: ComponentSizes.appBarHeight, maxWidth: _desktopContentMaxWidth),
+      constraints: const BoxConstraints(minHeight: ComponentSizes.appBarHeight),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(Spacing.md, Spacing.sm, Spacing.lg + Spacing.md, Spacing.sm),
+        padding: const EdgeInsets.fromLTRB(Spacing.md, Spacing.sm, Spacing.lg, Spacing.sm),
         child: Row(
           children: [
             IconButton(
@@ -299,7 +296,7 @@ class _BookEditPageState extends State<BookEditPage> {
       padding: const EdgeInsets.all(Spacing.md),
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(Spacing.md, Spacing.md, Spacing.md, Spacing.md + Spacing.xs),
+          padding: const EdgeInsets.only(top: Spacing.md, bottom: Spacing.md + Spacing.xs),
           child: _buildCoverSection(context, provider, isDesktop: false),
         ),
         ..._buildFormSections(context, provider),
@@ -308,37 +305,31 @@ class _BookEditPageState extends State<BookEditPage> {
   }
 
   Widget _buildDesktopLayout(BuildContext context, BookEditProvider provider) {
-    return Align(
-      alignment: Alignment.topLeft,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: _desktopContentMaxWidth),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final showSideBySide = constraints.maxWidth >= _desktopPaneBreakpoint;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showSideBySide = constraints.maxWidth >= _desktopPaneBreakpoint;
 
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(Spacing.lg),
-              child: showSideBySide
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _buildDesktopCoverPane(context, provider),
-                        const SizedBox(width: _desktopPaneGap),
-                        Expanded(child: _buildDesktopFormPane(context, provider)),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Align(alignment: Alignment.centerLeft, child: _buildDesktopCoverPane(context, provider)),
-                        const SizedBox(height: Spacing.xl),
-                        _buildDesktopFormPane(context, provider),
-                      ],
-                    ),
-            );
-          },
-        ),
-      ),
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(Spacing.lg),
+          child: showSideBySide
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildDesktopCoverPane(context, provider),
+                    const SizedBox(width: Spacing.xl),
+                    Expanded(child: _buildDesktopFormPane(context, provider)),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(alignment: Alignment.centerLeft, child: _buildDesktopCoverPane(context, provider)),
+                    const SizedBox(height: Spacing.xl),
+                    _buildDesktopFormPane(context, provider),
+                  ],
+                ),
+        );
+      },
     );
   }
 
@@ -352,7 +343,7 @@ class _BookEditPageState extends State<BookEditPage> {
       children: [
         _buildFormSection(
           title: 'Fetch metadata',
-          padding: const EdgeInsets.fromLTRB(Spacing.md, 0, Spacing.md, Spacing.md),
+          topPadding: 0,
           children: [_buildMetadataSection(context, provider)],
         ),
         ..._buildFormSections(context, provider, skipMetadata: true),
@@ -496,10 +487,10 @@ class _BookEditPageState extends State<BookEditPage> {
   Widget _buildFormSection({
     required String title,
     required List<Widget> children,
-    EdgeInsetsGeometry padding = const EdgeInsets.fromLTRB(Spacing.md, Spacing.xs, Spacing.md, Spacing.md),
+    double topPadding = Spacing.xs,
   }) {
     return Padding(
-      padding: padding.add(const EdgeInsets.only(bottom: Spacing.xs)),
+      padding: EdgeInsets.only(top: topPadding, bottom: Spacing.md + Spacing.xs),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
