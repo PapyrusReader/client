@@ -26,7 +26,7 @@ void main() {
       try {
         await library.saveView(name);
         return true;
-      } catch (_) {
+      } on StateError {
         return false;
       }
     }

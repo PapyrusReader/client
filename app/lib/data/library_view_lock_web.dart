@@ -9,5 +9,13 @@ Future<void> withLibraryViewLock(String key, Future<void> Function() write) asyn
     return write();
   }
 
-  await locks.request(key, ((web.Lock _) => write().toJS).toJS).toDart;
+  // Keep the original Dart error and stack when the browser releases the lock.
+  late Future<void> result;
+  JSPromise run(web.Lock _) {
+    result = write();
+    return result.catchError((Object _) {}).toJS;
+  }
+
+  await locks.request(key, run.toJS).toDart;
+  await result;
 }
