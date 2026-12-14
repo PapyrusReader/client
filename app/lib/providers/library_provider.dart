@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/data/library_view_store.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/collection_grid_size.dart';
 import 'package:papyrus/models/library_filters.dart';
+import 'package:papyrus/models/library_view.dart';
 import 'package:papyrus/providers/collection_grid_density.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/providers/enums/library_sort_option.dart';
@@ -17,6 +21,17 @@ class LibraryProvider extends ChangeNotifier implements CollectionViewControls {
   final LibraryProvider? _favoriteDelegate;
   final DataStore? _dataStore;
   final bool _ownsGridDensity;
+  final LibraryViewStore? _viewStore;
+  final double _initialCoverWidth;
+  String? _viewScope;
+  String? _activeViewName;
+  Map<String, LibraryView> _savedViews = {};
+  bool _restoringView = false;
+  int _revision = 0;
+
+  String? get viewScope => _viewScope;
+  String? get activeViewName => _activeViewName;
+  Iterable<String> get savedViewNames => _savedViews.keys;
 
   @override
   final CollectionGridDensity gridDensity;
@@ -27,18 +42,24 @@ class LibraryProvider extends ChangeNotifier implements CollectionViewControls {
     LibraryProvider? favoriteDelegate,
     DataStore? dataStore,
     PreferencesProvider? preferences,
+    LibraryViewStore? viewStore,
     this.selectionOnly = false,
   }) : _favoriteDelegate = favoriteDelegate,
        _dataStore = dataStore,
+       _viewStore = viewStore,
+       _initialCoverWidth = preferences?.gridItemWidth(CollectionGridSection.books) ?? CollectionGridSize.defaultWidth,
        _ownsGridDensity = preferences != null || favoriteDelegate == null,
        gridDensity = preferences == null && favoriteDelegate != null
            ? favoriteDelegate.gridDensity
-           : CollectionGridDensity(section: CollectionGridSection.books, preferences: preferences) {
+           : CollectionGridDensity(
+               section: CollectionGridSection.books,
+               preferences: viewStore == null ? preferences : null,
+             ) {
     _favoriteDelegate?.addListener(_onFavoriteDelegateChanged);
     _dataStore?.addListener(_onFavoriteDelegateChanged);
 
     if (_ownsGridDensity) {
-      gridDensity.addListener(notifyListeners);
+      gridDensity.addListener(_viewChanged);
     }
   }
 
@@ -92,6 +113,163 @@ class LibraryProvider extends ChangeNotifier implements CollectionViewControls {
 
   FavoriteFilter get favoriteFilter => _filters.favoriteFilter;
 
+  void setViewScope(String? scope) {
+    if (_viewScope == scope) {
+      return;
+    }
+
+    _revision++;
+    _viewScope = scope;
+    final session = scope == null ? null : _viewStore?.read(scope);
+    _searchQuery = '';
+    _selectedBookIds.clear();
+    _isSelectionMode = false;
+    _restoreSession(session);
+    notifyListeners();
+  }
+
+  void _restoreSession(LibraryViewSession? session) {
+    _savedViews = session?.saved ?? {};
+    _activeViewName = session?.activeName;
+    _restoreView(
+      session?.current ??
+          LibraryView(
+            filters: LibraryFilters(),
+            sort: defaultSortOption,
+            mode: LibraryViewMode.grid,
+            coverWidth: _initialCoverWidth,
+          ),
+    );
+  }
+
+  LibraryView _captureView() => LibraryView(
+    filters: _filters,
+    sort: _sortOption,
+    mode: _viewMode,
+    coverWidth: gridDensity.width,
+  );
+
+  void _restoreView(LibraryView view) {
+    _filters = view.filters;
+    _sortOption = view.sort;
+    _viewMode = view.mode;
+    _restoringView = true;
+    gridDensity.width = view.coverWidth;
+    _restoringView = false;
+  }
+
+  void _viewChanged() {
+    if (_restoringView) {
+      return;
+    }
+
+    _activeViewName = null;
+    unawaited(
+      _persistView().catchError((Object error, StackTrace stack) {
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: error, stack: stack, library: 'Books view preferences'),
+        );
+      }),
+    );
+    notifyListeners();
+  }
+
+  Future<void> _persistView({MapEntry<String, LibraryView>? saved, MapEntry<String, LibraryView>? previous}) async {
+    _revision++;
+    final scope = _viewScope;
+
+    if (scope != null) {
+      await _viewStore?.write(
+        scope,
+        current: _captureView(),
+        activeName: _activeViewName,
+        saved: saved,
+        previous: previous,
+      );
+    }
+  }
+
+  bool nameAvailable(String name, {String? except}) =>
+      name.trim().isNotEmpty &&
+      !_savedViews.keys.any((key) => key != except && key.toLowerCase() == name.trim().toLowerCase());
+
+  Future<void> saveView(String name) {
+    name = name.trim();
+
+    if (!nameAvailable(name) || _viewScope == null) {
+      throw StateError('Choose an available view name.');
+    }
+
+    return _saveCurrentAs(name);
+  }
+
+  Future<void> updateView(String name) {
+    if (!_savedViews.containsKey(name)) {
+      throw StateError('This view no longer exists.');
+    }
+
+    return _saveCurrentAs(name);
+  }
+
+  Future<void> _saveCurrentAs(String name) {
+    final oldView = _savedViews[name];
+    final view = _captureView();
+    _savedViews[name] = view;
+    _activeViewName = name;
+    return _saveAndNotify(saved: MapEntry(name, view), previous: oldView == null ? null : MapEntry(name, oldView));
+  }
+
+  Future<void> selectView(String name) {
+    _restoreView(_savedViews[name]!);
+    _activeViewName = name;
+    return _saveAndNotify();
+  }
+
+  Future<void> renameView(String name, String newName) {
+    newName = newName.trim();
+
+    if (!nameAvailable(newName, except: name)) {
+      throw StateError('Choose an available view name.');
+    }
+
+    final view = _savedViews.remove(name)!;
+    _savedViews[newName] = view;
+
+    if (_activeViewName == name) {
+      _activeViewName = newName;
+    }
+
+    return _saveAndNotify(saved: MapEntry(newName, view), previous: MapEntry(name, view));
+  }
+
+  Future<void> deleteView(String name) {
+    final view = _savedViews.remove(name)!;
+
+    if (_activeViewName == name) {
+      _activeViewName = null;
+    }
+
+    return _saveAndNotify(previous: MapEntry(name, view));
+  }
+
+  Future<void> _saveAndNotify({MapEntry<String, LibraryView>? saved, MapEntry<String, LibraryView>? previous}) async {
+    final scope = _viewScope!;
+    final write = _persistView(saved: saved, previous: previous);
+    final revision = _revision;
+    notifyListeners();
+
+    try {
+      await write;
+    } catch (_) {
+      if (_revision == revision) {
+        _restoreSession(_viewStore?.read(scope));
+        notifyListeners();
+      }
+
+      rethrow;
+    }
+  }
+
   @override
   void setViewMode(LibraryViewMode mode) {
     if (_viewMode == mode) {
@@ -99,7 +277,7 @@ class LibraryProvider extends ChangeNotifier implements CollectionViewControls {
     }
 
     _viewMode = mode;
-    notifyListeners();
+    _viewChanged();
   }
 
   void setSortOption(LibrarySortOption option) {
@@ -108,7 +286,7 @@ class LibraryProvider extends ChangeNotifier implements CollectionViewControls {
     }
 
     _sortOption = option;
-    notifyListeners();
+    _viewChanged();
   }
 
   void setStatusFilters(Set<LibraryReadingStatus> statuses) {
@@ -145,24 +323,28 @@ class LibraryProvider extends ChangeNotifier implements CollectionViewControls {
     }
 
     _filters = filters;
-    notifyListeners();
+    _viewChanged();
   }
 
   void clearFilters() {
     applyFilters(LibraryFilters());
   }
 
-  void resetQuickFilters() {
-    final hasChanges = !_filters.isEmpty || _sortOption != defaultSortOption || _viewMode != LibraryViewMode.grid;
+  bool get canResetQuickFilters =>
+      _activeViewName != null ||
+      !_filters.isEmpty ||
+      _sortOption != defaultSortOption ||
+      _viewMode != LibraryViewMode.grid;
 
-    if (!hasChanges) {
+  void resetQuickFilters() {
+    if (!canResetQuickFilters) {
       return;
     }
 
     _filters = LibraryFilters();
     _sortOption = defaultSortOption;
     _viewMode = LibraryViewMode.grid;
-    notifyListeners();
+    _viewChanged();
   }
 
   List<Book> filterBooks(
@@ -482,6 +664,7 @@ class LibraryProvider extends ChangeNotifier implements CollectionViewControls {
 
   @override
   void dispose() {
+    _revision++;
     gridAvailableWidth.dispose();
     _favoriteDelegate?.removeListener(_onFavoriteDelegateChanged);
     _dataStore?.removeListener(_onFavoriteDelegateChanged);

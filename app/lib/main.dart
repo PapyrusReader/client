@@ -20,6 +20,7 @@ import 'package:papyrus/auth/auth_repository.dart';
 import 'package:papyrus/auth/papyrus_api_config.dart';
 import 'package:papyrus/auth/token_store.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/data/library_view_store.dart';
 import 'package:papyrus/media/cover_upload_persistence.dart';
 import 'package:papyrus/media/media_cache_service.dart';
 import 'package:papyrus/media/media_models.dart';
@@ -220,6 +221,8 @@ class _PapyrusState extends State<Papyrus> {
   late final AcquisitionAvailabilityProvider _acquisitionAvailabilityProvider;
   late final AcquisitionDownloadsComposition _acquisitionDownloadsComposition;
   late final PreferencesProvider _preferencesProvider;
+  late final LibraryViewStore _libraryViewStore;
+  late final LibraryProvider _libraryProvider;
   late final UpdateController _updateController;
   late final SyncSettingsProvider _syncSettingsProvider;
   late final MediaUploadQueue _mediaUploadQueue;
@@ -261,6 +264,12 @@ class _PapyrusState extends State<Papyrus> {
 
     _dataStore = DataStore();
     _preferencesProvider = PreferencesProvider(widget.prefs);
+    _libraryViewStore = LibraryViewStore(widget.prefs);
+    _libraryProvider = LibraryProvider(
+      dataStore: _dataStore,
+      preferences: _preferencesProvider,
+      viewStore: _libraryViewStore,
+    );
     _updateController = UpdateController(preferences: widget.prefs)..start();
     _mediaUploadQueue = widget._uploads ?? MediaUploadQueue(widget.prefs, onWorkAvailable: _processMediaUploads);
     _bookImportService = widget._importer ?? BookImportService();
@@ -371,6 +380,7 @@ class _PapyrusState extends State<Papyrus> {
     _acquisitionAvailabilityProvider.dispose();
     _authProvider.dispose();
     _syncSettingsProvider.dispose();
+    _libraryProvider.dispose();
     _preferencesProvider.dispose();
     _updateController.dispose();
     super.dispose();
@@ -409,7 +419,7 @@ class _PapyrusState extends State<Papyrus> {
 
   void _syncPowerSyncAuthState() {
     _watchedFolders.invalidate();
-    _updateOpdsScope();
+    _updateLibraryScope();
 
     if (_authStateOperation != null) {
       _authStateUpdateQueued = true;
@@ -521,7 +531,7 @@ class _PapyrusState extends State<Papyrus> {
     final nextConfig = _syncSettingsProvider.activeApiConfig;
 
     if (nextProfileKey != _activeProfileKey) {
-      _opdsCatalogs.setScope(null);
+      _updateLibraryScope();
     }
 
     _profileSwitchQueue.request(nextProfileKey, () => _switchActiveSyncProfile(nextProfileKey, nextConfig));
@@ -551,25 +561,24 @@ class _PapyrusState extends State<Papyrus> {
     }
   }
 
-  void _updateOpdsScope() {
-    if (_switchingSyncProfile ||
-        _activeProfileKey != _syncSettingsProvider.activeProfileKey ||
-        _authProvider.isBootstrapping) {
-      _opdsCatalogs.setScope(null);
-    } else if (_authProvider.isOfflineMode) {
-      if (_opdsCatalogs.scope != MediaStorageScope.localGuest.persistenceKey) {
-        _opdsCatalogs.setScope(null);
-      }
-    } else if (_authProvider.isSignedIn && _authProvider.user != null) {
-      final expected = MediaStorageScope(
-        profileKey: _activeProfileKey,
-        userId: _authProvider.user!.userId,
-      ).persistenceKey;
+  void _updateLibraryScope() {
+    String? scope;
+    final user = _authProvider.user;
 
-      if (_opdsCatalogs.scope != expected) {
-        _opdsCatalogs.setScope(null);
+    if (!_switchingSyncProfile &&
+        _activeProfileKey == _syncSettingsProvider.activeProfileKey &&
+        !_authProvider.isBootstrapping) {
+      if (_authProvider.isOfflineMode) {
+        scope = MediaStorageScope.localGuest.persistenceKey;
+      } else if (user != null) {
+        scope = MediaStorageScope(profileKey: _activeProfileKey, userId: user.userId).persistenceKey;
       }
-    } else {
+    }
+
+    _libraryProvider.setViewScope(_authProvider.isDeletingGuestAccount ? null : scope);
+
+    // Catalogs become available once the matching database is active.
+    if (_opdsCatalogs.scope != scope || _authProvider.hasOfflineAccount) {
       _opdsCatalogs.setScope(null);
     }
   }
@@ -700,6 +709,7 @@ class _PapyrusState extends State<Papyrus> {
             library: _powerSyncService,
             files: _bookImportService,
             catalogs: _opdsCatalogs,
+            views: _libraryViewStore,
             downloads: _opdsDownloads,
             folders: _watchedFolders,
           ),
@@ -715,9 +725,7 @@ class _PapyrusState extends State<Papyrus> {
         ChangeNotifierProvider.value(value: _acquisitionAvailabilityProvider),
         _acquisitionDownloadsComposition.providerRegistration(),
         ChangeNotifierProvider(create: (_) => SidebarProvider()),
-        ChangeNotifierProvider(
-          create: (_) => LibraryProvider(dataStore: _dataStore, preferences: _preferencesProvider),
-        ),
+        ChangeNotifierProvider.value(value: _libraryProvider),
         ChangeNotifierProvider.value(value: _preferencesProvider),
         ChangeNotifierProvider.value(value: _updateController),
       ],

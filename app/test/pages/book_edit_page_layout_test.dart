@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:papyrus/pages/book_details_page.dart';
 import 'package:papyrus/pages/book_edit_page.dart';
 import 'package:papyrus/providers/book_edit_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
@@ -70,6 +72,75 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Open editor'), findsOneWidget);
     expect(store.getBook('guide')?.title, 'Guide');
+  });
+
+  testWidgets('resizing the editor with the Edit tooltip open returns to usable book details', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1300, 922);
+    addTearDown(tester.view.reset);
+    final store = createTestDataStore(
+      books: [buildTestBook(id: 'guide', title: 'Guide')],
+    );
+    final router = GoRouter(
+      initialLocation: '/library/details/guide',
+      routes: [
+        ShellRoute(
+          builder: (context, _, child) => Padding(
+            padding: EdgeInsets.only(left: MediaQuery.sizeOf(context).width >= Breakpoints.desktopSmall ? 280 : 0),
+            child: Material(child: child),
+          ),
+          routes: [
+            GoRoute(
+              path: '/library',
+              builder: (_, _) => const SizedBox.shrink(),
+              routes: [
+                GoRoute(
+                  path: 'details/:bookId',
+                  name: 'BOOK_DETAILS',
+                  pageBuilder: (context, state) => NoTransitionPage(
+                    key: state.pageKey,
+                    child: BookDetailsPage(id: state.pathParameters['bookId']),
+                  ),
+                ),
+                bookEditRoute(canStay: (_) => true),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    addTearDown(store.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final edit = find.byTooltip('Edit book');
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    await mouse.moveTo(tester.getCenter(edit));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit book', findRichText: true), findsOneWidget);
+    await mouse.down(tester.getCenter(edit));
+    await mouse.up();
+    await tester.pumpAndSettle();
+    for (final width in [1217.0, 972.0, 790.0, 940.0, 1300.0]) {
+      tester.view.physicalSize = Size(width, 922);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    }
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Book details'), findsOneWidget);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    expect(find.text('Basic information'), findsOneWidget);
+    await mouse.removePointer();
   });
 
   group('BookEditPage layout', () {
@@ -194,7 +265,7 @@ void main() {
       final coverPreview = find.descendant(of: find.byType(CoverImagePicker), matching: find.byType(AspectRatio));
       expect(metadataHeading.dy, greaterThan(cover.dy));
       expect(formHeading.dy, greaterThan(metadataHeading.dy));
-      expect(tester.getTopLeft(coverPreview).dx, Spacing.lg);
+      expect(tester.getTopLeft(coverPreview).dx, metadataHeading.dx);
       expect(metadataHeading.dx, formHeading.dx);
       expect(tester.getSize(find.byType(AspectRatio).first).width, 240);
       expect(tester.takeException(), isNull);

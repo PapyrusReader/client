@@ -131,11 +131,13 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
           unawaited(storageStatusController?.ensureDeviceStatus(book));
           final readingActionState = _readingActionState(storageStatusController, book);
 
-          if (isDesktop) {
-            return _buildDesktopLayout(context, provider, readingActionState);
-          }
-
-          return _buildMobileLayout(context, provider, readingActionState);
+          // A covered details route stays mounted while its editor can change the viewport size.
+          return TooltipVisibility(
+            visible: (ModalRoute.isCurrentOf(context) ?? true) && TooltipVisibility.of(context),
+            child: isDesktop
+                ? _buildDesktopLayout(context, provider, readingActionState)
+                : _buildMobileLayout(context, provider, readingActionState),
+          );
         },
       ),
     );

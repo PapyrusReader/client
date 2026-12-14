@@ -302,6 +302,7 @@ class _LibraryPageState extends State<LibraryPage> {
                 children: [
                   if (widget.isShelfView) const SizedBox(height: Spacing.sm),
                   LibraryFilterChips(
+                    key: ValueKey(libraryProvider.viewScope),
                     filterOptions: filterOptions,
                     showDownloading: !widget.isShelfView && localItems.hasDownloadingItems,
                     isDownloadingSelected: showDownloadingOnly,
@@ -557,6 +558,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Widget _buildSearchBar(LibraryProvider libraryProvider) {
     return LibrarySearchBar(
+      key: ValueKey(libraryProvider.viewScope),
       initialQuery: libraryProvider.searchQuery,
       activeFilterCount: libraryProvider.activeFilterCount,
       onFilterTap: _showAdvancedFilters,
@@ -578,6 +580,7 @@ class _LibraryPageState extends State<LibraryPage> {
     final folders = context.read<WatchedFolders?>();
     final scope = folders?.scope;
 
+    final viewScope = libraryProvider.viewScope;
     final filters = await LibraryAdvancedFilterSheet.show(
       context,
       libraryProvider: libraryProvider,
@@ -590,7 +593,7 @@ class _LibraryPageState extends State<LibraryPage> {
       folderBookIds: _folderBookIds(),
     );
 
-    if (filters != null && mounted && scope == folders?.scope) {
+    if (filters != null && mounted && scope == folders?.scope && viewScope == libraryProvider.viewScope) {
       libraryProvider.applyFilters(filters);
     }
   }
@@ -919,6 +922,7 @@ class _LibraryPageState extends State<LibraryPage> {
                   children: [
                     SizedBox(height: Spacing.sm),
                     LibraryFilterChips(
+                      key: ValueKey(libraryProvider.viewScope),
                       horizontalPadding: Spacing.lg,
                       filterOptions: filterOptions,
                       showDownloading: !widget.isShelfView && localItems.hasDownloadingItems,
