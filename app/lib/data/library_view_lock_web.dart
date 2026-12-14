@@ -10,12 +10,17 @@ Future<void> withLibraryViewLock(String key, Future<void> Function() write) asyn
   }
 
   // Keep the original Dart error and stack when the browser releases the lock.
-  late Future<void> result;
-  JSPromise run(web.Lock _) {
-    result = write();
-    return result.catchError((Object _) {}).toJS;
+  (Object, StackTrace)? failure;
+  Future<void> run() async {
+    try {
+      await write();
+    } catch (error, stack) {
+      failure = (error, stack);
+    }
   }
 
-  await locks.request(key, run.toJS).toDart;
-  await result;
+  await locks.request(key, ((web.Lock _) => run().toJS).toJS).toDart;
+  if (failure case (final error, final stack)?) {
+    Error.throwWithStackTrace(error, stack);
+  }
 }
