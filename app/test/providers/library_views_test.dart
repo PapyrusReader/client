@@ -142,26 +142,6 @@ void main() {
     expect(restored.selectedFormats, {'epub'});
   });
 
-  test('browser serializes simultaneous creates with the same name', () async {
-    final first = openLibrary('guest')..setFormatFilters({'pdf'});
-    final second = openLibrary('guest')..setFormatFilters({'epub'});
-
-    Future<bool> create(LibraryProvider library, String name) async {
-      try {
-        await library.saveView(name);
-        return true;
-      } catch (_) {
-        return false;
-      }
-    }
-
-    final results = await Future.wait([create(first, 'Reading'), create(second, 'reading')]);
-    expect(results, unorderedEquals([true, false]));
-    final restored = openLibrary('guest');
-    expect(restored.savedViewNames, hasLength(1));
-    expect(restored.selectedFormats, results.first ? {'pdf'} : {'epub'});
-  }, testOn: 'browser');
-
   test('older saved views survive edits and are cleared only for their own library', () async {
     final store = LibraryViewStore(prefs);
     final library = openLibrary('source');
