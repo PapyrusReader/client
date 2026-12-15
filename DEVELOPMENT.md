@@ -1,38 +1,69 @@
 # Local development
 
-Run these commands from the repository root. Start with the component you want
-to change. The Flutter app can run in guest mode with no server account.
-
 ## Run the app
 
-Install Git, Python 3 and FVM (for example, `dart pub global activate fvm`).
-Use a Chrome installation for the web target below. The project wrappers use
-the Flutter version in [.fvmrc](.fvmrc).
+You can run Papyrus in Chrome without starting a server. To test sign-in or
+sync, also follow the [server setup](server/README.md#local-setup).
+
+### 1. Get the code
+
+Install Git, Python 3, Google Chrome and [Flutter Version Management (FVM)](https://fvm.app/documentation/getting-started/installation).
+In a POSIX shell such as Bash or Zsh, clone the development branch. If you
+already have a checkout, open a terminal at its root and go to step 2.
+
+```sh
+git clone --branch development https://github.com/PapyrusReader/client.git
+cd client
+```
+
+### 2. Set up the app
+
+From the repository root, install the pinned Flutter SDK and the app's
+dependencies, then copy the example settings to a local file.
 
 ```sh
 tools/papyrus sdk
 tools/papyrus deps client
 cp -n app/.dart_defines.example app/.dart_defines
+```
+
+### 3. Start Papyrus in Chrome
+
+```sh
 tools/papyrus run client
 ```
 
-Open the URL printed by Flutter and enter the guest library. The local web host
-is `papyrus.localhost:3000`. If it does not resolve, add `127.0.0.1 papyrus.localhost`
-and `::1 papyrus.localhost` to your hosts file. For another target, run
-`../tools/flutter devices` from `app/`, then `../tools/flutter run -d DEVICE_ID --dart-define-from-file=.dart_defines`.
-Shell examples use a POSIX shell.
+Chrome opens `http://papyrus.localhost:3000`. On the welcome screen, select
+**Continue offline** to open your library. Press `q` in the terminal to
+stop the app. Next time, run just this step.
 
-The web app ships a compiled PowerSync database worker. After updating PowerSync
-or its SQLite dependencies, rebuild the worker against the app's lockfile from
-`app/`:
+If Flutter reports that it cannot resolve `papyrus.localhost`, add these entries
+to your system's hosts file and run the start command again.
+
+```text
+127.0.0.1 papyrus.localhost
+::1 papyrus.localhost
+```
+
+### Run on a phone or desktop
+
+After step 2, list the devices Flutter can use. Run these commands from the
+repository root.
 
 ```sh
-../tools/dart compile js --packages=.dart_tool/package_config.json -O4 --no-source-maps \
-  -o .dart_tool/powersync_db.worker.js package:powersync/web_worker.dart
-cp .dart_tool/powersync_db.worker.js web/powersync_db.worker.js
+cd app
+../tools/flutter devices
+```
+
+From the same terminal, replace `DEVICE_ID` with an ID from the list.
+
+```sh
+../tools/flutter run -d DEVICE_ID --dart-define-from-file=.dart_defines
 ```
 
 ## Work on a component
+
+Run the component commands from the repository root.
 
 | Component | Setup and checks |
 | --- | --- |
@@ -46,6 +77,18 @@ Server tests truncate data and migration tests rebuild tables. Use a separate lo
 test database named `*_test` or `test_*`. The CLI validates the target and
 serializes runs. Run direct pytest commands one at a time against that database.
 Provider-backed auth tests require separate credentials and are opt-in.
+
+### Rebuild the web database worker
+
+The web app includes a compiled PowerSync worker. Rebuild it after updating
+PowerSync or its SQLite dependencies. From the repository root, run
+
+```sh
+cd app
+../tools/dart compile js --packages=.dart_tool/package_config.json -O4 --no-source-maps \
+  -o .dart_tool/powersync_db.worker.js package:powersync/web_worker.dart
+cp .dart_tool/powersync_db.worker.js web/powersync_db.worker.js
+```
 
 ## Other entry points
 
