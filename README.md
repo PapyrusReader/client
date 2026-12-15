@@ -31,12 +31,3 @@ progress across devices or use the app entirely offline.
 
 Start with the [contributor guide](CONTRIBUTING.md) to choose an issue, or
 [run the app locally](DEVELOPMENT.md#run-the-app) to explore the code.
-
-| Directory | What lives there |
-| --- | --- |
-| [app](app/) | Flutter client for Android, iOS, macOS, Linux, Windows and web |
-| [reader](reader/) | Flutter reading engine and example app |
-| [server](server/) | FastAPI, PostgreSQL and PowerSync |
-| [docs](docs/) | User manual, specifications and API reference |
-| [observability](observability/) | Production HTTPS routing, metrics, logs and alerts |
-| [tools](tools/) | Development, CI and release commands |
