@@ -15,12 +15,13 @@
 
 ---
 
-Papyrus is an offline-first library for physical and digital books. Read DRM-free
+Papyrus is an offline-first application for reading and organizing books. Read
 EPUB, PDF, MOBI, AZW3, TXT, CBZ and CBR files, organize shelves, browse OPDS
-catalogs, and keep notes, goals and reading progress. You can use a guest library
-on one device, sync across devices, or host your own server.
+catalogs, keep notes, track goals and reading progress. Sync your books and 
+progress across devices or use the app entirely offline.
 
-[Open the web app](https://app.papyrus-reader.com/) · [Download Papyrus](https://papyrus-reader.com/#downloads) · [User manual](https://docs.papyrus-reader.com/manual/index.html)
+[Open the web app](https://app.papyrus-reader.com/) /
+[Download Papyrus](https://papyrus-reader.com/#downloads)
 
 <div align="center">
   <img src="/public/img/library.png" alt="Papyrus library view" />
@@ -30,8 +31,6 @@ on one device, sync across devices, or host your own server.
 
 Start with the [contributor guide](CONTRIBUTING.md) to choose an issue, or
 [run the app locally](DEVELOPMENT.md#run-the-app) to explore the code.
-The app, reader and server share this repository, so a change that crosses
-those components can be reviewed in one pull request.
 
 | Directory | What lives there |
 | --- | --- |
@@ -41,5 +40,3 @@ those components can be reviewed in one pull request.
 | [docs](docs/) | User manual, specifications and API reference |
 | [observability](observability/) | Production HTTPS routing, metrics, logs and alerts |
 | [tools](tools/) | Development, CI and release commands |
-
-The [public website](https://github.com/PapyrusReader/website) has its own repository and release cycle.
