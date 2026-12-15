@@ -1,25 +1,36 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/widgets.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
 
-import '../../domain/reader_capabilities.dart';
 import '../../domain/reader_activity.dart';
+import '../../domain/reader_capabilities.dart';
 import '../../domain/reader_document.dart';
 import '../../domain/reader_exception.dart';
 import '../../domain/reader_locator.dart';
 import '../../domain/reader_preferences.dart';
+import '../../domain/reader_selection.dart';
 import '../../domain/reader_snapshot.dart';
 import '../../domain/reader_toc_entry.dart';
 import '../../domain/reader_types.dart';
+import '../../presentation/reader_highlight_interaction.dart';
+import '../../presentation/reader_interaction_scope.dart';
+import '../../presentation/reader_loading.dart';
+import '../../presentation/reader_page_wheel.dart';
+import '../../presentation/reader_swipe_tracker.dart';
+import '../../presentation/reader_text_toolbar.dart';
 import '../reader_engine.dart';
 import 'epub_content_renderer.dart';
+import 'epub_page_layout.dart';
 import 'epub_paginator.dart';
 import 'epub_progress_index.dart';
 import 'epub_rich_layout.dart';
-import 'epub_viewport.dart';
 import 'worker/epub_worker.dart';
+
+part 'epub_viewport.dart';
+part 'epub_pager.dart';
 
 typedef EpubWorkerFactory = Future<EpubWorker> Function();
 
@@ -39,7 +50,8 @@ final class EpubReaderEngine extends ReaderEngine {
   ReaderDocument? _document;
   ReaderPreferences _preferences = const ReaderPreferences();
   EpubReaderLocator? _locator;
-  String _currentChapterHtml = '';
+  Map<String, Object?>? _currentChapter;
+  VoidCallback? _cancelTurns;
   List<ReaderTocEntry> _toc = const [];
   List<EpubContentBlock> _blocks = const [];
   Map<String, int> _anchors = const {};
@@ -74,7 +86,7 @@ final class EpubReaderEngine extends ReaderEngine {
   /// The engine handles boundaries when no paginated viewport is mounted.
   Future<bool> Function(int direction, {required bool animate})? moveViewport;
 
-  String get currentChapterHtml => _currentChapterHtml;
+  String get currentChapterHtml => _currentChapter?['html'] as String? ?? '';
   List<EpubContentBlock> get blocks => _blocks;
   int get restorationRevision => _restorationRevision;
   int get contentRevision => _contentRevision;
@@ -116,6 +128,7 @@ final class EpubReaderEngine extends ReaderEngine {
       );
     }
     cancelPendingSeek();
+    _cancelTurns?.call();
     final generation = ++_navigationGeneration;
     EpubWorker? candidate;
     try {
@@ -214,11 +227,15 @@ final class EpubReaderEngine extends ReaderEngine {
     );
   }
 
-  void _setChapter(Map<String, Object?> chapter, EpubReaderLocator target) {
+  void _setChapter(
+    Map<String, Object?> chapter,
+    EpubReaderLocator target, {
+    bool restore = true,
+  }) {
     _coverage = const [];
     _viewportReady = false;
     _atEnd = false;
-    _currentChapterHtml = chapter['html'] as String;
+    _currentChapter = chapter;
     _blocks = EpubContentBlocks(chapter['blocks'] as List);
     _anchors = (chapter['anchors'] as Map).cast<String, int>();
     _contentLength = chapter['length'] as int;
@@ -236,7 +253,7 @@ final class EpubReaderEngine extends ReaderEngine {
     _paginator.clear();
     _contentRevision++;
     _pageCount = 0;
-    _restorationRevision++;
+    if (restore) _restorationRevision++;
   }
 
   ReaderTocEntry _resolveTocEntry(ReaderTocEntry entry, int spineIndex) {
@@ -285,6 +302,7 @@ final class EpubReaderEngine extends ReaderEngine {
         'The locator is not valid for the current EPUB.',
       );
     }
+    _cancelTurns?.call();
     final generation = ++_navigationGeneration;
     if (locator.spineIndex == _locator?.spineIndex) {
       final offset = locator.anchor == null
@@ -390,6 +408,13 @@ final class EpubReaderEngine extends ReaderEngine {
   Future<void> goPrevious() => turnPage(-1);
 
   Future<void> turnPage(int direction, {bool animate = true}) {
+    // Mounted pagers serialize commands and pointer turns together. Keeping a
+    // second queue here would replay old commands after a seek or reflow.
+    if (moveViewport != null &&
+        _preferences.layoutMode == ReaderLayoutMode.paginated) {
+      return _move(direction, animate: animate);
+    }
+
     final turn = _turnQueue.then((_) => _move(direction, animate: animate));
     _turnQueue = turn.catchError((Object _) {});
     return turn;
@@ -596,6 +621,7 @@ final class EpubReaderEngine extends ReaderEngine {
         _preferences;
     _preferences = preferences;
     if (geometryChanged) {
+      _cancelTurns?.call();
       _coverage = const [];
       _viewportReady = false;
       _atEnd = false;
@@ -637,13 +663,16 @@ final class EpubReaderEngine extends ReaderEngine {
         'The EPUB viewport is not ready.',
       );
     }
-    return EpubViewport(engine: this);
+    return _EpubViewport(engine: this);
   }
 
   @override
   void dispose() {
     if (_disposed) return;
     cancelPendingSeek();
+    _cancelTurns?.call();
+    _cancelTurns = null;
+    _currentChapter = null;
     _disposed = true;
     _navigationGeneration++;
     _openingWorker?.dispose();

@@ -17,6 +17,7 @@ void main() {
     addTearDown(tester.view.reset);
     final engine = testEpubEngine();
     ReaderSelection? saved;
+    var selections = 0;
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData(platform: TargetPlatform.android),
@@ -37,7 +38,10 @@ void main() {
               factory: () => engine,
             ),
           ]),
+          onSelectionStarted: () => selections++,
           onAnnotate: (selection) => saved = selection,
+          onDefine: (_) {},
+          onTranslate: (_) {},
         ),
       ),
     );
@@ -67,6 +71,17 @@ void main() {
     await tester.longPressAt(paragraph.localToGlobal(target.toRect().center));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    expect(selections, 1);
+    for (final label in ['Annotate', 'Define', 'Translate']) {
+      expect(find.text(label).hitTestable(), findsOneWidget);
+    }
+    expect(find.text('Copy'), findsNothing);
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy').hitTestable(), findsOneWidget);
+    expect(find.text('Select all').hitTestable(), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Annotate'));
     await tester.pumpAndSettle();
     expect(saved?.text, 'Paragraph');

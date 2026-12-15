@@ -20,6 +20,9 @@ The Flutter package is `app/`, not the repository root. Commands below run from
 ## Implementation
 
 Follow the [coding style](../CODING_STYLE.md) for Dart formatting, naming and layout.
+For Settings sections and nested pages, follow the [Settings layout and component
+guide](SETTINGS.md). Use Appearance as the alignment reference and let
+`ProfilePage` own page spacing and navigation.
 
 ### Behavior and integration
 

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,66 @@ import 'package:pdfrx/pdfrx.dart';
 import '../../domain/reader_selection.dart';
 import '../../presentation/reader_interaction_scope.dart';
 import '../../presentation/reader_text_toolbar.dart';
+
+typedef PdfSelectionAction =
+    Future<void> Function(
+      PdfTextSelectionDelegate selection,
+      ValueChanged<ReaderSelection> action,
+    );
+
+Widget buildPdfSelectionToolbar({
+  required Rect bounds,
+  required PdfTextSelectionDelegate selection,
+  required ReaderInteractionScope? interactions,
+  required VoidCallback dismiss,
+  required PdfSelectionAction saveSelection,
+}) {
+  final selected = selection.hasSelectedText && selection.isCopyAllowed;
+
+  return ReaderTextToolbar.selection(
+    bounds: bounds,
+    interactions: selected ? interactions : null,
+    invoke: (action) {
+      dismiss();
+      unawaited(saveSelection(selection, action));
+    },
+    standardActions: [
+      if (selected)
+        ContextMenuButtonItem(
+          type: ContextMenuButtonType.copy,
+          onPressed: () async {
+            dismiss();
+            await selection.copyTextSelection();
+            await selection.clearTextSelection();
+          },
+        ),
+      if (selected &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android)
+        ContextMenuButtonItem(
+          type: ContextMenuButtonType.share,
+          onPressed: () async {
+            dismiss();
+            final text = await selection.getSelectedText();
+            if (text.isEmpty || !selection.isCopyAllowed) return;
+            await SystemChannels.platform.invokeMethod<void>(
+              'Share.invoke',
+              text,
+            );
+            await selection.clearTextSelection();
+          },
+        ),
+      if (!selection.isSelectingAllText)
+        ContextMenuButtonItem(
+          type: ContextMenuButtonType.selectAll,
+          onPressed: () {
+            dismiss();
+            unawaited(selection.selectAllText());
+          },
+        ),
+    ],
+  );
+}
 
 /// pdfrx only finalizes its automatic menu for selection handles, not mouse drags.
 final class PdfSelectionToolbar extends StatefulWidget {
@@ -19,11 +80,7 @@ final class PdfSelectionToolbar extends StatefulWidget {
   });
 
   final PdfViewerController controller;
-  final Future<void> Function(
-    PdfTextSelectionDelegate selection,
-    ValueChanged<ReaderSelection> action,
-  )
-  saveSelection;
+  final PdfSelectionAction saveSelection;
   final Widget child;
 
   @override
@@ -124,36 +181,6 @@ final class _PdfSelectionToolbarState extends State<PdfSelectionToolbar> {
     if (bounds == null) return;
 
     final interactions = ReaderInteractionScope.maybeOf(context);
-    final items = <ContextMenuButtonItem>[];
-
-    for (final (label, action) in [
-      ('Annotate', interactions?.onAnnotate),
-      ('Add note', interactions?.onNote),
-    ]) {
-      if (action != null) {
-        items.add(
-          ContextMenuButtonItem(
-            label: label,
-            onPressed: () {
-              _dismiss();
-              widget.saveSelection(selection, action);
-            },
-          ),
-        );
-      }
-    }
-
-    items.add(
-      ContextMenuButtonItem(
-        type: ContextMenuButtonType.copy,
-        onPressed: () async {
-          _dismiss();
-          await selection.copyTextSelection();
-          await selection.clearTextSelection();
-        },
-      ),
-    );
-
     final menuBounds = bounds;
     _menu.show(
       context: context,
@@ -166,7 +193,13 @@ final class _PdfSelectionToolbarState extends State<PdfSelectionToolbar> {
         },
         child: Focus(
           onKeyEvent: _onKeyEvent,
-          child: ReaderTextToolbar(bounds: menuBounds, items: items),
+          child: buildPdfSelectionToolbar(
+            bounds: menuBounds,
+            selection: selection,
+            interactions: interactions,
+            dismiss: _dismiss,
+            saveSelection: widget.saveSelection,
+          ),
         ),
       ),
     );

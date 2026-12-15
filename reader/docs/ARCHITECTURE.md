@@ -30,6 +30,19 @@ committed viewport. Foreground navigation and prefetch share pending work. A
 failed or stale preparation cannot overwrite the visible page or saved locator.
 Geometry changes invalidate layout and page totals; appearance-only changes do not.
 
+The paginated viewport retains the current spread and its immediate neighbors.
+While idle it prepares text layout and warms images for five spreads ahead
+and three behind. Near chapter boundaries, it retains the last spread of the
+previous chapter and the first spread of the next chapter as they become ready.
+The pager can mount each one as soon as the reader reaches that boundary.
+Each spread keeps its rich text and images as it moves between slots. Only the
+committed spread participates in selection and accessibility traversal. Touch,
+mouse and navigation commands share the same turn queue. When the destination
+is still loading, the source stays readable and a reverse swipe cancels the turn.
+On settlement the engine promotes the prepared chapter and publishes the new
+position together. A seek or geometry change invalidates pending turns. Counting
+and speculative measurement yield while pages are moving.
+
 Reading coverage is published only for committed viewports. EPUB page keys contain
 the spine index, page start and chapter content length. The end offset is excluded
 because background pagination can extend it over a paragraph separator. Scrolling
@@ -103,9 +116,8 @@ repaginate content. Page-tap toggles exclude selections, links and competing
 pointer gestures. Keyboard focus survives chapter replacement without stealing
 focus from an open panel. Reduced motion changes transitions, not layout.
 In paginated text formats, mouse drags starting in blank space, including the
-outer window margins, turn pages;
-drags starting on rendered text remain selection gestures. Mouse turns use the
-same page controller as touch and can interrupt an unfinished turn.
+outer window margins, turn pages. Drags starting on rendered text select it.
+Both touch and mouse gestures can interrupt an unfinished turn.
 Wheel input turns paginated text pages immediately: small nonzero deltas count
 as a turn, same-direction bursts are limited to one turn per 120 ms, and reversing
 direction responds immediately. Paginated PDFs, including converted comic archives,

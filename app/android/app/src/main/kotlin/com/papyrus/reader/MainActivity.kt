@@ -1,6 +1,7 @@
 package com.papyrus.reader
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
@@ -27,6 +28,14 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         appUpdates.configure(flutterEngine)
         TimerNotifications.configure(this, flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "papyrus/translation").setMethodCallHandler { call, result ->
+            if (call.method != "translate") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val text = call.arguments as? String
+            result.success(!text.isNullOrBlank() && translate(text))
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "papyrus/folders").setMethodCallHandler { call, result ->
             if (call.method == "pick") {
                 if (folderResult != null) {
@@ -93,6 +102,40 @@ class MainActivity : FlutterActivity() {
                     main.post { result.error(code, error.message ?: "Could not access this folder.", null) }
                 }
             }
+        }
+    }
+
+    private fun translate(text: String): Boolean {
+        fun launch(intent: Intent): Boolean = try {
+            startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+
+        if (android.os.Build.VERSION.SDK_INT >= 29 &&
+            launch(Intent(Intent.ACTION_TRANSLATE).putExtra(Intent.EXTRA_TEXT, text))
+        ) return true
+
+        // Some translators expose only the text-selection action. Do not send
+        // the passage to an arbitrary app registered for text processing.
+        val process = Intent(Intent.ACTION_PROCESS_TEXT).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_PROCESS_TEXT, text)
+            putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+        }
+        val translators = setOf("com.google.android.apps.translate", "com.deepl.mobiletranslator", "com.microsoft.translator")
+        val choices = packageManager.queryIntentActivities(process, 0)
+            .map { it.activityInfo }
+            .filter { it.exported && it.packageName in translators }
+            .map { Intent(process).setClassName(it.packageName, it.name) }
+        return when (choices.size) {
+            0 -> false
+            1 -> launch(choices.first())
+            else -> launch(Intent.createChooser(choices.first(), null)
+                .putExtra(Intent.EXTRA_INITIAL_INTENTS, choices.drop(1).toTypedArray()))
         }
     }
 

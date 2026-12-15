@@ -180,7 +180,10 @@ try {
   await showInitialControls(page.getByText('At the Gate', { exact: true }).first());
   await page.waitForFunction(() => document.body.innerText.includes('Passage 1.'));
   await click(page.getByRole('button', { name: 'Next', exact: true }));
-  await page.waitForFunction(() => !document.body.innerText.includes('Passage 1. Reading'));
+  await page.waitForFunction(() => {
+    const text = document.body.innerText;
+    return !text.includes('Passage 1. Reading') && /Passage \d+\. Reading/.test(text);
+  });
   assert.ok(!await page.locator('body').innerText().then(text => text.includes('After the Rain')),
     'Next must turn a page before crossing chapters');
 

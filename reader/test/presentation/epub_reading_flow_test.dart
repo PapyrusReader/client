@@ -108,8 +108,12 @@ void main() {
       before.textOffset,
     );
     expect(
-      tester.widget<PageView>(find.byType(PageView)).controller!.page,
-      greaterThan(0),
+      tester.getRect(
+        find.byKey(
+          ValueKey(('epub-spread', before.spineIndex, before.textOffset!)),
+        ),
+      ),
+      tester.getRect(find.byKey(const ValueKey('epub-pager'))),
     );
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -119,8 +123,12 @@ void main() {
       before.textOffset,
     );
     expect(
-      tester.widget<PageView>(find.byType(PageView)).controller!.page,
-      greaterThan(0),
+      tester.getRect(
+        find.byKey(
+          ValueKey(('epub-spread', before.spineIndex, before.textOffset!)),
+        ),
+      ),
+      tester.getRect(find.byKey(const ValueKey('epub-pager'))),
     );
     semantics.dispose();
   });
@@ -273,7 +281,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(PageView), findsOneWidget);
+        expect(find.byKey(const ValueKey('epub-pager')), findsOneWidget);
         expect(tester.takeException(), isNull);
       }
       tester.view.resetPhysicalSize();

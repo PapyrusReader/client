@@ -43,7 +43,10 @@ final class PapyrusReader extends StatefulWidget {
     this.onLocatorChanged,
     this.onPreferencesChanged,
     this.onBack,
+    this.onSelectionStarted,
     this.onAnnotate,
+    this.onDefine,
+    this.onTranslate,
     this.onNote,
     this.onEditHighlight,
     this.onRemoveHighlight,
@@ -65,7 +68,12 @@ final class PapyrusReader extends StatefulWidget {
   final ReaderLocatorChanged? onLocatorChanged;
   final ReaderPreferencesChanged? onPreferencesChanged;
   final VoidCallback? onBack;
+
+  /// Called once when a text selection becomes nonempty, before a menu action.
+  final VoidCallback? onSelectionStarted;
   final ValueChanged<ReaderSelection>? onAnnotate;
+  final ValueChanged<ReaderSelection>? onDefine;
+  final ValueChanged<ReaderSelection>? onTranslate;
   final ValueChanged<ReaderSelection>? onNote;
   final ValueChanged<ReaderHighlight>? onEditHighlight;
   final ValueChanged<ReaderHighlight>? onRemoveHighlight;
@@ -933,7 +941,10 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
       },
       child: ReaderSurface(
         enabled: _panel == _ReaderPanel.none && _compactPanelRoute == null,
+        onSelectionStarted: widget.onSelectionStarted,
         onAnnotate: widget.onAnnotate,
+        onDefine: widget.onDefine,
+        onTranslate: widget.onTranslate,
         onNote: widget.onNote,
         onEditHighlight: widget.onEditHighlight,
         onRemoveHighlight: widget.onRemoveHighlight,

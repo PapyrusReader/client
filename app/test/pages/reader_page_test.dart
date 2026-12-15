@@ -82,6 +82,8 @@ void main() {
               context,
               ReaderToolbarContext(
                 document: reader.document,
+                // A page turn is in flight. The toolbar still shows the committed location.
+                isBusy: true,
                 snapshot: ReaderReadySnapshot(
                   document: reader.document,
                   preferences: const ReaderPreferences(),
@@ -102,6 +104,9 @@ void main() {
         tester.getCenter(find.byTooltip('New note')).dx,
         greaterThan(tester.getCenter(find.byTooltip('Add bookmark')).dx),
       );
+      await tester.tap(find.byTooltip('Add bookmark'));
+      await tester.pump();
+      expect(store.getBookmarksForBook(book.id).single.readerLocator, target.toJson());
       await tester.tap(find.byTooltip('New note'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));

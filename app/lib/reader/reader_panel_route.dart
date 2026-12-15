@@ -7,7 +7,7 @@ import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:papyrus/widgets/shared/app_page_bar.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
 
-/// The client owns panel presentation; the reader supplies live panel content.
+/// The client owns panel presentation. The reader supplies live panel content.
 Route<void> buildReaderPanelRoute(
   BuildContext context,
   ReaderPanelRouteContext panel, {
@@ -21,7 +21,7 @@ Route<void> buildReaderPanelRoute(
   if (panel.kind == ReaderPanelKind.tableOfContents) {
     final capturedThemes = InheritedTheme.capture(from: context, to: navigator.context);
 
-    return MaterialPageRoute<void>(
+    return _ReaderContentsRoute(
       builder: (context) => capturedThemes.wrap(
         ReaderSystemTextScope(
           child: Builder(
@@ -80,4 +80,14 @@ Route<void> buildReaderPanelRoute(
       ),
     ),
   );
+}
+
+class _ReaderContentsRoute extends MaterialPageRoute<void> {
+  _ReaderContentsRoute({required super.builder});
+
+  @override
+  Duration get transitionDuration => Duration.zero;
+
+  @override
+  Duration get reverseTransitionDuration => Duration.zero;
 }

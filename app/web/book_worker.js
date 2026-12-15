@@ -8,6 +8,7 @@
  *     { type: 'process', format: 'epub' | 'pdf', bookId, fileData: ArrayBuffer, metadata? }
  *     { type: 'delete',  bookId }
  *     { type: 'getFile', bookId }
+ *     { type: 'unpackDictionary', fileData: Uint8Array }
  *     { type: 'hasFile', bookId }
  *     { type: 'storeFile', format, bookId, fileData: ArrayBuffer }
  *     { type: 'getCover', requestId, scopeKey, bucket, mediaId }
@@ -36,6 +37,9 @@ self.onmessage = async (event) => {
   const msg = event.data;
   try {
     switch (msg.type) {
+      case 'unpackDictionary':
+        await unpackDictionary(msg.fileData);
+        break;
       case 'process':
         await handleProcess(msg);
         break;
@@ -79,6 +83,28 @@ self.onmessage = async (event) => {
     });
   }
 };
+
+async function unpackDictionary(bytes) {
+  const entries = parseZip(bytes);
+  const decoder = new TextDecoder();
+  const files = {};
+  const transfers = [];
+
+  for (const [path, entry] of entries) {
+    if (!/^wordnet\/((?:data|index)\.(?:noun|verb|adj|adv)|(?:noun|verb|adj|adv)\.exc)$/.test(path)) continue;
+    const name = path.slice('wordnet/'.length);
+    const content = await inflateEntry(bytes, entry);
+    if (name.startsWith('data.')) {
+      // Stored entries share the archive buffer. Each transfer needs its own buffer.
+      files[name] = content.buffer === bytes.buffer ? content.slice() : content;
+      transfers.push(files[name].buffer);
+    } else {
+      files[name] = decoder.decode(content);
+    }
+  }
+
+  postMessage({type: 'success', action: 'unpackDictionary', files}, transfers);
+}
 
 // ---------------------------------------------------------------------------
 // Process dispatcher — switch on format for future extensibility

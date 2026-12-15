@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:papyrus/themes/app_accessibility.dart';
@@ -22,6 +23,8 @@ import 'package:papyrus/reader/reader_panel_route.dart';
 import 'package:papyrus/reader/reader_library.dart';
 import 'package:papyrus/reader/reader_bookmark_button.dart';
 import 'package:papyrus/reader/reader_library_panel.dart';
+import 'package:papyrus/reader/dictionary/reader_dictionary.dart';
+import 'package:papyrus/reader/reader_lookup.dart';
 import 'package:papyrus/services/book_import_service_stub.dart'
     if (dart.library.js_interop) 'package:papyrus/services/book_import_service.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
@@ -42,6 +45,7 @@ class _ReaderPageState extends State<ReaderPage> {
   final _controller = ReaderController(registry: ReaderEngineRegistry.defaults());
   ReaderLibrary? _library;
   Book? _book;
+  ReaderDictionary? _dictionary;
   ReaderDocument? _document;
   ReaderLocator? _initialLocator;
   ReaderPreferences? _initialPreferences;
@@ -232,9 +236,10 @@ class _ReaderPageState extends State<ReaderPage> {
 
       setState(() {
         _book = book;
+        _dictionary = ReaderDictionary.forLanguage(book!.language);
 
         _document = ReaderDocument(
-          id: book!.id,
+          id: book.id,
           format: format,
           title: book.title,
           author: book.author,
@@ -282,6 +287,11 @@ class _ReaderPageState extends State<ReaderPage> {
     _lifecycle.dispose();
     _session?.dispose();
     _controller.dispose();
+
+    for (final dictionary in ReaderDictionary.available) {
+      dictionary.release();
+    }
+
     super.dispose();
   }
 
@@ -325,7 +335,17 @@ class _ReaderPageState extends State<ReaderPage> {
           highlights: _library!.highlights,
           onEditHighlight: (highlight) => _library!.editHighlight(context, highlight),
           onRemoveHighlight: (highlight) => _library!.removeHighlight(context, highlight),
+          onSelectionStarted: () => _prepareDictionary().ignore(),
           onAnnotate: (selection) => _library!.annotate(context, _controller.snapshot, selection),
+          onDefine: (selection) => defineSelection(
+            context,
+            selection.text,
+            initialDictionary: _dictionary,
+            onSelected: (entry) => _dictionary = entry,
+          ),
+          onTranslate: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+              ? (selection) => translateSelection(context, selection.text)
+              : null,
           initialLocator: _initialLocator,
           initialPreferences: preferences,
           builders: ReaderUiBuilders(
@@ -370,21 +390,20 @@ class _ReaderPageState extends State<ReaderPage> {
               ReaderBookmarkButton(
                 library: _library!,
                 snapshot: state.snapshot,
-                isBusy: state.isBusy,
                 // Flutter invokes the menu command after dismissing its overlay.
                 onMenuToggle: state.actionsInMenu ? () => _library!.toggleBookmark(context, state.snapshot) : null,
               ),
               if (state.actionsInMenu)
                 MenuItemButton(
                   leadingIcon: const Icon(Icons.note_add_outlined),
-                  onPressed: state.isBusy || !_library!.isCurrent ? null : () => _library!.addNote(context),
+                  onPressed: _library!.isCurrent ? () => _library!.addNote(context) : null,
                   child: const Text('New note'),
                 )
               else
                 IconButton(
                   tooltip: 'New note',
                   icon: const Icon(Icons.note_add_outlined),
-                  onPressed: state.isBusy || !_library!.isCurrent ? null : () => _library!.addNote(context),
+                  onPressed: _library!.isCurrent ? () => _library!.addNote(context) : null,
                 ),
             ],
             compactPanelRoute: (_, panel) =>
@@ -419,6 +438,20 @@ class _ReaderPageState extends State<ReaderPage> {
       },
       child: readerPage,
     );
+  }
+
+  Future<void> _prepareDictionary() async {
+    final initial = _dictionary;
+    final entry = initial ?? await ReaderDictionary.firstInstalled(ReaderDictionary.available);
+
+    if (entry == null || entry.progress.value != null || (initial != null && !await entry.checkInstallation())) {
+      return;
+    }
+
+    if (mounted && _dictionary == initial) {
+      _dictionary = entry;
+      await entry.load();
+    }
   }
 
   KeyEventResult _observeScrollKey(KeyEvent event) {

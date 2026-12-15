@@ -72,7 +72,7 @@ void main() {
       expect(phases, containsAll([ReaderStatus.loading, ReaderStatus.ready]));
       expect(engine.snapshot.contentReady, isTrue);
       expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(find.byType(PageView), findsOneWidget);
+      expect(find.byKey(const ValueKey('epub-pager')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
