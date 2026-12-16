@@ -1,8 +1,49 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:papyrus_reader/src/presentation/reader_interaction_scope.dart';
 import 'package:papyrus_reader/src/presentation/reader_text_toolbar.dart';
 
 void main() {
+  testWidgets('full-page selections keep only reader actions in reach', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 600);
+    addTearDown(tester.view.reset);
+    var shared = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReaderTextToolbar.selection(
+          bounds: const Rect.fromLTWH(0, 0, 320, 600),
+          interactions: ReaderInteractionScope(
+            onTurn: (_) {},
+            onSelectionChanged: (_) {},
+            suppressTap: () {},
+            onAnnotate: (_) {},
+            onDefine: (_) {},
+            onTranslate: (_) {},
+            child: const SizedBox.shrink(),
+          ),
+          invoke: (_) {},
+          standardActions: [
+            ContextMenuButtonItem(label: 'Other app', onPressed: () {}),
+            ContextMenuButtonItem(
+              type: ContextMenuButtonType.share,
+              onPressed: () => shared = true,
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(find.text('Other app'), findsNothing);
+    expect(find.text('Translate').hitTestable(), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    expect(find.text('Other app'), findsNothing);
+    await tester.tap(find.text('Share'));
+    expect(shared, isTrue);
+  });
+
   for (final width in [390.0, 1200.0]) {
     for (final atTop in [true, false]) {
       testWidgets(

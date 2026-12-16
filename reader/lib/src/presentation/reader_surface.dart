@@ -13,7 +13,10 @@ final class ReaderSurface extends StatefulWidget {
     required this.onToggle,
     required this.onTurn,
     required this.child,
+    this.onSelectionStarted,
     this.onAnnotate,
+    this.onDefine,
+    this.onTranslate,
     this.onNote,
     this.onEditHighlight,
     this.onRemoveHighlight,
@@ -25,7 +28,10 @@ final class ReaderSurface extends StatefulWidget {
   final VoidCallback onToggle;
   final ValueChanged<int> onTurn;
   final Widget child;
+  final VoidCallback? onSelectionStarted;
   final ValueChanged<ReaderSelection>? onAnnotate;
+  final ValueChanged<ReaderSelection>? onDefine;
+  final ValueChanged<ReaderSelection>? onTranslate;
   final ValueChanged<ReaderSelection>? onNote;
   final ValueChanged<ReaderHighlight>? onEditHighlight;
   final ValueChanged<ReaderHighlight>? onRemoveHighlight;
@@ -57,11 +63,17 @@ final class _ReaderSurfaceState extends State<ReaderSurface> {
   Widget build(BuildContext context) => ReaderInteractionScope(
     onTurn: widget.onTurn,
     onAnnotate: widget.onAnnotate,
+    onDefine: widget.onDefine,
+    onTranslate: widget.onTranslate,
     onNote: widget.onNote,
     onEditHighlight: widget.onEditHighlight,
     onRemoveHighlight: widget.onRemoveHighlight,
     highlights: widget.highlights,
     onSelectionChanged: (selected) {
+      if (selected && !_selection) {
+        widget.onSelectionStarted?.call();
+      }
+
       if (selected || _selection) {
         _cancelled = true;
         _tap?.cancel();

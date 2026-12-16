@@ -40,9 +40,10 @@ void main() {
       expect(find.text('Line spacing'), findsOneWidget);
       expect(find.text('Reading mode'), findsOneWidget);
       expect(find.text('Page turn animation'), findsOneWidget);
+      expect(find.text('Dictionaries'), findsOneWidget);
       final switchFinder = find.byType(Switch);
       expect(switchFinder, findsOneWidget);
-      await tester.tap(switchFinder);
+      await tester.tap(find.text('Page turn animation'));
       await tester.pumpAndSettle();
       expect(prefsProvider.pageTurnAnimation, isFalse);
     });
@@ -68,6 +69,7 @@ void main() {
       expect(find.text('Typography'), findsOneWidget);
       expect(find.text('Default font size'), findsOneWidget);
       expect(find.text('Behavior'), findsOneWidget);
+      expect(find.text('Dictionaries'), findsOneWidget);
       expect(find.text('Reset'), findsOneWidget);
     });
   });

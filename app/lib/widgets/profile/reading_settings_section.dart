@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
+import 'package:papyrus/reader/dictionary/reader_dictionary.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/widgets/profile/profile_picker_sheet.dart';
@@ -55,6 +57,7 @@ class ReadingSettingsSection extends StatelessWidget {
           value: prefs.pageTurnAnimation,
           onChanged: (value) => prefs.pageTurnAnimation = value,
         ),
+        const _DictionariesRow(),
         const SettingsSectionHeader(title: 'Statistics'),
         const _ResetStatisticsRow(),
       ],
@@ -138,6 +141,7 @@ class ReadingSettingsSection extends StatelessWidget {
               value: prefs.pageTurnAnimation,
               onChanged: (value) => prefs.pageTurnAnimation = value,
             ),
+            const _DictionariesRow(),
           ],
         ),
         const SizedBox(height: Spacing.lg),
@@ -254,6 +258,32 @@ class ReadingSettingsSection extends StatelessWidget {
       onSelected: (value) => prefs.readingMode = value,
     );
   }
+}
+
+class _DictionariesRow extends StatefulWidget {
+  const _DictionariesRow();
+
+  @override
+  State<_DictionariesRow> createState() => _DictionariesRowState();
+}
+
+class _DictionariesRowState extends State<_DictionariesRow> {
+  @override
+  void initState() {
+    super.initState();
+    for (final entry in ReaderDictionary.available) {
+      entry.checkInstallation().ignore();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Theme(
+    data: Theme.of(context).copyWith(splashFactory: NoSplash.splashFactory, highlightColor: Colors.transparent),
+    child: SettingsRow(
+      label: 'Dictionaries',
+      onTap: () => context.push('/profile/reading/dictionaries'),
+    ),
+  );
 }
 
 class _ResetStatisticsRow extends StatelessWidget {

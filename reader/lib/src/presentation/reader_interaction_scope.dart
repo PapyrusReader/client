@@ -8,6 +8,8 @@ final class ReaderInteractionScope extends InheritedWidget {
     required this.onSelectionChanged,
     required this.suppressTap,
     this.onAnnotate,
+    this.onDefine,
+    this.onTranslate,
     this.onNote,
     this.onEditHighlight,
     this.onRemoveHighlight,
@@ -20,6 +22,8 @@ final class ReaderInteractionScope extends InheritedWidget {
   final ValueChanged<bool> onSelectionChanged;
   final VoidCallback suppressTap;
   final ValueChanged<ReaderSelection>? onAnnotate;
+  final ValueChanged<ReaderSelection>? onDefine;
+  final ValueChanged<ReaderSelection>? onTranslate;
   final ValueChanged<ReaderSelection>? onNote;
   final ValueChanged<ReaderHighlight>? onEditHighlight;
   final ValueChanged<ReaderHighlight>? onRemoveHighlight;
@@ -33,6 +37,8 @@ final class ReaderInteractionScope extends InheritedWidget {
       onTurn != oldWidget.onTurn ||
       highlights != oldWidget.highlights ||
       onAnnotate != oldWidget.onAnnotate ||
+      onDefine != oldWidget.onDefine ||
+      onTranslate != oldWidget.onTranslate ||
       onNote != oldWidget.onNote ||
       onEditHighlight != oldWidget.onEditHighlight ||
       onRemoveHighlight != oldWidget.onRemoveHighlight;

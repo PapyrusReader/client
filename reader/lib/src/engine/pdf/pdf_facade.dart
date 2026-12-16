@@ -968,37 +968,23 @@ final class _PdfrxFacade extends PdfReaderTools
                           }),
                         );
                       },
-                      customizeContextMenuItems: (params, items) {
-                        if (!params.textSelectionDelegate.hasSelectedText ||
-                            !params.textSelectionDelegate.isCopyAllowed) {
-                          return;
-                        }
-
-                        final interactions = ReaderInteractionScope.maybeOf(
-                          context,
+                      buildContextMenu: (_, params) {
+                        if (!params.isTextSelectionEnabled) return null;
+                        return Align(
+                          alignment: Alignment.topLeft,
+                          child: buildPdfSelectionToolbar(
+                            bounds: Rect.fromPoints(
+                              params.anchorA,
+                              params.anchorB ?? params.anchorA,
+                            ),
+                            selection: params.textSelectionDelegate,
+                            interactions: ReaderInteractionScope.maybeOf(
+                              context,
+                            ),
+                            dismiss: params.dismissContextMenu,
+                            saveSelection: _saveSelection,
+                          ),
                         );
-
-                        for (final entry in [
-                          ('Annotate', interactions?.onAnnotate),
-                          ('Add note', interactions?.onNote),
-                        ]) {
-                          final action = entry.$2;
-
-                          if (action != null) {
-                            items.add(
-                              ContextMenuButtonItem(
-                                label: entry.$1,
-                                onPressed: () {
-                                  params.dismissContextMenu();
-                                  _saveSelection(
-                                    params.textSelectionDelegate,
-                                    action,
-                                  );
-                                },
-                              ),
-                            );
-                          }
-                        }
                       },
                       highlights:
                           ReaderInteractionScope.maybeOf(context)?.highlights ??
@@ -1505,7 +1491,7 @@ PdfViewerParams buildPdfViewerParams(
   Size viewportSize = const Size(800, 600),
   PdfPageLayoutFunction? layoutPages,
   int Function()? currentPageIndex,
-  PdfViewerContextMenuUpdateMenuItemsFunction? customizeContextMenuItems,
+  PdfViewerContextMenuBuilder? buildContextMenu,
   List<ReaderHighlight> highlights = const [],
   PdfViewerPagePaintCallback? searchPainter,
   ValueChanged<PdfLink>? onLink,
@@ -1533,7 +1519,7 @@ PdfViewerParams buildPdfViewerParams(
     onInteractionEnd: onInteractionEnd,
     viewerOverlayBuilder: viewerOverlayBuilder,
     onGeneralTap: onGeneralTap,
-    customizeContextMenuItems: customizeContextMenuItems,
+    buildContextMenu: buildContextMenu,
     scaleByPointerScale: .5,
     scaleGestureSensitivity: 1,
     scaleInertiaMaxExcursion: .01,

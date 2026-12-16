@@ -12,6 +12,7 @@ import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/pages/bookmarks_page.dart';
 import 'package:papyrus/pages/book_edit_page.dart';
 import 'package:papyrus/pages/dashboard_page.dart';
+import 'package:papyrus/pages/dictionaries_page.dart';
 import 'package:papyrus/pages/developer_options_page.dart';
 import 'package:papyrus/pages/goals_page.dart';
 import 'package:papyrus/pages/library_page.dart';
@@ -322,6 +323,16 @@ class AppRouter {
                     key: state.pageKey,
                     child: ProfilePage(section: section),
                   ),
+                  routes: [
+                    if (section == ProfileSection.reading)
+                      GoRoute(
+                        path: 'dictionaries',
+                        pageBuilder: (context, state) => NoTransitionPage(
+                          key: state.pageKey,
+                          child: const DictionariesPage(),
+                        ),
+                      ),
+                  ],
                 ),
               GoRoute(
                 path: 'licenses',

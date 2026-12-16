@@ -88,6 +88,9 @@ Multiline declarations still need room around them.
 
 ## Dart client
 
+For Settings, use the [shared layout and components](app/SETTINGS.md) for
+top-level sections and nested pages.
+
 ### Formatter
 
 The client uses:
