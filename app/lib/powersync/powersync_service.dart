@@ -5,6 +5,7 @@ import 'package:papyrus/data/repositories/tracking_repository.dart';
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
+import 'package:papyrus/media/media_storage_scope.dart';
 import 'package:papyrus/models/annotation.dart';
 import 'package:papyrus/models/bookmark.dart';
 import 'package:papyrus/models/book_shelf_relation.dart';
@@ -23,6 +24,7 @@ import 'package:papyrus/powersync/sync_state.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:powersync/powersync.dart';
+import 'package:sqlite_async/sqlite_async.dart' show SqliteReadContext;
 
 typedef PowerSyncConnectorFactory = PowerSyncBackendConnector Function();
 typedef LibraryDatabasePathResolver =
@@ -124,7 +126,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
   StreamSubscription? _booksSubscription;
   StreamSubscription? _statusSubscription;
-  Future<void>? _modeOperation;
+  Future<void> _modeOperation = Future<void>.value();
   LibraryDatabaseMode? _mode;
   String? _authenticatedUserId;
   String? _authenticatedProfileKey;
@@ -191,11 +193,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
   /// Retains book records until their files are removed so failures can be retried.
   Future<void> clearGuestLibrary({required Future<void> Function(List<Book>) deleteFiles}) {
-    final previousOperation = _modeOperation;
-
-    final operation = (() async {
-      await previousOperation;
-
+    return _runModeOperation(() async {
       if (_mode != LibraryDatabaseMode.guest) {
         throw StateError('Only the active guest library can be deleted.');
       }
@@ -217,39 +215,56 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
       _publishLibrarySnapshot(_databaseSnapshot!, database);
       _setSyncState(const SyncState());
       _setBookMetadataSyncState(const BookMetadataSyncState());
-    })();
-
-    _modeOperation = operation;
-
-    return operation.whenComplete(() {
-      if (identical(_modeOperation, operation)) {
-        _modeOperation = null;
-      }
     });
   }
 
-  Future<void> clearAuthenticatedCache() async {
-    await _modeOperation;
+  /// Keep the active account and its file references intact until cleanup succeeds.
+  Future<void> clearAuthenticatedCache({
+    required MediaStorageScope scope,
+    required Future<void> Function(Set<String> bookIds) deleteFiles,
+  }) {
+    return _runModeOperation(() async {
+      if (_mode != LibraryDatabaseMode.authenticated ||
+          _authenticatedUserId != scope.userId ||
+          _authenticatedProfileKey != scope.profileKey) {
+        throw StateError('The active library changed. Reopen Storage and try again.');
+      }
 
-    if (_mode != LibraryDatabaseMode.authenticated) {
-      throw StateError('Only authenticated libraries can clear the account cache');
+      final database = _requireDatabase();
+      await database.readTransaction(_checkCacheCanBeCleared);
+      final rows = await database.getAll(
+        "SELECT id FROM books WHERE COALESCE(is_physical, 0) = 0 AND trim(file_media_id) <> ''",
+      );
+      await deleteFiles({for (final row in rows) row['id'] as String});
+
+      // Drain in-flight writes and stop new ones before releasing the writer lock.
+      final library = _activeLibrary;
+      try {
+        await database.writeTransaction((tx) async {
+          await _checkCacheCanBeCleared(tx);
+          library.active = false;
+        });
+      } catch (_) {
+        library.active = true;
+        rethrow;
+      }
+
+      await _performModeSwitch(
+        LibraryDatabaseMode.authenticated,
+        scope.userId,
+        scope.profileKey,
+        clearAuthenticated: true,
+      );
+    });
+  }
+
+  Future<void> _checkCacheCanBeCleared(SqliteReadContext tx) async {
+    final pending = await tx.getOptional(
+      'SELECT 1 FROM ps_crud UNION ALL SELECT 1 FROM tracking_staging LIMIT 1',
+    );
+    if (pending != null) {
+      throw StateError('Sync pending changes before clearing local data.');
     }
-
-    final userId = _authenticatedUserId;
-    final profileKey = _authenticatedProfileKey ?? 'official';
-
-    if (userId == null) {
-      throw StateError('Authenticated library is missing a user id');
-    }
-
-    await _closeActive(clearAuthenticated: true);
-    _mode = null;
-    _authenticatedUserId = null;
-    _authenticatedProfileKey = null;
-    _booksController.add(const []);
-    _setSyncState(const SyncState());
-    _setBookMetadataSyncState(const BookMetadataSyncState());
-    await activateAuthenticated(userId, profileKey: profileKey);
   }
 
   Future<void> deactivate({bool clearAuthenticated = true}) async {
@@ -294,11 +309,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
   }
 
   Future<void> _switchMode(LibraryDatabaseMode mode, {String? authenticatedUserId, String? authenticatedProfileKey}) {
-    final previousOperation = _modeOperation;
-
-    final operation = (() async {
-      await previousOperation;
-
+    return _runModeOperation(() async {
       if (_mode == mode &&
           _database != null &&
           (mode == LibraryDatabaseMode.guest ||
@@ -307,23 +318,23 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
       }
 
       await _performModeSwitch(mode, authenticatedUserId, authenticatedProfileKey);
-    })();
-
-    _modeOperation = operation;
-
-    return operation.whenComplete(() {
-      if (identical(_modeOperation, operation)) {
-        _modeOperation = null;
-      }
     });
+  }
+
+  Future<void> _runModeOperation(Future<void> Function() action) {
+    final operation = _modeOperation.then((_) => action());
+    // Report failure to the original caller while allowing queued account changes to proceed.
+    _modeOperation = operation.catchError((Object _) {});
+    return operation;
   }
 
   Future<void> _performModeSwitch(
     LibraryDatabaseMode mode,
     String? authenticatedUserId,
-    String? authenticatedProfileKey,
-  ) async {
-    await _closeActive(clearAuthenticated: false);
+    String? authenticatedProfileKey, {
+    bool clearAuthenticated = false,
+  }) async {
+    await _closeActive(clearAuthenticated: clearAuthenticated);
     _setSyncState(const SyncState());
     _setBookMetadataSyncState(const BookMetadataSyncState());
     _mode = mode;

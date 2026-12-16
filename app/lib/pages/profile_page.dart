@@ -96,7 +96,7 @@ class _ProfilePageState extends State<ProfilePage> {
             _buildMobileItem(
               context,
               ProfileSection.storageSync,
-              subtitle: auth.isOfflineMode ? 'On-device library, backups' : 'Sync, servers, downloads',
+              subtitle: auth.isOfflineMode ? 'Library on this device' : 'Sync, servers, downloads',
             ),
             const ListTile(
               enabled: false,

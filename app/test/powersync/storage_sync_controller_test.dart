@@ -121,6 +121,8 @@ void main() {
         usage: MediaStorageUsage(usedBytes: used, quotaBytes: quota, availableBytes: 0),
       );
       expect(state.fileStorageFraction, expected);
+      expect(state.localFileStorageFraction(10), quota == 0 ? null : 0.1);
+      expect(state.localFileStorageFraction(200), expected);
     }
   });
 }

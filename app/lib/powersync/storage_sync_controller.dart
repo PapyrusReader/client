@@ -3,6 +3,7 @@ import 'package:papyrus/powersync/sync_state.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
 import 'package:papyrus/media/media_models.dart';
+import 'package:papyrus/media/media_storage_scope.dart';
 
 class StorageSyncController {
   StorageSyncController({
@@ -84,7 +85,12 @@ class StorageSyncController {
     return syncSettings.fileStorageLabel(usedBytes: fileStorageUsedBytes);
   }
 
-  double? get fileStorageFraction {
+  double? get fileStorageFraction => _storageFraction();
+
+  /// Local copies overlap server storage. Pending uploads must not extend the quota fill.
+  double? localFileStorageFraction(int bytes) => _storageFraction(localBytes: bytes);
+
+  double? _storageFraction({int? localBytes}) {
     final usage = isAuthenticated ? mediaStorageUsage : null;
     final usedBytes = usage?.usedBytes ?? fileStorageUsedBytes;
     final quotaBytes = usage?.quotaBytes ?? syncSettings.fileStorageQuotaBytes;
@@ -93,7 +99,8 @@ class StorageSyncController {
       return null;
     }
 
-    return (usedBytes / quotaBytes).clamp(0.0, 1.0);
+    final bytes = localBytes != null && localBytes < usedBytes ? localBytes : usedBytes;
+    return (bytes / quotaBytes).clamp(0.0, 1.0);
   }
 
   String get statusLabel {
@@ -124,29 +131,24 @@ class StorageSyncController {
     return 'Offline';
   }
 
-  String get syncDetail {
+  String get lastSyncLabel => syncState.lastSyncedAt?.toLocal().toString() ?? 'No completed sync yet';
+
+  String? get syncNotice {
     final error = syncState.uploadError ?? syncState.downloadError;
 
     if (error != null) {
       return 'Sync error: $error';
     }
 
-    if (syncState.hasPendingWrites) {
-      return 'Changes will sync automatically';
-    }
-
-    final lastSyncedAt = syncState.lastSyncedAt;
-
-    if (lastSyncedAt == null) {
-      return 'No completed sync yet';
-    }
-
-    return 'Last sync: ${lastSyncedAt.toLocal()}';
+    return syncState.hasPendingWrites ? 'Changes will sync automatically' : null;
   }
 
   bool get canReconnect => isAuthenticated;
   bool get canClearGuestLibrary => databaseMode == LibraryDatabaseMode.guest;
   bool get canClearAuthenticatedCache => databaseMode == LibraryDatabaseMode.authenticated;
+  bool matchesAccount(MediaStorageScope scope) =>
+      isAuthenticated && scope.profileKey == syncSettings.activeProfileKey && scope.userId == authProvider.user?.userId;
+
   bool get hasFailedMediaUploads => failedMediaUploadCount > 0;
 
   String get failedMediaUploadLabel {
@@ -158,5 +160,4 @@ class StorageSyncController {
   }
 
   Future<void> reconnect() => powerSyncService.reconnect();
-  Future<void> clearAuthenticatedCache() => powerSyncService.clearAuthenticatedCache();
 }
