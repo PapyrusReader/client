@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:papyrus/media/cover_storage_bucket.dart';
 import 'package:papyrus/media/local_cover_image_provider.dart';
 import 'package:papyrus/media/media_storage_scope.dart';
+import 'package:papyrus/models/book.dart';
 import 'package:papyrus/services/book_import_result.dart';
 import 'package:papyrus/services/file_metadata_service.dart';
 import 'package:path/path.dart' as p;
@@ -120,6 +121,49 @@ class BookImportService {
     }
 
     return false;
+  }
+
+  Stream<File> _localBookFiles(Set<String> bookIds) async* {
+    if (bookIds.isEmpty) {
+      return;
+    }
+
+    final booksDir = await _getBooksDirectory();
+    final extensions = {for (final format in BookFormat.values) '.${format.name}'};
+    await for (final entry in booksDir.list(followLinks: false)) {
+      if (entry is File &&
+          extensions.contains(p.extension(entry.path)) &&
+          bookIds.contains(p.basenameWithoutExtension(entry.path))) {
+        yield entry;
+      }
+    }
+  }
+
+  /// Counts the current library's book files in one pass without reading their contents.
+  Future<int> localBookFileBytes(Set<String> bookIds) async {
+    var bytes = 0;
+
+    await for (final entry in _localBookFiles(bookIds)) {
+      final stat = await entry.stat();
+
+      if (stat.type == FileSystemEntityType.file) {
+        bytes += stat.size;
+      }
+    }
+
+    return bytes;
+  }
+
+  /// Only remove confirmed downloads. Other libraries share the books directory.
+  Future<void> clearCachedBookFiles(Set<String> bookIds) async {
+    final files = await _localBookFiles(bookIds).toList();
+    for (final file in files) {
+      try {
+        await file.delete();
+      } on PathNotFoundException {
+        // The file was already removed after listing.
+      }
+    }
   }
 
   /// Stores raw book bytes under the app-local book cache for [bookId].
@@ -250,7 +294,15 @@ class BookImportService {
     });
   }
 
-  /// Deletes all cached private covers for one server/account scope.
+  /// Leave pending cover uploads intact, including those still being enqueued.
+  Future<void> clearCachedCovers(MediaStorageScope scope) async {
+    final directory = await _coverBucketDirectory(scope, CoverStorageBucket.cached, create: false);
+    if (directory != null && await directory.exists()) {
+      await directory.delete(recursive: true);
+    }
+  }
+
+  /// Deletes every cover bucket when the library itself is removed.
   Future<void> clearCoverFiles(MediaStorageScope scope) async {
     final directory = await _coverDirectory(scope, create: false);
 
