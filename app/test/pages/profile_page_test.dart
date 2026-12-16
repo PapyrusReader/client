@@ -304,7 +304,7 @@ void main() {
 
         final first = switch (section) {
           ProfileSection.account => find.byType(AccountProfileForm),
-          ProfileSection.reading => find.byType(SettingsSectionHeader).first,
+          ProfileSection.reading => find.byWidgetPredicate((widget) => widget is DropdownButtonFormField).first,
           _ => find.byType(SettingsRow).first,
         };
 

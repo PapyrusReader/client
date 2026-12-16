@@ -98,7 +98,6 @@ typedef PdfMetadataDocumentLoader = Future<PdfMetadataDocument> Function();
 Future<PdfFacade> createPdfrxFacade(
   Uint8List bytes, {
   required String sourceName,
-  bool preserveColors = false,
   PdfViewState? initialView,
   bool preferInitialLocator = false,
   ValueChanged<PdfViewState>? onViewChanged,
@@ -127,7 +126,6 @@ Future<PdfFacade> createPdfrxFacade(
 
     final facade = _PdfrxFacade(
       documentRef: reference,
-      preserveColors: preserveColors,
       initialView: initialView,
       preferInitialLocator: preferInitialLocator,
       onViewChanged: onViewChanged,
@@ -186,7 +184,6 @@ final class _PdfrxFacade extends PdfReaderTools
     implements PdfFacade, DisposablePdfFacade {
   _PdfrxFacade({
     required PdfDocumentRef documentRef,
-    this.preserveColors = false,
     PdfViewState? initialView,
     bool preferInitialLocator = false,
     this.onViewChanged,
@@ -204,7 +201,6 @@ final class _PdfrxFacade extends PdfReaderTools
   }
 
   final PdfDocumentRef _documentRef;
-  final bool preserveColors;
   final ValueChanged<PdfViewState>? onViewChanged;
   final Future<void> Function(Uri)? onOpenLink;
   late final PdfTextSearchSession _searcher;
@@ -1051,7 +1047,7 @@ final class _PdfrxFacade extends PdfReaderTools
             canTurn: _canTurnWithWheel,
             onTurn: (direction) => _turnSpread(direction, fromWheel: true),
             child: applyPdfBrightness(
-              preserveColors ? Brightness.light : configuration.brightness,
+              configuration.brightness,
               pages == null
                   ? buildViewer(0)
                   : Listener(

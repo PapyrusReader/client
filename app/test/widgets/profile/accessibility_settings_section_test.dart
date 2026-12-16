@@ -8,6 +8,7 @@ import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/themes/app_accessibility.dart';
 import 'package:papyrus/themes/app_theme.dart';
 import 'package:papyrus/widgets/profile/accessibility_settings_section.dart';
+import 'package:papyrus_reader/papyrus_reader.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -115,7 +116,7 @@ void main() {
         expect(restored.interfaceTextEnlargement, 2);
         expect(restored.boldInterfaceText, isTrue);
         expect(restored.dyslexiaFont, isTrue);
-        expect(restored.defaultFont, 'Georgia');
+        expect(restored.readerPreferences(ReaderFormat.epub, theme.colorScheme).fontFamily, 'Literata');
       });
     }
   }

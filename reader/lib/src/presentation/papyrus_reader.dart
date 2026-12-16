@@ -36,6 +36,7 @@ final class PapyrusReader extends StatefulWidget {
     required this.document,
     this.initialLocator,
     this.initialPreferences,
+    this.fontFamilies = const ['serif', 'sans-serif', 'monospace'],
     this.theme,
     this.controller,
     this.registry,
@@ -61,6 +62,7 @@ final class PapyrusReader extends StatefulWidget {
   final ReaderDocument document;
   final ReaderLocator? initialLocator;
   final ReaderPreferences? initialPreferences;
+  final List<String> fontFamilies;
   final ReaderThemeData? theme;
   final ReaderController? controller;
   final ReaderEngineRegistry? registry;
@@ -145,7 +147,44 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
     if (!_loadedDependencies) {
       _loadedDependencies = true;
       _loadDocument();
+    } else if (_controller.preferences.followAppTheme) {
+      _scheduleThemeUpdate();
     }
+  }
+
+  void _scheduleThemeUpdate() {
+    final generation = _loadGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          generation != _loadGeneration ||
+          _controller.snapshot.status != ReaderStatus.ready) {
+        return;
+      }
+
+      final colors = Theme.of(context).colorScheme;
+      final current = _controller.preferences;
+
+      if (!current.followAppTheme ||
+          (current.backgroundColor == colors.surface &&
+              current.foregroundColor == colors.onSurface &&
+              current.brightness == colors.brightness)) {
+        return;
+      }
+
+      _enqueueCommand((controller) async {
+        final preferences = controller.preferences;
+
+        if (preferences.followAppTheme) {
+          await controller.updatePreferences(
+            preferences.copyWith(
+              backgroundColor: colors.surface,
+              foregroundColor: colors.onSurface,
+              brightness: colors.brightness,
+            ),
+          );
+        }
+      }, context: 'while following the app theme');
+    });
   }
 
   @override
@@ -348,6 +387,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
 
     final theme = Theme.of(context);
     return ReaderPreferences(
+      followAppTheme: true,
       backgroundColor: theme.colorScheme.surface,
       foregroundColor: theme.colorScheme.onSurface,
       brightness: theme.brightness,
@@ -370,6 +410,12 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
         !_draggingProgress &&
         _pendingSeekRevision == null) {
       _dragProgress = null;
+    }
+
+    if (next.status == ReaderStatus.ready &&
+        previous?.status != ReaderStatus.ready &&
+        next.preferences.followAppTheme) {
+      _scheduleThemeUpdate();
     }
 
     if (next.locator != null && next.locator != previous?.locator) {
@@ -498,14 +544,19 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
   Widget _stateChrome(Widget child, ReaderThemeData theme) {
     return Column(
       children: [
-        if (widget.onBack != null)
+        if (widget.onBack case final back?)
           Align(
             alignment: AlignmentDirectional.centerStart,
-            child: ReaderIconButton(
-              icon: Icons.arrow_back_rounded,
-              tooltip: 'Back',
-              onPressed: widget.onBack,
-              theme: theme,
+            child: LayoutBuilder(
+              builder: (context, constraints) => ReaderToolbarBackButton(
+                onPressed: back,
+                theme: theme,
+                height: readerToolbarHeight(
+                  context,
+                  theme,
+                  constraints.maxWidth >= theme.compactBreakpoint,
+                ),
+              ),
             ),
           ),
         Expanded(child: child),
@@ -1253,6 +1304,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
       _ReaderPanel.settings =>
         widget.builders.settings?.call(context, state) ??
             ReaderSettingsPanel(
+              fontFamilies: widget.fontFamilies,
               showHeader: showHeader,
               scrollController: scrollController,
               snapshot: snapshot,

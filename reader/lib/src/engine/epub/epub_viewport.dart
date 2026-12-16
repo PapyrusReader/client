@@ -1057,20 +1057,10 @@ final class _EpubViewportState extends State<_EpubViewport>
           final scaler =
               MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling;
           final direction = Directionality.of(context);
-          final canSpread =
-              size.width >= 900 && size.height >= 240 && scaler.scale(1) <= 1.8;
-          _columns =
-              preferences.layoutMode == ReaderLayoutMode.paginated &&
-                  canSpread &&
-                  preferences.columnMode != ReaderColumnMode.single
-              ? 2
-              : 1;
-          final width = math.min(size.width, _columns == 2 ? 1400.0 : 800.0);
-          final columnWidth = width / _columns;
-          final contentSize = Size(
-            math.max(1, columnWidth - preferences.pageMargins.horizontal),
-            math.max(1, size.height - preferences.pageMargins.vertical),
-          );
+          final layout = preferences.textLayout(size, scaler);
+          _columns = layout.columns;
+          final width = layout.width;
+          final contentSize = layout.contentSize;
           final geometry = (
             widget.engine.documentRevision,
             contentSize,

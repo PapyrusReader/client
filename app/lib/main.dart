@@ -45,6 +45,7 @@ import 'package:papyrus/providers/acquisition_downloads_provider.dart';
 import 'package:papyrus/providers/book_storage_status_controller.dart';
 import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
+import 'package:papyrus/reader/reading_defaults.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
 import 'package:papyrus/services/book_download_service.dart';
 import 'package:papyrus/services/book_import_service_stub.dart'
@@ -64,8 +65,11 @@ Future main() async {
   setUrlStrategy(AppPageHistory());
 
   LicenseRegistry.addLicense(() async* {
-    final license = await rootBundle.loadString('fonts/OpenDyslexic/OFL.txt');
-    yield LicenseEntryWithLineBreaks(['OpenDyslexic'], license);
+    for (final family in readingFonts) {
+      final folder = family.replaceAll(' ', '');
+      final license = await rootBundle.loadString('fonts/$folder/OFL.txt');
+      yield LicenseEntryWithLineBreaks([family], license);
+    }
   });
 
   try {

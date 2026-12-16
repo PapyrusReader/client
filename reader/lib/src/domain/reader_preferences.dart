@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import 'reader_types.dart';
@@ -14,6 +16,7 @@ final class ReaderPreferences {
     this.pageMargins = const EdgeInsets.all(24),
     this.backgroundColor = const Color(0xffffffff),
     this.foregroundColor = const Color(0xff1b1b1b),
+    this.followAppTheme = false,
     this.brightness = Brightness.light,
     this.layoutMode = ReaderLayoutMode.paginated,
     this.columnMode = ReaderColumnMode.single,
@@ -31,11 +34,42 @@ final class ReaderPreferences {
   final EdgeInsets pageMargins;
   final Color backgroundColor;
   final Color foregroundColor;
+  final bool followAppTheme;
   final Brightness brightness;
   final ReaderLayoutMode layoutMode;
   final ReaderColumnMode columnMode;
   final bool pageTurnAnimation;
   final bool highlightLinks;
+
+  bool facingPages(ReaderFormat format, double width) => switch (columnMode) {
+    ReaderColumnMode.double =>
+      format == ReaderFormat.cbz || format == ReaderFormat.cbr || width >= 600,
+    ReaderColumnMode.single => false,
+    ReaderColumnMode.automatic => width >= 1000,
+  };
+
+  ({int columns, double width, Size contentSize}) textLayout(
+    Size size,
+    TextScaler scaler,
+  ) {
+    final spread =
+        size.width >= 900 &&
+        size.height >= 240 &&
+        scaler.scale(1) <= 1.8 &&
+        layoutMode == ReaderLayoutMode.paginated &&
+        columnMode != ReaderColumnMode.single;
+    final columns = spread ? 2 : 1;
+    final width = math.min(size.width, spread ? 1400.0 : 800.0);
+
+    return (
+      columns: columns,
+      width: width,
+      contentSize: Size(
+        math.max(1, width / columns - pageMargins.horizontal),
+        math.max(1, size.height - pageMargins.vertical),
+      ),
+    );
+  }
 
   ReaderPreferences copyWith({
     Object? fontFamily = _unsetFontFamily,
@@ -46,6 +80,7 @@ final class ReaderPreferences {
     EdgeInsets? pageMargins,
     Color? backgroundColor,
     Color? foregroundColor,
+    bool? followAppTheme,
     Brightness? brightness,
     ReaderLayoutMode? layoutMode,
     ReaderColumnMode? columnMode,
@@ -63,6 +98,7 @@ final class ReaderPreferences {
       pageMargins: pageMargins ?? this.pageMargins,
       backgroundColor: backgroundColor ?? this.backgroundColor,
       foregroundColor: foregroundColor ?? this.foregroundColor,
+      followAppTheme: followAppTheme ?? this.followAppTheme,
       brightness: brightness ?? this.brightness,
       layoutMode: layoutMode ?? this.layoutMode,
       columnMode: columnMode ?? this.columnMode,
@@ -83,6 +119,7 @@ final class ReaderPreferences {
           pageMargins == other.pageMargins &&
           backgroundColor == other.backgroundColor &&
           foregroundColor == other.foregroundColor &&
+          followAppTheme == other.followAppTheme &&
           brightness == other.brightness &&
           layoutMode == other.layoutMode &&
           columnMode == other.columnMode &&
@@ -99,6 +136,7 @@ final class ReaderPreferences {
     pageMargins,
     backgroundColor,
     foregroundColor,
+    followAppTheme,
     brightness,
     layoutMode,
     columnMode,
