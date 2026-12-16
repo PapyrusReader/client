@@ -11,6 +11,15 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch Debian for both package checks
+        run: |
+          image=debian:13-slim
+          if ! docker pull "$image"; then
+            # Hosted runners can hit Docker Hub login limits. Use the same Docker Official Image from ECR.
+            mirror="public.ecr.aws/docker/library/$image"
+            docker pull "$mirror"
+            docker tag "$mirror" "$image"
+          fi
       - name: Install Linux dependencies
         run: bash ../tools/client/install_linux_build_dependencies.sh
       - uses: ./.github/actions/setup-flutter
