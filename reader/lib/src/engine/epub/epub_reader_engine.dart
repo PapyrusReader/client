@@ -104,13 +104,8 @@ final class EpubReaderEngine extends ReaderEngine {
     ReaderFormat.txt,
   };
   @override
-  ReaderCapabilities get capabilities => const ReaderCapabilities(
-    supportsPagination: true,
-    supportsScrolling: true,
-    supportsTextCustomization: true,
-    supportsColumnMode: true,
-    supportsPageTurnAnimation: true,
-  );
+  ReaderCapabilities get capabilities =>
+      ReaderCapabilities.forFormat(ReaderFormat.epub);
   @override
   ReaderSnapshot snapshot = const ReaderIdleSnapshot();
 
@@ -616,6 +611,7 @@ final class EpubReaderEngine extends ReaderEngine {
           backgroundColor: _preferences.backgroundColor,
           foregroundColor: _preferences.foregroundColor,
           brightness: _preferences.brightness,
+          followAppTheme: _preferences.followAppTheme,
           pageTurnAnimation: _preferences.pageTurnAnimation,
         ) !=
         _preferences;

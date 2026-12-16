@@ -200,6 +200,9 @@ void main() {
   });
 
   testWidgets('host theme changes keep the same open document and avoid rereading media', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 668);
+    addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({});
     final preferences = PreferencesProvider(await SharedPreferences.getInstance());
 
@@ -239,9 +242,13 @@ void main() {
     expect(find.byTooltip('Back'), findsOneWidget);
     expect(find.byType(AppBar), findsNothing);
     final openingIcon = tester.getRect(find.byType(BackButtonIcon));
+    expect(openingIcon.center, const Offset(40, 32), reason: 'Match the mobile Book Details toolbar');
+    final iconContext = tester.element(find.byType(BackButtonIcon));
+    expect(IconTheme.of(iconContext).color, Theme.of(iconContext).colorScheme.onSurface);
     final openingTarget = tester.getRect(find.byType(BackButton));
+    expect(openingTarget.size, const Size.square(kMinInteractiveDimension));
     final loaderCenter = tester.getCenter(find.byType(CircularProgressIndicator));
-    expect(loaderCenter, const Offset(400, 300));
+    expect(loaderCenter, tester.view.physicalSize.center(Offset.zero));
     gate.complete();
 
     for (var frame = 0; frame < 8 && find.byType(PapyrusReader).evaluate().isEmpty; frame++) {

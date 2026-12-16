@@ -4,260 +4,150 @@ import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/reader/dictionary/reader_dictionary.dart';
-import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/reader/reading_defaults.dart';
 import 'package:papyrus/themes/app_motion.dart';
-import 'package:papyrus/widgets/profile/profile_picker_sheet.dart';
+import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/profile/reading_preview.dart';
 import 'package:papyrus/widgets/settings/settings_row.dart';
 import 'package:papyrus/widgets/settings/settings_section.dart';
+import 'package:papyrus_reader/papyrus_reader.dart';
 import 'package:provider/provider.dart';
 
-/// Reading preferences settings section for ProfilePage.
-class ReadingSettingsSection extends StatelessWidget {
+class ReadingSettingsSection extends StatefulWidget {
   final bool isDesktop;
 
   const ReadingSettingsSection({super.key, this.isDesktop = false});
 
-  static String capitalize(String s) {
-    if (s.isEmpty) {
-      return s;
-    }
+  @override
+  State<ReadingSettingsSection> createState() => _ReadingSettingsSectionState();
+}
 
-    return s[0].toUpperCase() + s.substring(1);
-  }
+class _ReadingSettingsSectionState extends State<ReadingSettingsSection> {
+  ReadingGroup _group = ReadingGroup.books;
+  ReaderPreferences? _preview;
 
   @override
   Widget build(BuildContext context) {
-    if (isDesktop) {
-      return _buildDesktop(context);
+    final store = context.watch<PreferencesProvider>();
+    final theme = Theme.of(context);
+    final format = _group.sampleFormat;
+    final preferences = store.readerPreferences(format, theme.colorScheme);
+    final capabilities = ReaderCapabilities.forFormat(format);
+
+    Widget controls(ReaderSettingsGroup group) => ReaderSettingsControls(
+      key: ValueKey((_group, group)),
+      group: group,
+      preferences: preferences,
+      capabilities: capabilities,
+      fontFamilies: readingFonts,
+      onPreview: (value) => setState(() => _preview = value),
+      onChanged: (value) {
+        setState(() => _preview = null);
+        store.saveReaderPreferences(format, value);
+      },
+    );
+
+    Widget section(
+      String title,
+      List<Widget> children, {
+      double bottomPadding = Spacing.md,
+      double mobileTopPadding = Spacing.lg,
+    }) {
+      if (widget.isDesktop) {
+        return Padding(
+          padding: const EdgeInsets.only(top: Spacing.lg),
+          child: SettingsCard(title: title, bottomPadding: bottomPadding, children: children),
+        );
+      }
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SettingsSectionHeader(
+            title: title,
+            padding: EdgeInsets.only(top: mobileTopPadding, bottom: Spacing.md),
+          ),
+          ...children,
+        ],
+      );
     }
 
-    return _buildMobile(context);
-  }
+    final preview = [
+      _FormatSelector(
+        group: _group,
+        onChanged: (group) => setState(() {
+          _group = group;
+          _preview = null;
+        }),
+      ),
+      const SizedBox(height: Spacing.sm),
+      Text(_group.description, style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      const SizedBox(height: Spacing.md),
+      ReadingPreview(
+        format: format,
+        preferences: _preview ?? preferences,
+        isDesktop: widget.isDesktop,
+      ),
+    ];
 
-  Widget _buildMobile(BuildContext context) {
-    final prefs = context.watch<PreferencesProvider>();
-
+    // The last slider's touch target supplies part of the gap below Typography.
+    const sliderInset = Spacing.sm + Spacing.xs;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SettingsSectionHeader(title: 'Reader preferences'),
-        SettingsRow(label: 'Default font', value: prefs.defaultFont, onTap: () => _showFontPicker(context)),
-        SettingsRow(
-          label: 'Line spacing',
-          value: capitalize(prefs.lineSpacing),
-          onTap: () => _showLineSpacingPicker(context),
+        if (widget.isDesktop) SettingsCard(children: preview) else ...preview,
+        if (capabilities.supportsTextCustomization)
+          section('Typography', [controls(ReaderSettingsGroup.typography)], bottomPadding: Spacing.md - sliderInset),
+        section(
+          'Behavior',
+          [controls(ReaderSettingsGroup.behavior)],
+          mobileTopPadding: capabilities.supportsTextCustomization ? Spacing.lg - sliderInset : Spacing.lg,
         ),
-        SettingsRow(
-          label: 'Reading mode',
-          value: capitalize(prefs.readingMode),
-          onTap: () => _showReadingModePicker(context),
-        ),
-        SettingsToggleRow(
-          label: 'Page turn animation',
-          value: prefs.pageTurnAnimation,
-          onChanged: (value) => prefs.pageTurnAnimation = value,
-        ),
-        const _DictionariesRow(),
-        const SettingsSectionHeader(title: 'Statistics'),
-        const _ResetStatisticsRow(),
+        section('Other', const [_DictionariesRow(), _ResetStatisticsRow()]),
       ],
     );
   }
+}
 
-  Widget _buildDesktop(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final prefs = context.watch<PreferencesProvider>();
+class _FormatSelector extends StatelessWidget {
+  const _FormatSelector({required this.group, required this.onChanged});
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SettingsCard(
-          title: 'Typography',
-          children: [
-            _buildDropdownField(
-              context,
-              label: 'Default font',
-              value: prefs.defaultFont,
-              options: const [
-                'Georgia',
-                'Literata',
-                'Bookerly',
-                'Merriweather',
-                'Noto Serif',
-                'Atkinson Hyperlegible',
-                'Open Dyslexic',
-              ],
-              onChanged: (value) => prefs.defaultFont = value,
-            ),
-            const SizedBox(height: Spacing.lg),
-            Text('Default font size', style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant)),
-            Row(
-              children: [
-                Expanded(
-                  child: Slider(
-                    value: prefs.defaultFontSize.clamp(8, 72),
-                    min: 8,
-                    max: 72,
-                    divisions: 64,
-                    onChanged: (value) => prefs.defaultFontSize = value,
-                  ),
-                ),
-                SizedBox(width: 48, child: Text('${prefs.defaultFontSize.toInt()}px', style: textTheme.bodyMedium)),
-              ],
-            ),
-            const SizedBox(height: Spacing.md),
-            _buildSegmentedField<String>(
-              context,
-              label: 'Line spacing',
-              value: prefs.lineSpacing,
-              options: const {'compact': 'Compact', 'normal': 'Normal', 'relaxed': 'Relaxed'},
-              onChanged: (value) => prefs.lineSpacing = value,
-            ),
-            const SizedBox(height: Spacing.md),
-            _buildSegmentedField<String>(
-              context,
-              label: 'Margins',
-              value: prefs.margins,
-              options: const {'small': 'Small', 'medium': 'Medium', 'large': 'Large'},
-              onChanged: (value) => prefs.margins = value,
-            ),
+  final ReadingGroup group;
+  final ValueChanged<ReadingGroup> onChanged;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      if (constraints.maxWidth < 300 * MediaQuery.textScalerOf(context).scale(1)) {
+        return DropdownButtonFormField<ReadingGroup>(
+          key: ValueKey(group),
+          initialValue: group,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Format', border: OutlineInputBorder()),
+          items: [
+            for (final option in ReadingGroup.values) DropdownMenuItem(value: option, child: Text(option.label)),
           ],
-        ),
-        const SizedBox(height: Spacing.lg),
-        SettingsCard(
-          title: 'Behavior',
-          children: [
-            _buildSegmentedField<String>(
-              context,
-              label: 'Reading mode',
-              value: prefs.readingMode,
-              options: const {'paginated': 'Paginated', 'scroll': 'Continuous scroll'},
-              onChanged: (value) => prefs.readingMode = value,
-            ),
-            const SizedBox(height: Spacing.md),
-            SettingsToggleRow(
-              label: 'Page turn animation',
-              value: prefs.pageTurnAnimation,
-              onChanged: (value) => prefs.pageTurnAnimation = value,
-            ),
-            const _DictionariesRow(),
-          ],
-        ),
-        const SizedBox(height: Spacing.lg),
-        const SettingsCard(title: 'Statistics', children: [_ResetStatisticsRow()]),
-      ],
-    );
-  }
-
-  Widget _buildDropdownField(
-    BuildContext context, {
-    required String label,
-    required String value,
-    required List<String> options,
-    Map<String, String>? labels,
-    required ValueChanged<String> onChanged,
-  }) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant)),
-        const SizedBox(height: Spacing.sm),
-        DropdownMenu<String>(
-          initialSelection: value,
-          expandedInsets: EdgeInsets.zero,
-          dropdownMenuEntries: options.map((option) {
-            final displayLabel = labels?[option] ?? option;
-            return DropdownMenuEntry(value: option, label: displayLabel);
-          }).toList(),
-          onSelected: (selected) {
-            if (selected != null) {
-              onChanged(selected);
+          onChanged: (value) {
+            if (value != null) {
+              onChanged(value);
             }
           },
+        );
+      }
+
+      return SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<ReadingGroup>(
+          showSelectedIcon: false,
+          segments: [
+            for (final option in ReadingGroup.values) ButtonSegment(value: option, label: Text(option.label)),
+          ],
+          selected: {group},
+          onSelectionChanged: (selection) => onChanged(selection.single),
         ),
-      ],
-    );
-  }
-
-  Widget _buildSegmentedField<T>(
-    BuildContext context, {
-    required String label,
-    required T value,
-    required Map<T, String> options,
-    required ValueChanged<T> onChanged,
-  }) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant)),
-        const SizedBox(height: Spacing.sm),
-        SizedBox(
-          width: double.infinity,
-          child: SegmentedButton<T>(
-            segments: options.entries.map((entry) {
-              return ButtonSegment<T>(value: entry.key, label: Text(entry.value));
-            }).toList(),
-            selected: {value},
-            onSelectionChanged: (selected) {
-              onChanged(selected.first);
-            },
-            showSelectedIcon: false,
-          ),
-        ),
-      ],
-    );
-  }
-
-  void _showFontPicker(BuildContext context) {
-    final prefs = context.read<PreferencesProvider>();
-
-    showProfilePickerSheet(
-      context,
-      title: 'Font',
-      items: const [
-        ('Georgia', 'Georgia'),
-        ('Literata', 'Literata'),
-        ('Bookerly', 'Bookerly'),
-        ('Merriweather', 'Merriweather'),
-        ('Noto Serif', 'Noto Serif'),
-        ('Atkinson Hyperlegible', 'Atkinson Hyperlegible'),
-        ('Open Dyslexic', 'Open Dyslexic'),
-      ],
-      selected: prefs.defaultFont,
-      onSelected: (value) => prefs.defaultFont = value,
-    );
-  }
-
-  void _showLineSpacingPicker(BuildContext context) {
-    final prefs = context.read<PreferencesProvider>();
-
-    showProfilePickerSheet(
-      context,
-      title: 'Line spacing',
-      items: const [('Compact', 'compact'), ('Normal', 'normal'), ('Relaxed', 'relaxed')],
-      selected: prefs.lineSpacing,
-      onSelected: (value) => prefs.lineSpacing = value,
-    );
-  }
-
-  void _showReadingModePicker(BuildContext context) {
-    final prefs = context.read<PreferencesProvider>();
-
-    showProfilePickerSheet(
-      context,
-      title: 'Reading mode',
-      items: const [('Paginated', 'paginated'), ('Continuous scroll', 'scroll')],
-      selected: prefs.readingMode,
-      onSelected: (value) => prefs.readingMode = value,
-    );
-  }
+      );
+    },
+  );
 }
 
 class _DictionariesRow extends StatefulWidget {
@@ -277,12 +167,9 @@ class _DictionariesRowState extends State<_DictionariesRow> {
   }
 
   @override
-  Widget build(BuildContext context) => Theme(
-    data: Theme.of(context).copyWith(splashFactory: NoSplash.splashFactory, highlightColor: Colors.transparent),
-    child: SettingsRow(
-      label: 'Dictionaries',
-      onTap: () => context.push('/profile/reading/dictionaries'),
-    ),
+  Widget build(BuildContext context) => SettingsRow(
+    label: 'Dictionaries',
+    onTap: () => context.push('/profile/reading/dictionaries'),
   );
 }
 
@@ -291,7 +178,7 @@ class _ResetStatisticsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SettingsRow(
-    label: 'Reset',
+    label: 'Reset statistics',
     onTap: () => _confirm(context),
   );
 

@@ -74,10 +74,15 @@ final class _ReaderPdfControlsState extends State<ReaderPdfControls> {
         final tools = widget.tools;
         final ready = tools.isReady;
         final compact = widget.compact;
+        // Reserve the back slot, four icon buttons and the zoom percentage.
+        final leadingWidth =
+            AppBarTheme.of(context).leadingWidth ?? kToolbarHeight;
         final showSteps =
             !compact ||
             constraints.maxWidth >=
-                240 + MediaQuery.textScalerOf(context).scale(64);
+                leadingWidth +
+                    4 * kMinInteractiveDimension +
+                    MediaQuery.textScalerOf(context).scale(64);
         final zoomOut = ready && tools.zoom > tools.minimumZoom + .001
             ? () => _run(() => tools.setZoom(tools.zoom - .05))
             : null;

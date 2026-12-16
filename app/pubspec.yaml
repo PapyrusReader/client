@@ -85,6 +85,11 @@ flutter:
     - assets/images/book_placeholder.jpg
     - assets/images/auth-illustration.png
     - assets/images/welcome-illustration.png
+    - fonts/Literata/OFL.txt
+    - fonts/Merriweather/OFL.txt
+    - fonts/NotoSerif/OFL.txt
+    - fonts/AtkinsonHyperlegible/OFL.txt
+    - fonts/RobotoMono/OFL.txt
     - fonts/OpenDyslexic/OFL.txt
 
   fonts:
@@ -100,4 +105,34 @@ flutter:
           style: italic
         - asset: fonts/OpenDyslexic/OpenDyslexic-BoldItalic.otf
           weight: 700
+          style: italic
+    - family: Literata
+      fonts:
+        - asset: fonts/Literata/Literata.ttf
+        - asset: fonts/Literata/Literata-Italic.ttf
+          style: italic
+    - family: Merriweather
+      fonts:
+        - asset: fonts/Merriweather/Merriweather.ttf
+        - asset: fonts/Merriweather/Merriweather-Italic.ttf
+          style: italic
+    - family: Noto Serif
+      fonts:
+        - asset: fonts/NotoSerif/NotoSerif.ttf
+        - asset: fonts/NotoSerif/NotoSerif-Italic.ttf
+          style: italic
+    - family: Atkinson Hyperlegible
+      fonts:
+        - asset: fonts/AtkinsonHyperlegible/AtkinsonHyperlegible-Regular.ttf
+        - asset: fonts/AtkinsonHyperlegible/AtkinsonHyperlegible-Bold.ttf
+          weight: 700
+        - asset: fonts/AtkinsonHyperlegible/AtkinsonHyperlegible-Italic.ttf
+          style: italic
+        - asset: fonts/AtkinsonHyperlegible/AtkinsonHyperlegible-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: Roboto Mono
+      fonts:
+        - asset: fonts/RobotoMono/RobotoMono.ttf
+        - asset: fonts/RobotoMono/RobotoMono-Italic.ttf
           style: italic

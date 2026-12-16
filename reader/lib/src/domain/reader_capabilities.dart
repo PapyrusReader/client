@@ -1,3 +1,5 @@
+import 'reader_types.dart';
+
 final class ReaderCapabilities {
   const ReaderCapabilities({
     this.supportsPagination = false,
@@ -6,8 +8,28 @@ final class ReaderCapabilities {
     this.supportsColumnMode = false,
     this.supportsPageTurnAnimation = false,
     this.supportsLinkHighlighting = false,
+    this.supportsPageAppearance = true,
+    this.supportsColumnsInScroll = true,
   });
 
+  /// Controls available before a document is opened with a built-in engine.
+  factory ReaderCapabilities.forFormat(
+    ReaderFormat format, {
+    bool linkTools = true,
+    bool pageTurnAnimation = true,
+  }) => ReaderCapabilities(
+    supportsPagination: true,
+    supportsScrolling: true,
+    supportsTextCustomization: format.isReflowable,
+    supportsColumnMode: true,
+    supportsColumnsInScroll: !format.isReflowable,
+    supportsPageTurnAnimation: pageTurnAnimation,
+    supportsLinkHighlighting: format == ReaderFormat.pdf && linkTools,
+    supportsPageAppearance: format.isReflowable || format == ReaderFormat.pdf,
+  );
+
+  final bool supportsPageAppearance;
+  final bool supportsColumnsInScroll;
   final bool supportsPagination;
   final bool supportsScrolling;
   final bool supportsTextCustomization;
@@ -19,6 +41,8 @@ final class ReaderCapabilities {
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ReaderCapabilities &&
+          supportsPageAppearance == other.supportsPageAppearance &&
+          supportsColumnsInScroll == other.supportsColumnsInScroll &&
           supportsPagination == other.supportsPagination &&
           supportsScrolling == other.supportsScrolling &&
           supportsTextCustomization == other.supportsTextCustomization &&
@@ -28,6 +52,8 @@ final class ReaderCapabilities {
 
   @override
   int get hashCode => Object.hash(
+    supportsPageAppearance,
+    supportsColumnsInScroll,
     supportsPagination,
     supportsScrolling,
     supportsTextCustomization,

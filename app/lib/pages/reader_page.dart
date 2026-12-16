@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:papyrus/themes/app_accessibility.dart';
+import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/app_page_bar.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/reader/reading_activity_tracker.dart';
@@ -18,6 +19,7 @@ import 'package:papyrus/models/book.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/reader/reader_book_adapter.dart';
+import 'package:papyrus/reader/reading_defaults.dart';
 import 'package:papyrus/reader/reader_session.dart';
 import 'package:papyrus/reader/reader_panel_route.dart';
 import 'package:papyrus/reader/reader_library.dart';
@@ -228,11 +230,7 @@ class _ReaderPageState extends State<ReaderPage> {
         }
       }
 
-      final preferences = ReaderBookAdapter.preferencesFor(
-        context.read<PreferencesProvider>(),
-        Theme.of(context).colorScheme,
-        pdf: format == ReaderFormat.pdf,
-      );
+      final preferences = preferenceStore.readerPreferences(format, Theme.of(context).colorScheme);
 
       setState(() {
         _book = book;
@@ -311,6 +309,23 @@ class _ReaderPageState extends State<ReaderPage> {
       );
     }
 
+    final mobile = MediaQuery.sizeOf(context).width < Breakpoints.desktopSmall;
+    final height = mobile ? AppPageToolbar.height(context) : null;
+    final readerTheme = ReaderThemeData.fromTheme(Theme.of(context)).copyWith(
+      sidePanelWidth: 420,
+      compactToolbarHeight: height,
+      wideToolbarHeight: height,
+    );
+
+    return AppBarTheme(
+      data: AppBarTheme.of(context).copyWith(
+        leadingWidth: mobile ? AppPageToolbar.padding.horizontal + TouchTargets.mobileRecommended : null,
+      ),
+      child: _buildReader(context, readerTheme),
+    );
+  }
+
+  Widget _buildReader(BuildContext context, ReaderThemeData readerTheme) {
     final book = _book;
     final document = _document;
     final preferences = _initialPreferences;
@@ -320,7 +335,7 @@ class _ReaderPageState extends State<ReaderPage> {
         backgroundColor: Theme.of(context).colorScheme.surface,
         body: ReaderSystemTextScope(
           child: SafeArea(
-            child: ReaderOpeningView(onBack: _close, child: _openingIndicator),
+            child: ReaderOpeningView(theme: readerTheme, onBack: _close, child: _openingIndicator),
           ),
         ),
       );
@@ -331,7 +346,7 @@ class _ReaderPageState extends State<ReaderPage> {
         child: PapyrusReader(
           document: document,
           controller: _controller,
-          theme: ReaderThemeData.fromTheme(Theme.of(context)).copyWith(sidePanelWidth: 420),
+          theme: readerTheme,
           highlights: _library!.highlights,
           onEditHighlight: (highlight) => _library!.editHighlight(context, highlight),
           onRemoveHighlight: (highlight) => _library!.removeHighlight(context, highlight),
@@ -348,6 +363,7 @@ class _ReaderPageState extends State<ReaderPage> {
               : null,
           initialLocator: _initialLocator,
           initialPreferences: preferences,
+          fontFamilies: readingFonts,
           builders: ReaderUiBuilders(
             viewport: (_, viewport) => Listener(
               onPointerDown: (event) {
@@ -418,11 +434,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
             _lastReaderPreferences = updated;
 
-            ReaderBookAdapter.persistPreferences(
-              context.read<PreferencesProvider>(),
-              updated,
-              pdf: document.format == ReaderFormat.pdf,
-            );
+            context.read<PreferencesProvider>().saveReaderPreferences(document.format, updated);
           },
           onBack: _close,
         ),

@@ -216,9 +216,14 @@ try {
   assert.ok(beforeWheel && afterWheel && Math.abs(beforeWheel.y - afterWheel.y) < 1,
     'A wheel turn and reversal must restore the same page geometry');
   await openSettings();
-  await select('Slide', 'None');
+  const animation = page.getByRole('switch', { name: /Page turn animation/ });
+  await click(animation);
+  await settle();
+  assert.equal(await animation.isChecked(), false);
   await screenshot('desktop-instant-turns');
-  await select('None', 'Slide');
+  await click(animation);
+  await settle();
+  assert.equal(await animation.isChecked(), true);
   await closeSettings();
   await screenshot('desktop');
   await hideControls();

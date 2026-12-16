@@ -42,8 +42,10 @@ class SettingsCard extends StatelessWidget {
   /// Child widgets.
   final List<Widget> children;
 
+  final double bottomPadding;
+
   /// Creates a settings card widget.
-  const SettingsCard({super.key, this.title, required this.children});
+  const SettingsCard({super.key, this.title, required this.children, this.bottomPadding = Spacing.md});
 
   @override
   Widget build(BuildContext context) {
@@ -56,7 +58,7 @@ class SettingsCard extends StatelessWidget {
         border: Border.all(color: colorScheme.outlineVariant),
         borderRadius: BorderRadius.circular(AppRadius.lg),
       ),
-      padding: const EdgeInsets.all(Spacing.md),
+      padding: EdgeInsets.fromLTRB(Spacing.md, Spacing.md, Spacing.md, bottomPadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

@@ -95,8 +95,9 @@ final class ReaderOpeningView extends StatelessWidget {
           PositionedDirectional(
             top: 0,
             start: 0,
-            child: _ReaderToolbarBackButton(
+            child: ReaderToolbarBackButton(
               onPressed: back,
+              theme: readerTheme,
               height: readerToolbarHeight(
                 context,
                 readerTheme,
@@ -110,20 +111,28 @@ final class ReaderOpeningView extends StatelessWidget {
   }
 }
 
-final class _ReaderToolbarBackButton extends StatelessWidget {
-  const _ReaderToolbarBackButton({
+final class ReaderToolbarBackButton extends StatelessWidget {
+  const ReaderToolbarBackButton({
     required this.onPressed,
     required this.height,
+    required this.theme,
+    super.key,
   });
 
   final VoidCallback onPressed;
   final double height;
+  final ReaderThemeData theme;
 
   @override
   Widget build(BuildContext context) => SizedBox(
     width: AppBarTheme.of(context).leadingWidth ?? kToolbarHeight,
     height: height,
-    child: BackButton(onPressed: onPressed),
+    child: Center(
+      child: SizedBox.square(
+        dimension: theme.minimumTargetSize,
+        child: BackButton(color: theme.onChromeColor, onPressed: onPressed),
+      ),
+    ),
   );
 }
 
@@ -163,7 +172,11 @@ final class ReaderToolbar extends StatelessWidget {
     final back = onBack;
     final leading = back == null
         ? null
-        : _ReaderToolbarBackButton(onPressed: back, height: height);
+        : ReaderToolbarBackButton(
+            onPressed: back,
+            height: height,
+            theme: theme,
+          );
     if (pdfTools case final tools?) {
       return SizedBox(
         height: height,

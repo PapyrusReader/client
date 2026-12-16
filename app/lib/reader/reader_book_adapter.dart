@@ -1,8 +1,6 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
-import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
 
 final class ReaderBookAdapter {
@@ -111,95 +109,6 @@ final class ReaderBookAdapter {
       completedAt: book.completedAt,
       lastReadAt: now,
     );
-  }
-
-  static ReaderPreferences preferencesFor(PreferencesProvider preferences, ColorScheme colors, {bool pdf = false}) {
-    final saved = pdf ? preferences.pdfReaderPreferences : const <String, Object?>{};
-    final columns = ReaderColumnMode.values.where((mode) => mode.name == saved['columns']).firstOrNull;
-    final background = saved['background'];
-    final foreground = saved['foreground'];
-    final dark = saved['dark'];
-
-    return ReaderPreferences(
-      fontFamily: preferences.defaultFont,
-      fontSize: preferences.defaultFontSize,
-      lineHeight: switch (preferences.lineSpacing) {
-        'compact' => 1.25,
-        'relaxed' => 1.75,
-        _ => 1.5,
-      },
-      pageMargins: EdgeInsets.all(switch (preferences.margins) {
-        'small' => 16,
-        'large' => 40,
-        _ => 24,
-      }),
-      backgroundColor: background is int ? Color(background) : colors.surface,
-      foregroundColor: foreground is int ? Color(foreground) : colors.onSurface,
-      brightness: dark is bool ? (dark ? Brightness.dark : Brightness.light) : colors.brightness,
-      columnMode: columns ?? ReaderColumnMode.single,
-      layoutMode: (pdf ? saved['readingMode'] : preferences.readingMode) == 'scroll'
-          ? ReaderLayoutMode.scroll
-          : ReaderLayoutMode.paginated,
-      pageTurnAnimation: preferences.pageTurnAnimation,
-      highlightLinks: saved['highlightLinks'] != false,
-    );
-  }
-
-  static void persistPreferences(PreferencesProvider target, ReaderPreferences preferences, {bool pdf = false}) {
-    if (pdf) {
-      target.pdfReaderPreferences = {
-        'columns': preferences.columnMode.name,
-        'highlightLinks': preferences.highlightLinks,
-        'background': preferences.backgroundColor.toARGB32(),
-        'foreground': preferences.foregroundColor.toARGB32(),
-        'dark': preferences.brightness == Brightness.dark,
-        'readingMode': preferences.layoutMode == ReaderLayoutMode.scroll ? 'scroll' : 'paginated',
-      };
-
-      return;
-    }
-
-    final fontFamily = preferences.fontFamily;
-
-    if (fontFamily != null && target.defaultFont != fontFamily) {
-      target.defaultFont = fontFamily;
-    }
-
-    if (target.defaultFontSize != preferences.fontSize) {
-      target.defaultFontSize = preferences.fontSize;
-    }
-
-    final lineSpacing = switch (preferences.lineHeight) {
-      < 1.4 => 'compact',
-      > 1.6 => 'relaxed',
-      _ => 'normal',
-    };
-
-    if (target.lineSpacing != lineSpacing) {
-      target.lineSpacing = lineSpacing;
-    }
-
-    final margin = preferences.pageMargins.left;
-
-    final margins = switch (margin) {
-      < 20 => 'small',
-      > 32 => 'large',
-      _ => 'medium',
-    };
-
-    if (target.margins != margins) {
-      target.margins = margins;
-    }
-
-    if (target.pageTurnAnimation != preferences.pageTurnAnimation) {
-      target.pageTurnAnimation = preferences.pageTurnAnimation;
-    }
-
-    final readingMode = preferences.layoutMode == ReaderLayoutMode.scroll ? 'scroll' : 'paginated';
-
-    if (target.readingMode != readingMode) {
-      target.readingMode = readingMode;
-    }
   }
 
   static double _totalProgression(ReaderLocator locator) {

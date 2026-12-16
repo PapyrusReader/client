@@ -33,6 +33,7 @@ dev_dependencies:
 
 flutter:
   assets:
+    - assets/preview/
     - path: assets/epub_worker
       platforms: [web]
       transformers:
