@@ -79,11 +79,13 @@ jobs:
           chmod 600 "$ANDROID_KEYSTORE_PATH"
       - name: Install locked dependencies
         run: flutter pub get --enforce-lockfile
+      # Flutter needs the build's pub step to regenerate the Android registrant without test plugins.
       - name: Build signed Google Play bundle
         run: |
-          flutter build appbundle --no-pub --flavor play --release \
+          flutter build appbundle --flavor play --release \
             --dart-define=PAPYRUS_API_BASE_URL="$PAPYRUS_API_BASE_URL" \
             --dart-define=POWERSYNC_SERVICE_URL="$POWERSYNC_SERVICE_URL"
+          git diff --exit-code HEAD -- pubspec.lock
       - name: Check Play distribution permissions
         run: python ../tools/client/check_android_distribution.py build/app/intermediates/merged_manifests/playRelease/processPlayReleaseManifest/AndroidManifest.xml --flavor play
       - name: Check 16 KB native and bundle alignment
@@ -96,9 +98,10 @@ jobs:
       - name: Package signed direct-install APK
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
-          flutter build appbundle --no-pub --flavor direct --release \
+          flutter build appbundle --flavor direct --release \
             --dart-define=PAPYRUS_API_BASE_URL="$PAPYRUS_API_BASE_URL" \
             --dart-define=POWERSYNC_SERVICE_URL="$POWERSYNC_SERVICE_URL"
+          git diff --exit-code HEAD -- pubspec.lock
           python ../tools/client/check_android_distribution.py build/app/intermediates/merged_manifests/directRelease/processDirectReleaseManifest/AndroidManifest.xml --flavor direct
           python ../tools/client/package_android_apk.py build/app/outputs/bundle/directRelease/app-direct-release.aab \
             --bundletool "$RUNNER_TEMP/bundletool.jar" \
