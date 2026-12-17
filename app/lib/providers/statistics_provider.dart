@@ -181,6 +181,7 @@ class StatisticsProvider extends ChangeNotifier {
       for (final book in store.books)
         if (!trackedBooks.contains(book.id) &&
             book.completedAt != null &&
+            store.isAfterStatisticsReset(book.completedAt!) &&
             !book.completedAt!.isBefore(start) &&
             book.completedAt!.isBefore(end))
           book.id,
@@ -439,7 +440,10 @@ class StatisticsProvider extends ChangeNotifier {
           for (final activity in _dataStore?.effectiveReadingActivities ?? <ReadingActivity>[])
             activity.startTime.toLocal(),
           for (final book in _dataStore?.books ?? [])
-            if (book.completedAt != null && !trackedBooks.contains(book.id)) book.completedAt!.toLocal(),
+            if (book.completedAt != null &&
+                _dataStore!.isAfterStatisticsReset(book.completedAt!) &&
+                !trackedBooks.contains(book.id))
+              book.completedAt!.toLocal(),
         ].where((date) => !date.isAfter(now)).toList()..sort();
         final first = dates.isEmpty ? now : dates.first;
         return (start: DateTime(first.year, first.month, first.day), end: DateTime(now.year, now.month, now.day + 1));

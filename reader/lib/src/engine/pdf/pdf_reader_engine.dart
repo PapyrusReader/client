@@ -36,13 +36,10 @@ final class PdfReaderEngine extends ReaderEngine {
   };
 
   @override
-  ReaderCapabilities get capabilities => ReaderCapabilities(
-    supportsLinkHighlighting:
-        _document?.format == ReaderFormat.pdf && _facade is PdfReaderTools,
-    supportsPagination: true,
-    supportsScrolling: true,
-    supportsTextCustomization: false,
-    supportsColumnMode: true,
+  ReaderCapabilities get capabilities => ReaderCapabilities.forFormat(
+    _document?.format ?? ReaderFormat.pdf,
+    linkTools: _facade is PdfReaderTools,
+    pageTurnAnimation: _facadeFactory == null,
   );
 
   @override
@@ -122,7 +119,6 @@ final class PdfReaderEngine extends ReaderEngine {
           (bytes) => createPdfrxFacade(
             bytes,
             sourceName: document.id,
-            preserveColors: document.format != ReaderFormat.pdf,
             initialView: document.initialPdfView,
             preferInitialLocator: initialLocator != null,
             onViewChanged: document.onPdfViewChanged,
@@ -406,11 +402,10 @@ final class PdfReaderEngine extends ReaderEngine {
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        final facingPages = switch (_preferences.columnMode) {
-          ReaderColumnMode.double => constraints.maxWidth >= 600,
-          ReaderColumnMode.single => false,
-          ReaderColumnMode.automatic => constraints.maxWidth >= 1000,
-        };
+        final facingPages = _preferences.facingPages(
+          _document!.format,
+          constraints.maxWidth,
+        );
         _facingPages = facingPages;
         if (_facadeFactory != null && _viewportReady == null) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -428,7 +423,10 @@ final class PdfReaderEngine extends ReaderEngine {
             pageIndex: locator.pageIndex,
             facingPages: facingPages,
             backgroundColor: _preferences.backgroundColor,
-            brightness: _preferences.brightness,
+            // Only PDFs invert both the page and its surrounding background.
+            brightness: _document!.format == ReaderFormat.pdf
+                ? _preferences.brightness
+                : Brightness.light,
             layoutMode: _preferences.layoutMode,
             highlightLinks: _preferences.highlightLinks,
             pageTurnAnimation: _preferences.pageTurnAnimation,

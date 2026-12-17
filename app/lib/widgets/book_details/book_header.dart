@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/models/book.dart';
+import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/book_details/book_action_buttons.dart';
 import 'package:papyrus/widgets/book_details/book_cover_image.dart';
@@ -81,6 +82,10 @@ class BookHeader extends StatelessWidget {
                 book.allAuthors,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(color: colorScheme.onSurfaceVariant),
               ),
+              if (book.readingStatus == LibraryReadingStatus.completed) ...[
+                const SizedBox(height: Spacing.xs),
+                Text(book.readingStatus.label, style: Theme.of(context).textTheme.labelMedium),
+              ],
               const SizedBox(height: Spacing.md),
 
               // Action buttons
@@ -97,7 +102,7 @@ class BookHeader extends StatelessWidget {
                 const SizedBox(height: Spacing.sm),
                 _ReadingError(message: error, onRetry: onRetryReading),
               ],
-              if (book.currentPosition > 0 || book.isPhysical) ...[
+              if (book.displayProgress != null || book.isPhysical) ...[
                 const SizedBox(height: Spacing.md),
                 _buildProgressBar(),
               ],
@@ -149,6 +154,10 @@ class BookHeader extends StatelessWidget {
             style: Theme.of(context).textTheme.titleMedium?.copyWith(color: colorScheme.onSurfaceVariant),
             textAlign: TextAlign.center,
           ),
+          if (book.readingStatus == LibraryReadingStatus.completed) ...[
+            const SizedBox(height: Spacing.xs),
+            Text(book.readingStatus.label, style: Theme.of(context).textTheme.labelMedium),
+          ],
           const SizedBox(height: Spacing.md),
 
           // Action buttons
@@ -165,7 +174,10 @@ class BookHeader extends StatelessWidget {
             const SizedBox(height: Spacing.sm),
             _ReadingError(message: error, onRetry: onRetryReading),
           ],
-          if (book.currentPosition > 0 || book.isPhysical) ...[const SizedBox(height: Spacing.md), _buildProgressBar()],
+          if (book.displayProgress != null || book.isPhysical) ...[
+            const SizedBox(height: Spacing.md),
+            _buildProgressBar(),
+          ],
           const SizedBox(height: Spacing.md),
         ],
       ),
@@ -175,7 +187,7 @@ class BookHeader extends StatelessWidget {
   Widget _buildProgressBar() => ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 320),
     child: BookProgressBar(
-      progress: book.currentPosition,
+      progress: book.displayProgress ?? 0,
       currentPage: book.currentPage,
       totalPages: book.pageCount,
       onTap: book.isPhysical ? onUpdateProgress : null,

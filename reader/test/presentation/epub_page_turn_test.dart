@@ -7,6 +7,19 @@ import 'package:papyrus_reader/src/engine/epub/epub_rich_layout.dart';
 import '../support/in_process_epub_worker.dart';
 import '../support/synthetic_epub.dart';
 
+final _pager = find.byKey(const ValueKey('epub-pager'));
+
+Finder _spread(EpubReaderEngine engine) => find.byKey(
+  ValueKey((
+    'epub-spread',
+    engine.locator.spineIndex,
+    engine.locator.textOffset!,
+  )),
+);
+
+double _displacement(WidgetTester tester, EpubReaderEngine engine) =>
+    tester.getTopLeft(_pager).dx - tester.getTopLeft(_spread(engine)).dx;
+
 void main() {
   testWidgets(
     'small EPUB wheel turns cross chapters instantly with animations enabled',
@@ -44,12 +57,9 @@ void main() {
         );
         for (var frame = 0; frame < 20; frame++) {
           await tester.pump(const Duration(milliseconds: 16));
-          final pages = tester
-              .widget<PageView>(find.byType(PageView))
-              .controller!;
           expect(
-            pages.page,
-            closeTo(pages.page!.roundToDouble(), .000001),
+            _displacement(tester, engine),
+            0,
             reason: 'Wheel turns must never animate',
           );
         }
@@ -78,10 +88,9 @@ void main() {
       MaterialApp(home: Builder(builder: engine.buildViewport)),
     );
     await tester.pumpAndSettle();
-    final viewport = find.byType(PageView);
-    final pages = tester.widget<PageView>(viewport).controller!;
+    final viewport = _pager;
     final bounds = tester.getRect(viewport);
-    pages.jumpTo(bounds.width * .9);
+    await pumpReaderCommand(tester, engine.goNext());
     await tester.pump();
     final margin = Rect.fromLTRB(0, 0, bounds.left, 800);
     final clippedText = tester
@@ -107,14 +116,14 @@ void main() {
     );
     await gesture.moveBy(const Offset(30, 0));
     await tester.pump();
-    final before = pages.position.pixels;
+    final before = _displacement(tester, engine);
     await gesture.moveBy(const Offset(150, 0));
     await tester.pump(const Duration(milliseconds: 16));
-    expect(pages.position.pixels, closeTo(before - 150, 1));
+    expect(_displacement(tester, engine), closeTo(before - 150, 1));
     await gesture.moveBy(const Offset(450, 0));
     await gesture.up();
     await tester.pumpAndSettle();
-    expect(pages.page, 0);
+    expect(engine.locator.textOffset, 0);
     expect(tester.takeException(), isNull);
   });
 
@@ -139,7 +148,7 @@ void main() {
           MaterialApp(home: Builder(builder: engine.buildViewport)),
         );
         await tester.pumpAndSettle();
-        final bounds = tester.getRect(find.byType(PageView));
+        final bounds = tester.getRect(_pager);
         expect(bounds.width, 800);
         for (final direction in [1, -1]) {
           final before = engine.locator;
@@ -151,17 +160,14 @@ void main() {
           );
           await gesture.moveBy(Offset(-30.0 * direction, 0));
           await tester.pump();
-          final pages = tester
-              .widget<PageView>(find.byType(PageView))
-              .controller!;
-          final position = pages.position.pixels;
+          final position = _displacement(tester, engine);
           await gesture.moveBy(Offset(-120.0 * direction, 0));
           await tester.pump(const Duration(milliseconds: 16));
           expect(
-            pages.position.pixels,
+            _displacement(tester, engine),
             closeTo(position + (animation ? 120 * direction : 0), 1),
           );
-          expect(tester.getRect(find.byType(PageView)), bounds);
+          expect(tester.getRect(_pager), bounds);
           await gesture.moveBy(Offset(-450.0 * direction, 0));
           await gesture.up();
           await tester.pumpAndSettle();
@@ -198,11 +204,12 @@ void main() {
           Finder spread(int spine) =>
               find.byKey(ValueKey(('epub-spread', spine, 0)));
           for (final direction in [1, -1]) {
-            final viewport = find.byType(PageView);
+            final viewport = _pager;
             final before = engine.snapshot.locator;
             final bounds = tester.getRect(viewport);
             final outgoing = spread(direction > 0 ? 0 : 1);
             final incoming = spread(direction > 0 ? 1 : 0);
+            final mounted = tester.element(incoming);
             final gesture = await tester.startGesture(
               bounds.center,
               kind: kind,
@@ -262,6 +269,7 @@ void main() {
               direction > 0 ? 1 : 0,
             );
             expect(tester.getRect(incoming), bounds);
+            expect(tester.element(incoming), same(mounted));
           }
 
           expect(tester.takeException(), isNull);
@@ -288,9 +296,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await pumpReaderCommand(tester, engine.goNext());
-      final controller = tester
-          .widget<PageView>(find.byType(PageView))
-          .controller!;
+      final mounted = tester.element(_spread(engine));
       final location = engine.locator;
       final revision = engine.restorationRevision;
       await engine.updatePreferences(
@@ -299,32 +305,33 @@ void main() {
       await tester.pump();
       expect(engine.restorationRevision, revision);
       expect(engine.locator, location);
-      expect(
-        tester.widget<PageView>(find.byType(PageView)).controller,
-        same(controller),
-      );
+      expect(tester.element(_spread(engine)), same(mounted));
       final next = engine.goNext();
       await tester.pump();
-      expect(controller.page, 2);
+      expect(engine.snapshot.locationLabel, contains('Page 3 of'));
       await next;
       final gesture = await tester.startGesture(
-        tester.getBottomLeft(find.byType(PageView)) + const Offset(10, -10),
+        tester.getBottomLeft(_pager) + const Offset(10, -10),
         kind: kind,
       );
       await gesture.moveBy(const Offset(-150, 0));
       await tester.pump(const Duration(milliseconds: 16));
-      expect(controller.page, 2, reason: 'No sliding while a finger is down');
+      expect(
+        _displacement(tester, engine),
+        0,
+        reason: 'No sliding while a finger is down',
+      );
       await gesture.up();
       await tester.pump();
-      expect(controller.page, 3);
+      expect(engine.snapshot.locationLabel, contains('Page 4 of'));
       await tester.pumpAndSettle();
       await tester.dragFrom(
-        tester.getBottomLeft(find.byType(PageView)) + const Offset(10, -10),
+        tester.getBottomLeft(_pager) + const Offset(10, -10),
         const Offset(150, 0),
         kind: kind,
       );
       await tester.pump();
-      expect(controller.page, 2);
+      expect(engine.snapshot.locationLabel, contains('Page 3 of'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
@@ -365,11 +372,10 @@ void main() {
         }
 
         if (!reducedMotion && pageTurnAnimation) {
-          final controller = tester
-              .widget<PageView>(find.byType(PageView))
-              .controller!;
-          expect(controller.page, greaterThan(0));
-          expect(controller.page, lessThan(1));
+          expect(
+            _displacement(tester, engine).abs(),
+            inExclusiveRange(0, tester.getSize(_pager).width),
+          );
           expect((engine.snapshot.locator as EpubReaderLocator).spineIndex, 0);
         }
 
@@ -384,11 +390,10 @@ void main() {
         }
 
         if (!reducedMotion && pageTurnAnimation) {
-          final controller = tester
-              .widget<PageView>(find.byType(PageView))
-              .controller!;
-          expect(controller.page, greaterThan(0));
-          expect(controller.page, lessThan(1));
+          expect(
+            _displacement(tester, engine).abs(),
+            inExclusiveRange(0, tester.getSize(_pager).width),
+          );
           expect((engine.snapshot.locator as EpubReaderLocator).spineIndex, 1);
         }
 
@@ -423,26 +428,25 @@ void main() {
           );
           await tester.pumpAndSettle();
           await pumpReaderCommand(tester, engine.goNext());
-          final controller = tester
-              .widget<PageView>(find.byType(PageView))
-              .controller!;
-          expect(controller.page, 1);
+          expect(engine.snapshot.locationLabel, contains('Page 2 of'));
           final before = engine.snapshot;
           final turn = direction > 0 ? engine.goNext() : engine.goPrevious();
           await tester.pump();
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 16));
-          expect(controller.page, isNot(1));
-          expect((controller.page! - 1).abs(), lessThan(.5));
+          expect(
+            _displacement(tester, engine).abs(),
+            inExclusiveRange(0, tester.getSize(_pager).width / 2),
+          );
           final gesture = await tester.startGesture(
-            tester.getBottomLeft(find.byType(PageView)) + const Offset(10, -10),
+            tester.getBottomLeft(_pager) + const Offset(10, -10),
             kind: kind,
           );
           await gesture.moveBy(Offset(40.0 * direction, 0));
           await tester.pump(const Duration(milliseconds: 200));
           await gesture.up();
           await pumpReaderCommand(tester, turn);
-          expect(controller.page, 1);
+          expect(engine.snapshot.locationLabel, contains('Page 2 of'));
           expect(engine.snapshot.locator, before.locator);
           expect(engine.snapshot.locationLabel, before.locationLabel);
           expect(
@@ -455,8 +459,8 @@ void main() {
           );
           await pumpReaderCommand(tester, engine.goNext());
           expect(
-            controller.page,
-            2,
+            engine.snapshot.locationLabel,
+            contains('Page 3 of'),
             reason: 'The next command must not skip a page',
           );
           expect(tester.takeException(), isNull);
@@ -464,6 +468,54 @@ void main() {
       );
     }
   }
+
+  testWidgets(
+    'crossing the midpoint keeps both spreads mounted and progress unchanged',
+    (tester) async {
+      final engine = testEpubEngine();
+      await engine.load(
+        ReaderDocument(
+          id: 'retained',
+          format: ReaderFormat.epub,
+          loadBytes: () async => syntheticEpub(longChapter: true),
+        ),
+        preferences: const ReaderPreferences(),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(home: Builder(builder: engine.buildViewport)),
+      );
+      await tester.pumpAndSettle();
+      final before = engine.snapshot;
+      final layers = find.byType(EpubSpreadSelection);
+      final outgoing = tester.element(layers.first);
+      final incoming = tester.element(layers.last);
+      expect(incoming, isNot(same(outgoing)));
+      final gesture = await tester.startGesture(const Offset(700, 300));
+      await gesture.moveBy(const Offset(-500, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(_displacement(tester, engine), closeTo(500, 1));
+      expect(tester.element(layers.first), same(outgoing));
+      expect(tester.element(layers.last), same(incoming));
+      expect(engine.locator, before.locator);
+      expect(engine.snapshot.coverage, before.coverage);
+      await gesture.moveBy(const Offset(470, 0));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(engine.locator, before.locator);
+      expect(_displacement(tester, engine), 0);
+
+      final cancelled = await tester.startGesture(const Offset(700, 300));
+      await cancelled.moveBy(const Offset(-500, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      await cancelled.cancel();
+      await tester.pumpAndSettle();
+      expect(engine.locator, before.locator);
+      expect(_displacement(tester, engine), 0);
+      await pumpReaderCommand(tester, engine.goNext());
+      expect(tester.element(layers.at(1)), same(incoming));
+    },
+  );
 
   testWidgets('queued turns continue visually into a multipage destination', (
     tester,
@@ -493,7 +545,8 @@ void main() {
     );
     expect(engine.locator.spineIndex, 1);
     expect(engine.locator.textOffset, greaterThan(0));
-    expect(tester.widget<PageView>(find.byType(PageView)).controller!.page, 3);
+    expect(engine.snapshot.locationLabel, contains('Page 3 of'));
+    expect(_displacement(tester, engine), 0);
     expect(tester.takeException(), isNull);
   });
 
@@ -589,13 +642,7 @@ void main() {
       expect(engine.chapterCount, 1);
       expect(engine.snapshot.contentReady, isTrue);
       expect(engine.snapshot.atEnd, isFalse);
-      expect(
-        tester
-            .widget<PageView>(find.byType(PageView))
-            .childrenDelegate
-            .estimatedChildCount,
-        lessThanOrEqualTo(7),
-      );
+      expect(find.byType(EpubSpreadSelection), findsNWidgets(2));
 
       for (var i = 0; i < 8; i++) {
         await pumpReaderCommand(tester, engine.goNext());
@@ -616,11 +663,11 @@ void main() {
         ),
       );
       expect(engine.locator.textOffset, 60000);
-      final page = tester
-          .widget<PageView>(find.byType(PageView))
-          .controller!
-          .page!;
-      expect(page, greaterThan(8));
+      final page = RegExp(
+        r'Page (\d+) of',
+      ).firstMatch(engine.snapshot.locationLabel!)!;
+      expect(int.parse(page[1]!), greaterThan(8));
+      expect(find.byType(EpubSpreadSelection), findsNWidgets(3));
       await engine.updatePreferences(const ReaderPreferences(fontSize: 22));
       await tester.pumpAndSettle();
       expect(engine.locator.textOffset, 60000);

@@ -41,6 +41,7 @@ class ReadingActivityTracker {
   String _coverageKey = '';
   final List<ReadingActivity> _pending = [];
   Map<String, dynamic>? _pendingPatch;
+  ReadingActivity? _pendingCompletion;
   Future<void> _writes = Future.value();
 
   bool get _active =>
@@ -74,6 +75,29 @@ class ReadingActivityTracker {
     if (changed || wasActive != _active) {
       unawaited(_drain());
     }
+  }
+
+  void resumeReading() {
+    _pendingPatch = {...?_pendingPatch, 'reading_status': 'inProgress'};
+    unawaited(_drain());
+  }
+
+  void completeBook(DateTime at) {
+    _pendingPatch = {...?_pendingPatch, 'reading_status': 'completed'};
+    _pendingCompletion ??= ReadingActivity(
+      id: const Uuid().v4(),
+      bookId: book.id,
+      bookTitle: book.title,
+      startTime: at,
+      endTime: at,
+      createdAt: at,
+      source: 'reader',
+      kind: 'completion',
+      deviceId: deviceId,
+      shelfIds: List.of(shelfIds),
+    );
+
+    unawaited(_drain());
   }
 
   String _exposureKey(ReaderContentCoverage extent) =>
@@ -124,6 +148,7 @@ class ReadingActivityTracker {
     };
 
     _pendingPatch = {
+      ...?_pendingPatch,
       'reader_locator': locator.toJson(),
       'current_position': position,
       'last_read_at': _now().toUtc().toIso8601String(),
@@ -196,21 +221,27 @@ class ReadingActivityTracker {
 
   Future<void> _drain() {
     final operation = _writes.then((_) async {
-      if (!repository.isCurrent || _pending.isEmpty && _pendingPatch == null) {
+      if (!repository.isCurrent || _pending.isEmpty && _pendingPatch == null && _pendingCompletion == null) {
         return;
       }
 
       final batch = List<ReadingActivity>.from(_pending);
       final patch = _pendingPatch;
+      final completion = _pendingCompletion;
 
       try {
         await repository.commitTracking(
           activities: batch,
-          readerBookId: patch == null ? null : book.id,
+          readerBookId: book.id,
+          readerCompletion: completion,
           readerPatch: patch,
         );
 
         _pending.removeWhere((activity) => batch.any((saved) => saved.id == activity.id));
+
+        if (identical(_pendingCompletion, completion)) {
+          _pendingCompletion = null;
+        }
 
         if (identical(_pendingPatch, patch)) {
           _pendingPatch = null;
@@ -230,7 +261,7 @@ class ReadingActivityTracker {
     _disposed = true;
     await _drain();
 
-    if (repository.isCurrent && (_pending.isNotEmpty || _pendingPatch != null)) {
+    if (repository.isCurrent && (_pending.isNotEmpty || _pendingPatch != null || _pendingCompletion != null)) {
       _disposed = false;
       _started = _active ? _now().toUtc() : null;
       _timer = Timer.periodic(checkpointInterval, (_) => unawaited(flush()));

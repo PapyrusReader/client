@@ -16,7 +16,7 @@ class LibraryRowMapper<T> {
   const LibraryRowMapper(this.table, this.toRow, this.fromRow);
 }
 
-const trackingTableNames = ['reading_goals', 'reading_activities', 'goal_periods'];
+const trackingTableNames = ['reading_goals', 'reading_activities', 'goal_periods', 'statistics_resets'];
 const libraryTableNames = [
   ...trackingTableNames,
   'tracking_staging',

@@ -9,10 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from papyrus.core.exceptions import NotFoundError, ValidationError
-from papyrus.models import SyncReadingActivity, SyncReadingGoal
+from papyrus.models import SyncReadingActivity, SyncReadingGoal, SyncStatisticsReset
 from papyrus.schemas.goal import CreateGoalRequest, Goal, UpdateGoalRequest
 from papyrus.schemas.sync import PowerSyncCrudMutation
-from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule
+from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule, StatisticsReset
 from papyrus.services.goal_progress import calendar_period, project_goal
 from papyrus.services.library_sync import owned_row
 from papyrus.services.sync import apply_powersync_upload_batch
@@ -20,7 +20,25 @@ from papyrus.services.sync import apply_powersync_upload_batch
 
 async def activities(session: AsyncSession, user_id: UUID) -> list[Activity]:
     result = await session.execute(select(SyncReadingActivity).where(SyncReadingActivity.owner_user_id == user_id))
-    return [Activity.model_validate(row.payload) for row in result.scalars()]
+    ledger = [Activity.model_validate(row.payload) for row in result.scalars()]
+    reset = await session.get(SyncStatisticsReset, user_id)
+
+    if reset is None:
+        return ledger
+
+    cutoff = StatisticsReset.model_validate(reset.payload).reset_at
+    visible = []
+
+    for activity in ledger:
+        if activity.end_time <= cutoff:
+            continue
+
+        if activity.start_time < cutoff:
+            activity = activity.model_copy(update={"start_time": cutoff, "start_position": None})
+
+        visible.append(activity)
+
+    return visible
 
 
 def goal_response(definition: GoalDefinition, ledger: list[Activity]) -> Goal:

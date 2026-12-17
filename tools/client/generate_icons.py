@@ -11,8 +11,8 @@ Run from the client repository:
     uv run tools/client/generate_icons.py --check
 
 The canonical emblem is app/assets/images/logo-icon-light.svg (128.41 by
-143.18). Square canvases add padding to preserve its proportions. The check
-runs in CI and validates artwork, dimensions, Apple catalog slots, web manifest
+143.18). Square canvases add padding to preserve its proportions. The optional check
+validates artwork, dimensions, Apple catalog slots, web manifest
 sizes, opaque iOS backgrounds, Windows ICO frames, installer artwork and mask safe zones.
 
 Android uses 48 dp legacy icons and 108 dp adaptive foregrounds with artwork

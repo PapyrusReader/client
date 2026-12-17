@@ -1,14 +1,6 @@
 name: Reader journeys and recovery
 
 on:
-  workflow_call:
-    inputs:
-      full:
-        type: boolean
-        default: false
-      contract:
-        type: boolean
-        default: false
   schedule:
     - cron: '19 2 * * *'
   workflow_dispatch:
@@ -18,10 +10,6 @@ on:
         required: false
         type: string
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 permissions:
   contents: read
 
@@ -29,32 +17,7 @@ env:
   JOURNEY_SEED: ${{ inputs.seed || (github.event_name == 'schedule' && github.run_id) || '42' }}
 
 jobs:
-  select:
-    runs-on: ubuntu-latest
-    outputs:
-      android: ${{ steps.paths.outputs.android }}
-      history: ${{ steps.paths.outputs.history }}
-    steps:
-      - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
-        with:
-          fetch-depth: 0
-      - id: paths
-        env:
-          FULL: ${{ inputs.full }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if [[ "$FULL" != true && -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
-            git diff --no-renames --name-only -z "$BASE...$HEAD_SHA" | bash .github/scripts/select_journeys.sh >> "$GITHUB_OUTPUT"
-          else
-            printf 'android=full\nhistory=true\n' >> "$GITHUB_OUTPUT"
-          fi
-        shell: bash
-
   history:
-    needs: select
-    if: needs.select.outputs.history == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -68,29 +31,9 @@ jobs:
       - run: uv run --script tools/client/test_browser_history.py app/build/web
 
   sync:
-    needs: select
-    if: inputs.contract || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - uses: ./.github/actions/setup-flutter
-      - name: Install Toxiproxy
-        run: |
-          curl -fsSL --retry 3 https://github.com/Shopify/toxiproxy/releases/download/v2.13.0/toxiproxy-server-linux-amd64 -o "$RUNNER_TEMP/toxiproxy-server"
-          echo 'bf529e8bb9a05cd293f45a3f1d0aa66ff9469680dcdca7e0ebeae21f1b83de89  toxiproxy-server' | (cd "$RUNNER_TEMP" && sha256sum -c -)
-          chmod +x "$RUNNER_TEMP/toxiproxy-server"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - run: flutter pub get --enforce-lockfile
-        working-directory: app
-      - run: tools/client/run_sync_fault.sh server
+    uses: ./.github/workflows/sync-ci.yml
 
   android:
-    needs: select
-    if: needs.select.outputs.android != 'none'
-    env:
-      JOURNEY_SUITE: ${{ needs.select.outputs.android }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -118,8 +61,7 @@ jobs:
           target: google_apis
           profile: pixel_6
           script: tools/client/mobile_journey.sh emulator-5554
-      - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        uses: reactivecircus/android-emulator-runner@v2
+      - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
           arch: x86_64
@@ -143,7 +85,6 @@ jobs:
           path: app/build/app/outputs/androidTest-results/**/logcat-*.txt
 
   ios:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 45
     steps:

@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
 import 'package:papyrus_reader/src/engine/pdf/pdf_facade.dart';
+
+import '../support/in_process_epub_worker.dart';
 
 void main() {
   ReaderDocument document({ReaderFormat format = ReaderFormat.pdf}) {
@@ -353,6 +356,46 @@ void main() {
             ),
           ),
         );
+      },
+    );
+
+    testWidgets(
+      'dark comic spreads keep the app background and original artwork',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        final facade = FakePdfFacade(pageCount: 3);
+        final engine = PdfReaderEngine(
+          facadeFactory: (_) async => facade,
+          workerFactory: () async => InProcessEpubWorker(),
+        );
+        addTearDown(engine.dispose);
+        const preferences = ReaderPreferences(
+          brightness: Brightness.dark,
+          backgroundColor: Color(0xff1c1b1f),
+          columnMode: ReaderColumnMode.double,
+        );
+        await engine.load(
+          ReaderDocument(
+            id: 'comic',
+            format: ReaderFormat.cbz,
+            loadBytes: () async =>
+                File('test/fixtures/comics/pages.cbz').readAsBytesSync(),
+          ),
+          preferences: preferences,
+        );
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Builder(builder: engine.buildViewport),
+          ),
+        );
+        final viewport = facade.lastConfiguration!;
+        expect(viewport.facingPages, isTrue);
+        expect(viewport.backgroundColor, preferences.backgroundColor);
+        expect(viewport.brightness, Brightness.light);
+        expect(engine.snapshot.preferences, preferences);
       },
     );
 

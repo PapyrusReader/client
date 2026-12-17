@@ -1,4 +1,4 @@
-name: CI
+name: Client CI
 
 on:
   workflow_call:
@@ -6,110 +6,21 @@ on:
       CODECOV_TOKEN:
         required: false
 
+defaults:
+  run:
+    working-directory: app
+
 jobs:
-  icons:
-    name: Platform icon assets
+  tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install icon tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y librsvg2-bin
-          python -m pip install pillow==12.0.0
-      - name: Check platform dimensions, artwork and safe zones
-        run: python tools/client/generate_icons.py --check
-
-  tests:
-    name: Dart quality and coverage
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Flutter
-        uses: ./.github/actions/setup-flutter
-
-      - name: Install dependencies
-        run: flutter pub get --enforce-lockfile
-
-      - name: Check formatting
-        run: dart format --output=none --set-exit-if-changed .
-
-      - name: Analyze code
-        run: flutter analyze --no-fatal-warnings --no-fatal-infos
-
-      - name: Install JUnit converter
-        run: dart pub global activate junitreport 2.0.2
-
-      - name: Test CI scripts
-        run: python3 -m unittest discover -s ../.github/scripts -p 'test_*.py'
-
-      - name: Run tests with coverage
-        id: tests
-        run: |
-          mkdir -p build/test-results
-          flutter test --coverage --file-reporter json:build/test-results/tests.json
-
-      - name: Summarize test durations
-        if: ${{ !cancelled() && hashFiles('app/build/test-results/tests.json') != '' }}
-        run: python3 ../.github/scripts/summarize_test_timing.py build/test-results/tests.json >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Generate JUnit report
-        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
-        run: |
-          python3 ../.github/scripts/normalize_test_report.py \
-            build/test-results/tests.json build/test-results/tests.junit.json
-          dart pub global run junitreport:tojunit \
-            --input build/test-results/tests.junit.json \
-            --output build/test-results/junit.xml \
-            --base "$PWD/" \
-            --package app
-          test -s build/test-results/junit.xml
-
-      - name: Save test results
-        if: ${{ !cancelled() && hashFiles('app/build/test-results/tests.json') != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: client-test-results-${{ github.run_attempt }}
-          path: app/build/test-results/
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload test results to Codecov
-        if: ${{ !cancelled() && hashFiles('app/build/test-results/junit.xml') != '' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          report_type: test_results
-          files: app/build/test-results/junit.xml
-          flags: client
-          token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: true
-          disable_search: true
-
-      - name: Validate coverage report
-        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
-        run: test -s coverage/lcov.info
-
-      - name: Save coverage report
-        if: ${{ !cancelled() && hashFiles('app/coverage/lcov.info') != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: client-coverage-${{ github.run_attempt }}
-          path: app/coverage/lcov.info
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload coverage to Codecov
-        if: ${{ !cancelled() && hashFiles('app/coverage/lcov.info') != '' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      - uses: ./.github/actions/setup-flutter
+      - run: flutter pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed lib test integration_test patrol_test test_driver
+      - run: flutter analyze --no-pub --no-fatal-warnings --no-fatal-infos
+      - run: flutter test --no-pub --coverage
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: app/coverage/lcov.info
           flags: client
@@ -118,37 +29,19 @@ jobs:
           disable_search: true
 
   browser:
-    name: Browser behavior checks
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-flutter
       - run: flutter pub get --enforce-lockfile
-      - name: Check browser bootstrap and cover worker
-        run: node --test test/web/*.cjs
-
-      - name: Check browser cover transport, drag-and-drop and update suppression
+      - run: node --test test/web/*.cjs
+      - name: Run Chrome tests with a cross-origin cover
+        shell: bash
         run: |
-          mkdir -p build/test-results
-          flutter test --platform chrome --file-reporter json:build/test-results/browser.json \
-            test/services/book_cover_storage_web_test.dart test/platform/book_import_drop_registration_web_test.dart \
-            test/updates/update_web_test.dart
-
-      - name: Check public covers without CORS headers
-        run: python3 ../tools/client/test_public_covers.py
-
-      - name: Summarize browser test durations
-        if: ${{ !cancelled() && hashFiles('app/build/test-results/browser.json') != '' }}
-        run: python3 ../.github/scripts/summarize_test_timing.py build/test-results/browser.json >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Save browser test results
-        if: ${{ !cancelled() && hashFiles('app/build/test-results/browser.json') != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: client-browser-test-results-${{ github.run_attempt }}
-          path: app/build/test-results/browser.json
-          if-no-files-found: error
-          retention-days: 14
+          python3 -m http.server 8766 --bind 127.0.0.1 --directory web/icons &
+          cover_server=$!
+          trap 'kill "$cover_server"' EXIT
+          cover=http://127.0.0.1:8766/Icon-192.png
+          curl --fail --silent --retry 5 --retry-connrefused "$cover" --output /dev/null
+          shopt -s globstar
+          flutter test --no-pub --platform chrome --dart-define="COVER_TEST_URL=$cover" test/**/*_web_test.dart

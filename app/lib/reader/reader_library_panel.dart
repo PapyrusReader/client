@@ -135,7 +135,7 @@ class ReaderLibraryPanel extends StatelessWidget {
         item.preview,
         Icons.notes,
         Theme.of(context).colorScheme.primary,
-        null,
+        ReaderBookAdapter.noteLocator(library.store.getBook(library.bookId), item)?.toJson(),
       ),
       _ => throw ArgumentError.value(item),
     };

@@ -136,35 +136,37 @@ void main() {
         );
 
         await tester.tap(find.text('Open contents'));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        expect((route as TransitionRoute<void>).animation!.isCompleted, isTrue);
+        expect(find.text('Chapter 0').hitTestable(), findsOneWidget);
         expect(find.byType(BottomSheet), findsNothing);
         expect(find.byType(BackButton), findsOneWidget);
         expect(tester.getRect(find.byType(Scaffold)), const Rect.fromLTWH(0, 0, 390, 844));
         expect(Theme.of(tester.element(find.text('Chapter 0'))).colorScheme, theme.colorScheme);
         expect(tester.getBottomRight(find.byType(ListView)).dy, 810);
 
-        if (theme == AppTheme.eink) {
-          expect((route as TransitionRoute<void>).transitionDuration, Duration.zero);
-        }
-
         final headerPosition = tester.getTopLeft(find.text('Contents'));
         await tester.drag(find.byType(ListView), const Offset(0, -600));
         await tester.pumpAndSettle();
         expect(find.text('Chapter 0').hitTestable(), findsNothing);
         expect(tester.getTopLeft(find.text('Contents')), headerPosition);
+
+        Future<void> expectImmediateReturn() async {
+          await tester.pump();
+          expect(find.text('Contents'), findsNothing);
+          expect(find.text('Open contents').hitTestable(), findsOneWidget);
+        }
+
         await tester.tap(find.byType(BackButton));
-        await tester.pumpAndSettle();
-        expect(find.text('Open contents'), findsOneWidget);
+        await expectImmediateReturn();
         await tester.tap(find.text('Open contents'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Chapter 0'));
-        await tester.pumpAndSettle();
-        expect(find.text('Open contents'), findsOneWidget);
+        await expectImmediateReturn();
         await tester.tap(find.text('Open contents'));
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
-        expect(find.text('Open contents'), findsOneWidget);
+        await expectImmediateReturn();
         expect(tester.takeException(), isNull);
       },
     );

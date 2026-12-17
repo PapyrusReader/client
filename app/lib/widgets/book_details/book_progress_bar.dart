@@ -39,7 +39,7 @@ class BookProgressBar extends StatelessWidget {
                 child: AppLinearProgressIndicator(
                   value: progress,
                   backgroundColor: colorScheme.surfaceContainerHighest,
-                  color: progress >= 1.0 ? colorScheme.tertiary : colorScheme.primary,
+                  color: colorScheme.primary,
                   minHeight: barHeight,
                 ),
               ),

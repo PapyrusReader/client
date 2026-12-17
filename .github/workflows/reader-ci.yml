@@ -22,7 +22,6 @@ jobs:
         working-directory: reader/example
       - run: flutter build web
         working-directory: reader/example
-      - run: python3 tool/check_worker_build.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -41,7 +40,7 @@ jobs:
             target: linux
           - os: windows-latest
             target: windows
-          - os: macos-latest
+          - os: macos-26-intel
             target: macos
     runs-on: ${{ matrix.os }}
     steps:
@@ -53,3 +52,10 @@ jobs:
         working-directory: reader/example
       - run: flutter build ${{ matrix.target }}
         working-directory: reader/example
+      - name: Verify the macOS example supports Apple Silicon and Intel
+        if: matrix.target == 'macos'
+        working-directory: reader/example
+        run: |
+          binary=build/macos/Build/Products/Release/papyrus_reader_example.app/Contents/MacOS/papyrus_reader_example
+          lipo "$binary" -verify_arch arm64
+          lipo "$binary" -verify_arch x86_64

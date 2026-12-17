@@ -21,7 +21,7 @@ jobs:
           dart compile exe test/fixtures/update_installer.dart -o build/update-installer-fixture.exe
           "PAPYRUS_TEST_INSTALLER=$PWD/build/update-installer-fixture.exe" >> $env:GITHUB_ENV
       - name: Validate watched folders and update flows on Windows
-        run: flutter test test/folders test/updates
+        run: flutter test --no-pub test/folders test/updates
       - name: Prepare preview version and endpoints
         run: |
           python ../tools/release/version.py client --endpoints
@@ -31,7 +31,7 @@ jobs:
           "PREVIEW_TAG=v$($Matches[1])+$($Matches[2])" >> $env:GITHUB_ENV
       - name: Build production entrypoint for manual testing
         run: |
-          flutter build windows --release `
+          flutter build windows --no-pub --release `
             --dart-define=PAPYRUS_API_BASE_URL="$env:PAPYRUS_API_BASE_URL" `
             --dart-define=POWERSYNC_SERVICE_URL="$env:POWERSYNC_SERVICE_URL"
       - run: ../tools/client/package_windows.ps1 -Tag $env:PREVIEW_TAG
@@ -61,7 +61,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Build instrumented reader package
-        run: flutter build windows --release --target integration_test/desktop_package_smoke.dart --dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false
+        run: flutter build windows --no-pub --release --target integration_test/desktop_package_smoke.dart --dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false
       - name: Package reader test build
         run: |
           ../tools/client/package_windows.ps1 -Tag 'v0.0.0+2'

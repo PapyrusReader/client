@@ -35,8 +35,8 @@ class BookImportService {
       return _worker!;
     }
 
-    // Refresh cached workers when the import protocol gains a new format.
-    final worker = web.Worker('book_worker.js?v=2'.toJS);
+    // Refresh cached workers when the import protocol changes.
+    final worker = web.Worker('book_worker.js?v=6'.toJS);
 
     // Use web.Event (not web.MessageEvent) as the callback parameter type.
     // dart2wasm may silently drop callbacks when the parameter type is a
@@ -90,8 +90,10 @@ class BookImportService {
 
             if (c != null && !c.isCompleted) {
               c.completeError(error);
-              return;
             }
+
+            // A late response to a timed-out request must not fail unrelated work.
+            return;
           }
 
           if (action != null && bookId != null) {
@@ -305,6 +307,28 @@ class BookImportService {
     return (obj['exists'] as JSBoolean).toDart;
   }
 
+  /// Counts the current library's book files without transferring their contents.
+  Future<int> localBookFileBytes(Set<String> bookIds) async {
+    if (bookIds.isEmpty) {
+      return 0;
+    }
+
+    final result = await _bookFilesRequest('localBookFileBytes', bookIds);
+    return (result['bytes'] as JSNumber).toDartInt;
+  }
+
+  Future<void> clearCachedBookFiles(Set<String> bookIds) async {
+    if (bookIds.isNotEmpty) {
+      await _bookFilesRequest('clearCachedBookFiles', bookIds);
+    }
+  }
+
+  Future<JSObject> _bookFilesRequest(String type, Set<String> bookIds) {
+    final message = JSObject();
+    message['bookIds'] = [for (final id in bookIds) id.toJS].toJS;
+    return _sendRequest(type, message, bulk: true);
+  }
+
   /// Stores raw book bytes in OPFS for [bookId].
   ///
   /// Throws [UnsupportedError] when called on non-web platforms.
@@ -323,11 +347,9 @@ class BookImportService {
     final worker = _getWorker();
     _pending['storeFile:$bookId'] = completer;
 
-    final actualBytes = bytes.offsetInBytes == 0 && bytes.lengthInBytes == bytes.buffer.lengthInBytes
-        ? bytes
-        : Uint8List.fromList(bytes);
-
-    final jsBuffer = actualBytes.buffer.toJS;
+    // The reader opens the downloaded bytes immediately after caching them.
+    // Only transfer ownership of a copy to the worker.
+    final jsBuffer = Uint8List.fromList(bytes).buffer.toJS;
     final message = JSObject();
     message['type'] = 'storeFile'.toJS;
     message['format'] = normalizedExtension.toJS;
@@ -414,6 +436,10 @@ class BookImportService {
     LocalCoverImageProvider.evictKey(scopeKey: scope.persistenceKey, bucket: bucket, fileId: id);
   }
 
+  Future<void> clearCachedCovers(MediaStorageScope scope) async {
+    await _sendCoverRequest(type: 'clearCachedCovers', scope: scope, bucket: CoverStorageBucket.cached);
+  }
+
   Future<void> clearCoverFiles(MediaStorageScope scope) async {
     await _sendCoverRequest(type: 'clearCovers', scope: scope, bucket: CoverStorageBucket.cached);
   }
@@ -441,13 +467,7 @@ class BookImportService {
     String? targetMediaId,
     Uint8List? bytes,
   }) async {
-    final requestId = const Uuid().v4();
-    final completer = Completer<JSObject>();
-    final worker = _getWorker();
-    _pending[requestId] = completer;
     final message = JSObject();
-    message['type'] = type.toJS;
-    message['requestId'] = requestId.toJS;
     message['scopeKey'] = scope.persistenceKey.toJS;
     message['bucket'] = bucket.pathComponent.toJS;
 
@@ -459,6 +479,17 @@ class BookImportService {
       message['targetMediaId'] = targetMediaId.toJS;
     }
 
+    return _sendRequest(type, message, bytes: bytes, bulk: type == 'clearCachedCovers' || type == 'clearCovers');
+  }
+
+  Future<JSObject> _sendRequest(String type, JSObject message, {Uint8List? bytes, bool bulk = false}) async {
+    final requestId = const Uuid().v4();
+    final completer = Completer<JSObject>();
+    final worker = _getWorker();
+    _pending[requestId] = completer;
+    message['type'] = type.toJS;
+    message['requestId'] = requestId.toJS;
+
     if (bytes == null) {
       worker.postMessage(message);
     } else {
@@ -468,6 +499,11 @@ class BookImportService {
       final jsBuffer = actualBytes.buffer.toJS;
       message['fileData'] = jsBuffer;
       worker.postMessage(message, [jsBuffer].toJS);
+    }
+
+    // A timeout cannot stop an OPFS scan or deletion. Wait for the worker before resuming imports.
+    if (bulk) {
+      return completer.future;
     }
 
     return completer.future.timeout(

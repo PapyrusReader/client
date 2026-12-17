@@ -6,9 +6,11 @@ from affected import CONTRACT, FLUTTER, LANES, select
 class AffectedTests(unittest.TestCase):
     def test_selects_affected_consumers(self):
         for path, jobs in [
-            ("app/lib/widgets/buttons/action.dart", {"app", "journeys"}),
+            ("app/lib/widgets/buttons/action.dart", {"app"}),
             ("server/papyrus/services/email.py", {"server"}),
-            ("reader/lib/engine.dart", {"reader", "app", "linux", "windows", "journeys"}),
+            ("reader/lib/engine.dart", {"reader", "app", "linux", "windows"}),
+            ("reader/test/reader_test.dart", {"reader"}),
+            ("tools/papyrus", {"tooling", "server"}),
             ("docs/manual/reader.rst", {"docs"}),
             ("server/papyrus/services/library_sync.py", CONTRACT),
             ("app/lib/acquisition/acquisition_api_client.dart", CONTRACT),
@@ -19,11 +21,22 @@ class AffectedTests(unittest.TestCase):
             (".github/scripts/affected.py", LANES),
             ("new-component/input.json", LANES),
             ("CONTRIBUTING.md", set()),
+            ("reader/AGENTS.md", set()),
+            ("server/README.md", {"server"}),
+            (".vscode/tasks.json", set()),
+            ("docs/INSTALL.md", {"docs", "linux", "windows"}),
+            ("server/frontend/dev-pages/src/lib/api.ts", {"dev_pages"}),
+            ("server/frontend/dev-pages/package-lock.json", {"dev_pages"}),
+            ("server/frontend/dev-pages/templates/base.html", {"dev_pages", "server"}),
         ]:
             with self.subTest(path=path):
                 self.assertEqual(select([path]), sorted(jobs))
 
+    def test_sandbox_and_backend_changes_run_both_jobs(self):
+        paths = ["server/frontend/dev-pages/package.json", "reader/AGENTS.md", "server/papyrus/config.py"]
+        self.assertEqual(select(paths), ["dev_pages", "server"])
+
     def test_multiple_changes_include_removed_source_and_new_destination(self):
         paths = ["app/lib/widgets/original.dart", "docs/manual/new.rst"]
-        self.assertEqual(select(paths), ["app", "docs", "journeys"])
+        self.assertEqual(select(paths), ["app", "docs"])
         self.assertEqual(select(reversed(paths)), select(paths))

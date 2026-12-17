@@ -236,8 +236,7 @@ class _OpdsCoverState extends State<OpdsCover> {
         false => Image.memory(
           _bytes!,
           fit: BoxFit.cover,
-          frameBuilder: (_, child, frame, wasSynchronouslyLoaded) =>
-              wasSynchronouslyLoaded || frame != null ? child : const CoverLoadingPlaceholder(),
+          frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
           errorBuilder: (_, _, _) => placeholder,
         ),
       },

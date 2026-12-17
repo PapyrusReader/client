@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/add_book/book_import_batch_item.dart';
+import 'package:papyrus/widgets/book/cover_loading_placeholder.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 
@@ -141,12 +142,15 @@ class BookImportItemCard extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(AppRadius.sm),
             child: hasCover
-                ? Image.memory(
-                    result!.coverImage!,
+                ? SizedBox(
                     width: 40,
                     height: 56,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => _fallbackIcon(colorScheme),
+                    child: Image.memory(
+                      result!.coverImage!,
+                      fit: BoxFit.cover,
+                      frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
+                      errorBuilder: (_, _, _) => _fallbackIcon(colorScheme),
+                    ),
                   )
                 : _fallbackIcon(colorScheme),
           ),

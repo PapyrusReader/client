@@ -8,6 +8,7 @@ function directory() {
   const entries = new Map();
   const missing = () => Object.assign(new Error('missing'), {name: 'NotFoundError'});
   return {
+    entries: () => entries.entries(),
     async getDirectoryHandle(name, {create}) {
       if (!entries.has(name)) {
         if (!create) throw missing();
@@ -20,11 +21,12 @@ function directory() {
         if (!create) throw missing();
         let contents = new Uint8Array();
         entries.set(name, {
+          kind: 'file',
           async createWritable() {
             let pending;
             return {async write(bytes) {pending = new Uint8Array(bytes);}, async close() {contents = pending;}};
           },
-          async getFile() {return {async arrayBuffer() {return contents.slice().buffer;}};},
+          async getFile() {return {size: contents.byteLength, async arrayBuffer() {return contents.slice().buffer;}};},
         });
       }
       return entries.get(name);
@@ -68,6 +70,9 @@ test('cover worker dispatches scoped storage, promotion, deletion and rejects un
     assert.equal((await send('storeCover', {bucket, fileData: bytes.buffer})).type, 'success');
   }
   await send('storeCover', {scopeKey: 'bob', fileData: bytes.buffer});
+  assert.equal((await send('clearCachedCovers', {bucket: 'cached'})).type, 'success');
+  assert.equal((await send('getCover', {bucket: 'cached'})).fileData, null);
+  assert.deepEqual(new Uint8Array((await send('getCover')).fileData), bytes);
   assert.equal((await send('clearCovers')).type, 'success');
   assert.deepEqual(new Uint8Array((await send('getCover', {scopeKey: 'bob'})).fileData), bytes);
   for (const bucket of ['pending', 'cached', 'books']) {
@@ -87,6 +92,14 @@ test('remaining book formats retain their bytes, extension and checksum in OPFS'
     navigator: {storage: {getDirectory: async () => root}},
   });
   vm.runInContext(readFileSync(resolve(__dirname, '../../web/book_worker.js'), 'utf8'), context);
+  const usage = async () => {
+    await context.self.onmessage({data: {
+      type: 'localBookFileBytes', requestId: 'usage', bookIds: ['mobi', 'txt', 'missing'],
+    }});
+    assert.equal(responses.at(-1).requestId, 'usage');
+    return responses.at(-1).bytes;
+  };
+  assert.equal(await usage(), 0);
   for (const format of ['mobi', 'azw3', 'txt', 'cbz', 'cbr']) {
     const bytes = new Uint8Array([1, 2, 3, 4]);
     await context.self.onmessage({data: {type: 'process', bookId: format, format, fileData: bytes.buffer, metadata: {title: 'Book'}}});
@@ -97,4 +110,20 @@ test('remaining book formats retain their bytes, extension and checksum in OPFS'
     const stored = await books.getFileHandle(`${format}.${format}`, {create: false});
     assert.deepEqual(new Uint8Array(await (await stored.getFile()).arrayBuffer()), bytes);
   }
+  assert.equal(await usage(), 8);
+  const clear = async () => {
+    await context.self.onmessage({data: {
+      type: 'clearCachedBookFiles', requestId: 'clear', bookIds: ['mobi', 'txt', 'missing'],
+    }});
+    return responses.at(-1);
+  };
+  const books = await root.getDirectoryHandle('books', {create: false});
+  const removeEntry = books.removeEntry;
+  books.removeEntry = async () => {throw new Error('Storage unavailable');};
+  assert.equal((await clear()).type, 'error');
+  assert.equal(await usage(), 8);
+  books.removeEntry = removeEntry;
+  assert.equal((await clear()).type, 'success');
+  assert.equal(await usage(), 0);
+  assert.ok(await books.getFileHandle('azw3.azw3', {create: false}));
 });

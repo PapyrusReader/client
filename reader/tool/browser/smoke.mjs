@@ -180,7 +180,10 @@ try {
   await showInitialControls(page.getByText('At the Gate', { exact: true }).first());
   await page.waitForFunction(() => document.body.innerText.includes('Passage 1.'));
   await click(page.getByRole('button', { name: 'Next', exact: true }));
-  await page.waitForFunction(() => !document.body.innerText.includes('Passage 1. Reading'));
+  await page.waitForFunction(() => {
+    const text = document.body.innerText;
+    return !text.includes('Passage 1. Reading') && /Passage \d+\. Reading/.test(text);
+  });
   assert.ok(!await page.locator('body').innerText().then(text => text.includes('After the Rain')),
     'Next must turn a page before crossing chapters');
 
@@ -213,9 +216,14 @@ try {
   assert.ok(beforeWheel && afterWheel && Math.abs(beforeWheel.y - afterWheel.y) < 1,
     'A wheel turn and reversal must restore the same page geometry');
   await openSettings();
-  await select('Slide', 'None');
+  const animation = page.getByRole('switch', { name: /Page turn animation/ });
+  await click(animation);
+  await settle();
+  assert.equal(await animation.isChecked(), false);
   await screenshot('desktop-instant-turns');
-  await select('None', 'Slide');
+  await click(animation);
+  await settle();
+  assert.equal(await animation.isChecked(), true);
   await closeSettings();
   await screenshot('desktop');
   await hideControls();

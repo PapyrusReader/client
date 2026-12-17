@@ -183,6 +183,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Shelf'));
       await tester.pumpAndSettle();
+      final search = tester.getRect(find.byType(TextField));
+      final firstOption = tester.getRect(find.widgetWithText(CheckboxListTile, 'Shelf 0'));
+      expect(firstOption.top - search.bottom, Spacing.sm);
       await tester.drag(find.byType(BottomSheetHandle), const Offset(0, -500));
       await tester.pumpAndSettle();
 

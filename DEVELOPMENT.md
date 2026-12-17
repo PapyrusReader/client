@@ -1,171 +1,106 @@
-# Development tooling
+# Local development
 
-Papyrus uses Flutter, SQLite and PowerSync in the app, a local Dart reader package, and FastAPI, PostgreSQL and Alembic on the server.
+## Run the app
 
-## Setup
+You can run Papyrus in Chrome without starting a server. To test sign-in or
+sync, also follow the [server setup](server/README.md#local-setup).
 
-The root [FVM configuration](.fvmrc) selects Flutter for the app, reader, CI and release builds.
-Update that file to change the SDK. FVM installs it separately from the machine's global Flutter.
+### 1. Get the code
 
-```bash
-dart pub global activate fvm
-tools/papyrus sdk
-tools/papyrus deps all
-tools/papyrus doctor
-```
-
-Put `~/.pub-cache/bin` on PATH for the `fvm` command. The workspace CLI also finds
-FVM there if it is not on PATH. If local config is missing, follow the root README
-setup workflow; dependency commands do not create config or start services.
-
-Useful optional CLIs on macOS:
-
-```bash
-brew install gh jq shellcheck
-gh auth login --web
-```
-
-GitHub sign-in is interactive and enables `gh` issue/PR/CI operations. No token is
-stored in this repository. Use `gh pr view`, `gh run list`, and `gh run view --log-failed`
-from the repository root. `jq` inspects JSON responses; ShellCheck checks shell
-wrappers. Existing `uv`, Docker Compose and Codex provide the other core tools.
-
-VS Code recommendations and settings configure Dart/Flutter, Python and Ruff,
-the FVM SDK and `server/.venv`. Format on save is enabled for
-Dart/Python. The installed `code` CLI can open this workspace with `code .`.
-
-## Branch workflow
-
-Create feature branches from `origin/development`. Use a single PR for related changes across components. CI selects the affected jobs. The reviewed promotion to `master` builds and delivers one source revision. See [releasing](RELEASING.md).
-
-## Everyday commands
-
-Run these from the workspace root, or invoke the CLI by its path from another
-directory. All subprocesses use the appropriate component directory.
-
-| Command | Purpose |
-| --- | --- |
-| `tools/papyrus doctor` | Inspect tools, config, SDK, Docker and GitHub authentication |
-| `tools/papyrus sdk` | Install/link the FVM version from `.fvmrc` |
-| `tools/papyrus deps client` | Install client dependencies with its committed lock |
-| `tools/papyrus deps reader` | Install reader dependencies with its committed lock |
-| `tools/papyrus deps server` | Install server/dev dependencies with the uv lock |
-| `tools/papyrus check client` | Non-writing Dart format check, Flutter analysis, web bootstrap and worker tests |
-| `tools/papyrus check server` | Ruff lint, Ruff format check, strict Mypy |
-| `tools/papyrus check reader` | Formatting, library and example analysis |
-| `tools/papyrus check tooling` | CLI regression tests and ShellCheck |
-| `tools/papyrus check all` | Tooling, client, reader and server; reports independent failures |
-| `tools/papyrus test client -- test/auth/token_store_test.dart` | Focused Flutter tests; pass options after `--` |
-| `tools/papyrus test client -- --coverage` | Full client suite and coverage |
-| `tools/papyrus test server -- tests/services/test_sync.py` | Focused backend tests |
-| `tools/papyrus test server` | Full backend suite excluding provider auth smoke tests |
-| `tools/papyrus run client` | Chrome app with local Dart defines on port 3000 |
-| `tools/papyrus run server` | Reloading API on port 8080 |
-
-Use `tools/flutter` and `tools/dart` when a command is not covered by the CLI. These
-wrappers fail if the pinned SDK is missing. They do not silently use global Flutter.
-Reader `deps`, `check`, and `test` commands also use the pinned SDK and committed
-lockfile. Run the reader browser suite after UI, layout, focus, or worker changes
-as described in `reader/docs/VALIDATION.md`.
-
-Native timer XCTest needs the synthetic notification host so the production
-provider does not clear its test sessions. On an isolated iOS simulator, from
-`app/ios`:
+Install Git, Python 3, Google Chrome and [Flutter Version Management (FVM)](https://fvm.app/documentation/getting-started/installation).
+In a POSIX shell such as Bash or Zsh, clone the development branch. If you
+already have a checkout, open a terminal at its root and go to step 2.
 
 ```sh
-xcodebuild test -workspace Runner.xcworkspace -scheme Runner \
-  -destination 'platform=iOS Simulator,name=YOUR_TEST_SIMULATOR' \
-  -only-testing:RunnerTests -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
-  FLUTTER_TARGET=integration_test/support/timer_notification_app.dart
+git clone --branch development https://github.com/PapyrusReader/client.git
+cd client
 ```
 
-For Android notification actions after backgrounding or process termination, run
-that same host from `app` with
-`../tools/flutter run -t integration_test/support/timer_notification_app.dart`.
+### 2. Set up the app
 
-Website checks run in the independent website repository. Documentation checks
-use `uv sync --locked --extra dev && make build` in `docs/` (Graphviz required).
+From the repository root, install the pinned Flutter SDK and the app's
+dependencies, then copy the example settings to a local file.
 
-Production on Hetzner uses four independent Compose projects: the shared HTTPS
-entry point in `observability/edge`, app services in `server/deploy`, the public
-website in the website repository, and monitoring in `observability/monitoring`. Only the entry point owns public ports 80/443;
-the other projects expose internal services through the `papyrus-edge` network.
-Run `python3 tools/check_deployments.py` to validate project separation, routing
-aliases, published ports and private database networks without starting services.
-Each project's runbook covers its own deployment and releases.
-
-The app resolves the reader from `../reader` in its manifest. Run reader and app checks together after changing the reader API.
-
-Server pytest fixtures drop and recreate test tables. The CLI checks for a separate
-local database named `*_test` or `test_*` and locks overlapping CLI server test runs.
-Direct pytest runs must not overlap on that database. If a killed process leaves
-`.local/server-test.lock`, remove it only after confirming no server test is active.
-Most endpoint tests need PostgreSQL even without an `integration` marker. The
-Storage task or `docker compose up -d database` from `server/` provides it.
-
-For TS sandbox changes, use the existing lock and scripts:
-
-```bash
-npm --prefix server/frontend/dev-pages ci
-npm --prefix server/frontend/dev-pages run typecheck
-npm --prefix server/frontend/dev-pages run build
+```sh
+tools/papyrus sdk
+tools/papyrus deps client
+cp -n app/.dart_defines.example app/.dart_defines
 ```
 
-## Skills and agents
+### 3. Start Papyrus in Chrome
 
-The [Papyrus GitHub project](https://github.com/orgs/PapyrusReader/projects/1)
-tracks requirements and component issues. Requirements and bounded tasks are
-defined under `docs/requirements/`. From `docs`, run `make project-plan` to preview
-synchronization and `make project-sync` to apply it after committing and pushing
-the specification.
-
-To work on a Ready task locally, run from `docs`:
-
-```bash
-uv run --locked python scripts/work_issue.py https://github.com/PapyrusReader/client/issues/NUMBER --check
-uv run --locked python scripts/work_issue.py https://github.com/PapyrusReader/client/issues/NUMBER --launch
+```sh
+tools/papyrus run client
 ```
 
-The launcher checks dependencies and the merged specification, claims the issue,
-and creates an isolated checkout. Omit `--launch` to prepare a prompt for another
-local agent. See [the workflow guide](docs/implementation/github-workflow.rst)
-for ownership, recovery, review, and completion.
+Chrome opens `http://papyrus.localhost:3000`. On the welcome screen, select
+**Continue offline** to open your library. Press `q` in the terminal to
+stop the app. Next time, run just this step.
 
-`AGENTS.md` maps ownership and tools. `app/AGENTS.md` covers Flutter conventions,
-while `server/AGENTS.md` retains its service-layer, testing and migration rules.
+If Flutter reports that it cannot resolve `papyrus.localhost`, add these entries
+to your system's hosts file and run the start command again.
 
-Repo skills are in `.agents/skills` and can be selected automatically or invoked
-explicitly as `$papyrus-client`, `$papyrus-server`, and `$papyrus-sync-contract`.
-The contract skill includes paths for the Dart/HTTP/database/replication round trip.
-Launch Codex from this workspace root to discover the workspace skills and roles.
+```text
+127.0.0.1 papyrus.localhost
+::1 papyrus.localhost
+```
 
-Project roles in `.codex/agents` are `papyrus_client`, `papyrus_server`, and
-`papyrus_contract_reviewer`. They inherit the chosen model and reasoning. The
-reviewer is configured read-only. The project caps delegated agents at two;
-ordinary work remains a single-agent workflow unless delegation is requested.
+### Run on a phone or desktop
 
-Example: “Use the client and server agents to implement this agreed payload change
-in disjoint files, then use the contract reviewer. Run database tests serially.”
+After step 2, list the devices Flutter can use. Run these commands from the
+repository root.
 
-## Dart MCP and documentation
+```sh
+cd app
+../tools/flutter devices
+```
 
-`.codex/config.toml` starts the official Dart tooling MCP through `tools/dart-mcp`,
-which uses the pinned SDK. The launcher finds the workspace from the root or a
-nested component directory. It provides analysis, tests,
-hot reload, widget inspection and runtime-error inspection.
+From the same terminal, replace `DEVICE_ID` with an ID from the list.
 
-Restart the Codex session to load new project MCP/agent configuration if needed.
-Use `app` as the MCP project root. Use CLI checks if the active session
-does not expose the new server yet. Runtime tools need a running instrumented app.
-Context7 is already configured for framework/library documentation; existing
-computer-use tools cover browser inspection when available.
+```sh
+../tools/flutter run -d DEVICE_ID --dart-define-from-file=.dart_defines
+```
 
-The layout follows [Codex skills](https://learn.chatgpt.com/docs/build-skills),
-[custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents),
-and [Dart MCP setup](https://docs.flutter.dev/ai/get-started). FVM's
-[project configuration](https://fvm.app/documentation/getting-started/configuration)
-keeps SDK selection separate from the global toolchain.
+## Work on a component
 
-## Coordinated releases
+Run the component commands from the repository root.
 
-See [RELEASING.md](RELEASING.md) for release preparation, production promotion, and delivery.
+| Component | Setup and checks |
+| --- | --- |
+| App | `tools/papyrus check client` checks formatting, analysis and web scripts (Node.js required). For a focused test, run `tools/papyrus test client -- test/auth/token_store_test.dart`. |
+| Reader | `tools/papyrus sdk`, then `tools/papyrus deps reader`, `tools/papyrus check reader` and `tools/papyrus test reader`. The app uses this package directly. Check its callers when changing the reader API. See [browser, example and format checks](reader/docs/VALIDATION.md). |
+| Server | Install uv, Python 3.12 and Docker with Compose. Run `tools/papyrus deps server`, then `(cd server && ./scripts/bootstrap_local.sh)` to start the local API, PostgreSQL, Mailpit and PowerSync. Run `tools/papyrus check server` or `tools/papyrus test server -- tests/services/test_sync.py`. See [server setup](server/README.md) for auth and the development sandbox. |
+| Documentation | Install uv, Python 3.12, Make and Graphviz. Run `make -C docs install-dev`, then `make -C docs serve` to preview or `make -C docs build` to check the published pages. See the [docs guide](docs/README.md). |
+| Tooling and operations | Run `tools/papyrus check tooling` for tooling tests and shell checks (ShellCheck required). Run `python3 tools/check_deployments.py` for Compose routing and network checks. See [observability](observability/README.md) for service-specific checks. |
+
+Server tests truncate data and migration tests rebuild tables. Use a separate local
+test database named `*_test` or `test_*`. The CLI validates the target and
+serializes runs. Run direct pytest commands one at a time against that database.
+Provider-backed auth tests require separate credentials and are opt-in.
+
+### Rebuild the web database worker
+
+The web app includes a compiled PowerSync worker. Rebuild it after updating
+PowerSync or its SQLite dependencies. From the repository root, run
+
+```sh
+cd app
+../tools/dart compile js --packages=.dart_tool/package_config.json -O4 --no-source-maps \
+  -o .dart_tool/powersync_db.worker.js package:powersync/web_worker.dart
+cp .dart_tool/powersync_db.worker.js web/powersync_db.worker.js
+```
+
+## Other entry points
+
+- `tools/papyrus --help` lists commands. `tools/papyrus doctor` diagnoses a full
+  workspace, including optional tools for work outside your component.
+- Open the monorepo root (`client/`, which contains `app/` and `server/`) in
+  VS Code. For first-time setup, follow the app setup above and run
+  `(cd server && ./scripts/bootstrap_local.sh --setup-only)` to prepare storage
+  for the host API. Under **Tasks → Run Task**, start **Storage**, then
+  **Back-end** for the API and **Client** for the Flutter app in Chrome.
+- For native reader, notification and offline recovery checks, use the
+  [journey guide](docs/JOURNEY_TESTING.md). For desktop and browser updater
+  checks, use the [update guide](docs/UPDATE_TESTING.md).
+- [CONTRIBUTING.md](CONTRIBUTING.md) covers pull requests and [RELEASING.md](RELEASING.md)
+  covers production promotion.

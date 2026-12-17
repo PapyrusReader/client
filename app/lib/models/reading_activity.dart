@@ -81,6 +81,26 @@ class ReadingActivity {
   bool get isEstimated => coverage.any((value) => value.estimated);
   int get seconds => recordedSeconds ?? endTime.difference(startTime).inSeconds;
 
+  ReadingActivity fromCutoff(DateTime cutoff) => ReadingActivity(
+    id: id,
+    sessionId: sessionId,
+    bookId: bookId,
+    bookTitle: bookTitle,
+    startTime: cutoff,
+    endTime: endTime,
+    endPosition: endPosition,
+    createdAt: createdAt,
+    source: source,
+    kind: kind,
+    deviceId: deviceId,
+    deviceType: deviceType,
+    shelfIds: shelfIds,
+    pages: pages,
+    coverage: coverage,
+    note: note,
+    correctionOf: correctionOf,
+  );
+
   ReadingSession get session => ReadingSession(
     id: id,
     bookId: bookId,

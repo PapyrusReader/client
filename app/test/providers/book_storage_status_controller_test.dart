@@ -70,4 +70,27 @@ void main() {
     expect(calls, 1);
     controller.dispose();
   });
+
+  test('clearing downloads invalidates cached and in-flight device status', () async {
+    final oldCheck = Completer<bool>();
+    var first = true;
+    final controller = BookStorageStatusController.detached(
+      hasBookFile: (_) {
+        if (first) {
+          first = false;
+          return oldCheck.future;
+        }
+        return Future.value(false);
+      },
+    );
+    final pending = controller.ensureDeviceStatus(_book());
+    controller.markAvailable('book-2');
+    controller.invalidateBooks({'book-1', 'book-2'});
+    await controller.ensureDeviceStatus(_book());
+    oldCheck.complete(true);
+    await pending;
+    expect(controller.deviceStatus(_book()), BookDeviceStatus.missing);
+    expect(controller.deviceStatus(_book(id: 'book-2')), BookDeviceStatus.checking);
+    controller.dispose();
+  });
 }

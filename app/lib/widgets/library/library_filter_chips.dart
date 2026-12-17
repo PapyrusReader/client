@@ -1,3 +1,4 @@
+import 'package:papyrus/widgets/library/saved_library_views.dart';
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,7 @@ import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/utils/book_language.dart';
 import 'package:provider/provider.dart';
 import 'package:papyrus/themes/app_motion.dart';
+import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/app_motion_control.dart';
 import 'package:papyrus/widgets/library/collection_filter_row.dart';
 import 'package:papyrus/widgets/library/collection_view_sheet.dart';
@@ -39,6 +41,7 @@ class _DropdownFilterChip extends StatelessWidget {
   final IconData icon;
   final bool isSelected;
   final String? tooltip;
+  final double? maxLabelWidth;
   final VoidCallback onPressed;
 
   const _DropdownFilterChip({
@@ -48,6 +51,7 @@ class _DropdownFilterChip extends StatelessWidget {
     required this.isSelected,
     required this.onPressed,
     this.tooltip,
+    this.maxLabelWidth,
   });
 
   @override
@@ -78,7 +82,13 @@ class _DropdownFilterChip extends StatelessWidget {
           label: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(label),
+              if (maxLabelWidth case final width?)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: width),
+                  child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                )
+              else
+                Text(label),
               const SizedBox(width: 2),
               Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: foregroundColor),
             ],
@@ -172,7 +182,7 @@ class _MultiSelectionSheetState<T> extends State<_MultiSelectionSheet<T>> {
           children: [
             if (widget.searchable)
               Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(Spacing.md, Spacing.md, Spacing.md, 0),
                 child: TextField(
                   decoration: InputDecoration(
                     hintText: 'Search ${widget.title.toLowerCase()}...',
@@ -188,7 +198,7 @@ class _MultiSelectionSheetState<T> extends State<_MultiSelectionSheet<T>> {
               ListView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(vertical: 8),
+                padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
                 itemCount: visibleOptions.length,
                 itemBuilder: (context, index) {
                   final option = visibleOptions[index];
@@ -533,9 +543,6 @@ class LibraryFilterChips extends StatelessWidget {
       ),
     ];
 
-    final hasActiveSelections =
-        chips.any((chip) => chip.isActive) || provider.activeFilterCount > 0 || isDownloadingSelected;
-
     chips.sort((left, right) {
       final viewComparison = (right.id == 'view-mode' ? 1 : 0).compareTo(left.id == 'view-mode' ? 1 : 0);
 
@@ -557,11 +564,32 @@ class LibraryFilterChips extends StatelessWidget {
     labelPainter.dispose();
 
     return CollectionFilterRow(
-      chips: [for (final chip in chips) (id: chip.id, child: chip.child)],
+      chips: [
+        if (provider.viewScope != null)
+          (
+            id: 'saved-views',
+            child: _DropdownFilterChip(
+              label: provider.activeViewName ?? 'Views',
+              semanticLabel: 'Views',
+              icon: Icons.bookmarks_outlined,
+              isSelected: provider.activeViewName != null,
+              tooltip: 'Switch view',
+              maxLabelWidth: (MediaQuery.sizeOf(context).width * .35).clamp(0, 180).toDouble(),
+              onPressed: () async {
+                final applied = await showSavedLibraryViews(context, provider);
+
+                if (applied == true && context.mounted) {
+                  onLibraryFilterTapped?.call();
+                }
+              },
+            ),
+          ),
+        for (final chip in chips) (id: chip.id, child: chip.child),
+      ],
       height: chipHeight,
       gridAvailableWidth: provider.gridAvailableWidth,
       horizontalPadding: horizontalPadding,
-      onClear: hasActiveSelections
+      onClear: provider.canResetQuickFilters || isDownloadingSelected
           ? () {
               provider.resetQuickFilters();
 
@@ -589,7 +617,7 @@ class LibraryFilterChips extends StatelessWidget {
       selectedValue: selectedValue,
     );
 
-    if (result == null || result == selectedValue) {
+    if (!context.mounted || result == null || result == selectedValue) {
       return;
     }
 
@@ -613,7 +641,7 @@ class LibraryFilterChips extends StatelessWidget {
       searchable: searchable,
     );
 
-    if (result == null || setEquals(result, selectedValues)) {
+    if (!context.mounted || result == null || setEquals(result, selectedValues)) {
       return;
     }
 

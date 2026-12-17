@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:papyrus/themes/card_shadow.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/book/cover_loading_placeholder.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 
@@ -229,7 +230,12 @@ class _CoverImagePickerState extends State<CoverImagePicker> {
       return Stack(
         fit: StackFit.expand,
         children: [
-          Image.memory(_imageBytes!, fit: BoxFit.cover, errorBuilder: (_, e, s) => _buildPlaceholder(context)),
+          Image.memory(
+            _imageBytes!,
+            fit: BoxFit.cover,
+            frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
+            errorBuilder: (_, e, s) => _buildPlaceholder(context),
+          ),
           Positioned(top: 8, right: 8, child: _buildRemoveButton(context)),
         ],
       );

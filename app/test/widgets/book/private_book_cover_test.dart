@@ -114,10 +114,13 @@ void main() {
     );
 
     expect(find.byKey(const Key('cover-image-loading')), findsOneWidget);
-    expect(find.byIcon(Icons.auto_stories_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.hourglass_empty_rounded), findsOneWidget);
     expect(find.text('Loading…'), findsOneWidget);
     expect(find.byKey(const Key('fallback-placeholder')), findsNothing);
     coverBytes.complete(Uint8List.fromList(pngBytes));
+    await tester.pumpAndSettle();
+    final image = tester.widget<Image>(find.byType(Image));
+    await tester.runAsync(() => precacheImage(image.image, tester.element(find.byType(CoverImage))));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('cover-image-loading')), findsNothing);
     expect(find.byType(Image), findsOneWidget);

@@ -12,6 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # The requirements export records the last commit that changed its sources.
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
         with:
@@ -19,17 +20,5 @@ jobs:
           enable-cache: true
       - name: Install Graphviz
         run: sudo apt-get update && sudo apt-get install -y graphviz
-      - name: Install locked documentation dependencies
-        run: uv sync --locked --extra dev
-      - name: Build documentation
-        run: make build
-      - name: Validate requirement and task export
-        run: make requirements
-      - name: Test GitHub synchronization and task gates
-        run: make test
-      - uses: actions/upload-artifact@v4
-        with:
-          name: requirements
-          path: |
-            docs/_build/needs/needs.json
-            docs/_build/work-items.json
+      - run: make install-dev
+      - run: make build requirements test

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/reader/reader_book_adapter.dart';
+import 'package:papyrus_reader/papyrus_reader.dart';
 import 'package:provider/provider.dart';
 
 Future<void> openSavedReadingLocation(
@@ -26,10 +27,10 @@ Future<void> openSavedReadingLocation(
     return;
   }
 
-  final String location;
+  final ReaderLocator locator;
 
   try {
-    location = jsonEncode(ReaderBookAdapter.savedLocator(book, anchor: anchor, pageNumber: pageNumber).toJson());
+    locator = ReaderBookAdapter.savedLocator(book, anchor: anchor, pageNumber: pageNumber);
   } on FormatException {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('This item does not have a valid reading location.')),
@@ -37,9 +38,13 @@ Future<void> openSavedReadingLocation(
     return;
   }
 
+  await openBookReader(context, bookId, locator: locator);
+}
+
+Future<void> openBookReader(BuildContext context, String bookId, {ReaderLocator? locator}) async {
   await context.pushNamed(
     'BOOK_READER',
     pathParameters: {'bookId': bookId},
-    queryParameters: {'location': location},
+    queryParameters: {if (locator != null) 'location': jsonEncode(locator.toJson())},
   );
 }

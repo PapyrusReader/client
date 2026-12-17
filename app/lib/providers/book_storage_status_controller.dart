@@ -110,22 +110,29 @@ class BookStorageStatusController extends ChangeNotifier {
       return Future<void>.value();
     }
 
-    return _deviceChecks.putIfAbsent(book.id, () async {
-      try {
-        final exists = await _hasBookFile(book.id);
-        _deviceStatuses[book.id] = exists ? BookDeviceStatus.available : BookDeviceStatus.missing;
-        notifyListeners();
-      } catch (error) {
-        debugPrint('Could not check local file for ${book.id}: $error');
-        _deviceStatuses[book.id] = BookDeviceStatus.missing;
-        notifyListeners();
-      } finally {
-        _deviceChecks.remove(book.id);
-      }
+    final id = book.id;
+    return _deviceChecks.putIfAbsent(id, () {
+      late final Future<void> check;
+      check = Future.sync(() => _hasBookFile(id))
+          .catchError((Object error) {
+            debugPrint('Could not check local file for $id: $error');
+            return false;
+          })
+          .then((exists) {
+            // A cache clear can invalidate an in-flight lookup.
+            if (identical(_deviceChecks[id], check)) {
+              _deviceChecks.remove(id);
+              _deviceStatuses[id] = exists ? BookDeviceStatus.available : BookDeviceStatus.missing;
+              notifyListeners();
+            }
+          });
+      return check;
     });
   }
 
   void markAvailable(String bookId) {
+    _deviceChecks.remove(bookId);
+
     if (_deviceStatuses[bookId] == BookDeviceStatus.available) {
       return;
     }
@@ -134,8 +141,13 @@ class BookStorageStatusController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void invalidate(String bookId) {
-    if (_deviceStatuses.remove(bookId) != null) {
+  void invalidate(String bookId) => invalidateBooks({bookId});
+
+  void invalidateBooks(Set<String> bookIds) {
+    final previous = _deviceStatuses.length + _deviceChecks.length;
+    _deviceStatuses.removeWhere((id, _) => bookIds.contains(id));
+    _deviceChecks.removeWhere((id, _) => bookIds.contains(id));
+    if (_deviceStatuses.length + _deviceChecks.length != previous) {
       notifyListeners();
     }
   }

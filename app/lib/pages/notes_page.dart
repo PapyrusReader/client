@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/note.dart';
 import 'package:papyrus/providers/notes_provider.dart';
+import 'package:papyrus/reader/reader_book_adapter.dart';
+import 'package:papyrus/reader/reader_navigation.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/book_group_header.dart';
 import 'package:papyrus/widgets/book_details/note_action_sheet.dart';
@@ -279,7 +281,17 @@ class _NotesPageState extends State<NotesPage> {
           items.add(
             NoteCard(
               note: note,
-              onTap: () => _editNote(context, provider, note),
+              onTap: () {
+                final book = context.read<DataStore>().getBook(note.bookId);
+                final locator = ReaderBookAdapter.noteLocator(book, note);
+
+                if (locator == null) {
+                  _editNote(context, provider, note);
+                  return;
+                }
+
+                openBookReader(context, note.bookId, locator: locator);
+              },
               onLongPress: () => _showNoteActions(context, provider, note),
             ),
           );

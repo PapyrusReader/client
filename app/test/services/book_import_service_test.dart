@@ -198,6 +198,21 @@ void main() {
       });
     });
 
+    test('local usage counts only stored books from the selected library', () async {
+      final ids = {'cached', 'other-format', 'remote'};
+      expect(await service.localBookFileBytes(ids), 0);
+      await service.storeBookFile('cached', 'epub', Uint8List(123));
+      await service.storeBookFile('other-format', 'pdf', Uint8List(77));
+      await service.storeBookFile('another-profile', 'epub', Uint8List(800));
+      await File(p.join(tempDir.path, 'books', 'remote.pdf.tmp')).writeAsBytes(Uint8List(400));
+      expect(await service.localBookFileBytes(ids), 200);
+      await service.clearCachedBookFiles({'cached', 'remote'});
+      expect(await service.localBookFileBytes(ids), 77);
+      expect(await service.getBookFile('cached'), isNull);
+      expect(await service.localBookFileBytes({'another-profile'}), 800);
+      expect(await File(p.join(tempDir.path, 'books', 'remote.pdf.tmp')).exists(), isTrue);
+    });
+
     group('storeBookFile', () {
       test('stores downloaded book bytes with the provided extension', () async {
         final bytes = Uint8List.fromList('downloaded epub bytes'.codeUnits);

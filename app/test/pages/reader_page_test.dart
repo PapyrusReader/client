@@ -82,6 +82,8 @@ void main() {
               context,
               ReaderToolbarContext(
                 document: reader.document,
+                // A page turn is in flight. The toolbar still shows the committed location.
+                isBusy: true,
                 snapshot: ReaderReadySnapshot(
                   document: reader.document,
                   preferences: const ReaderPreferences(),
@@ -102,6 +104,9 @@ void main() {
         tester.getCenter(find.byTooltip('New note')).dx,
         greaterThan(tester.getCenter(find.byTooltip('Add bookmark')).dx),
       );
+      await tester.tap(find.byTooltip('Add bookmark'));
+      await tester.pump();
+      expect(store.getBookmarksForBook(book.id).single.readerLocator, target.toJson());
       await tester.tap(find.byTooltip('New note'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
@@ -113,6 +118,28 @@ void main() {
       expect(store.notes.single.bookId, book.id);
       expect(store.notes.single.content, 'Independent of the reading position');
       expect(store.notes.single.location, isNull);
+      Navigator.of(readerContext).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      final cancelled = reader.confirmNavigation!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Update reading position?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(await cancelled, isFalse);
+      expect(store.getBook(book.id)!.customMetadata!['reader_locator'], resume.toJson());
+
+      final confirmed = reader.confirmNavigation!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Continue reading'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(await confirmed, isTrue);
+      expect(tester.widget<PapyrusReader>(find.byType(PapyrusReader)).confirmNavigation, isNull);
+
       final ReaderLocator continued = target is EpubReaderLocator
           ? EpubReaderLocator(spineIndex: 3, textOffset: 600, localProgression: .5, totalProgression: .5)
           : PdfReaderLocator(pageIndex: 8, pageOffset: 0, totalProgression: .5);
@@ -195,6 +222,9 @@ void main() {
   });
 
   testWidgets('host theme changes keep the same open document and avoid rereading media', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 668);
+    addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({});
     final preferences = PreferencesProvider(await SharedPreferences.getInstance());
 
@@ -234,9 +264,13 @@ void main() {
     expect(find.byTooltip('Back'), findsOneWidget);
     expect(find.byType(AppBar), findsNothing);
     final openingIcon = tester.getRect(find.byType(BackButtonIcon));
+    expect(openingIcon.center, const Offset(40, 32), reason: 'Match the mobile Book Details toolbar');
+    final iconContext = tester.element(find.byType(BackButtonIcon));
+    expect(IconTheme.of(iconContext).color, Theme.of(iconContext).colorScheme.onSurface);
     final openingTarget = tester.getRect(find.byType(BackButton));
+    expect(openingTarget.size, const Size.square(kMinInteractiveDimension));
     final loaderCenter = tester.getCenter(find.byType(CircularProgressIndicator));
-    expect(loaderCenter, const Offset(400, 300));
+    expect(loaderCenter, tester.view.physicalSize.center(Offset.zero));
     gate.complete();
 
     for (var frame = 0; frame < 8 && find.byType(PapyrusReader).evaluate().isEmpty; frame++) {

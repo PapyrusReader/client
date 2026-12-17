@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:papyrus/themes/app_theme.dart';
+import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/auth/auth_models.dart';
 import 'package:papyrus/auth/auth_repository.dart';
@@ -20,7 +21,9 @@ import 'package:papyrus/providers/acquisition_availability_provider.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
+import 'package:papyrus/widgets/profile/account_profile_form.dart';
 import 'package:papyrus/widgets/settings/settings_row.dart';
+import 'package:papyrus/widgets/settings/settings_section.dart';
 import 'package:powersync/powersync.dart' hide Column;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -272,7 +275,8 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(buildApp(screenSize: size, textScaler: TextScaler.linear(2)));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.widgetWithText(ListTile, 'About'), 200);
+      await tester.scrollUntilVisible(find.widgetWithText(ListTile, 'About').hitTestable(), 200);
+      await tester.pumpAndSettle();
       final before = tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels;
       await tester.tap(find.widgetWithText(ListTile, 'About'));
       await tester.pumpAndSettle();
@@ -296,6 +300,16 @@ void main() {
         router.go('/profile/${section.path}');
         await tester.pumpAndSettle();
         expect(find.text(section.title), findsOneWidget);
+        expect(find.byType(SettingsCard), findsNothing);
+
+        final first = switch (section) {
+          ProfileSection.account => find.byType(AccountProfileForm),
+          ProfileSection.reading => find.byWidgetPredicate((widget) => widget is DropdownButtonFormField).first,
+          _ => find.byType(SettingsRow).first,
+        };
+
+        final contentStart = tester.getTopLeft(find.byType(ListView)) + const Offset(Spacing.md, Spacing.sm);
+        expect(tester.getTopLeft(first), contentStart, reason: section.title);
         expect(tester.takeException(), isNull);
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
@@ -321,17 +335,26 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('short desktop settings sections stay at the top of the content pane', (tester) async {
+    testWidgets('desktop section titles and first cards align with Appearance', (tester) async {
       const screenSize = Size(1280, 900);
       await tester.binding.setSurfaceSize(screenSize);
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(buildApp(screenSize: screenSize));
       await tester.pumpAndSettle();
-      final initialHeadingTop = tester.getTopLeft(find.text('Account').last).dy;
-      await tester.tap(find.widgetWithText(InkWell, 'About'));
+      await tester.tap(find.widgetWithText(InkWell, 'Appearance'));
       await tester.pumpAndSettle();
-      expect(tester.getTopLeft(find.text('About').last).dy, initialHeadingTop);
-      expect(tester.takeException(), isNull);
+      final heading = tester.getTopLeft(find.text('Appearance').last);
+      final firstCard = tester.getRect(find.byType(SettingsCard).first);
+
+      for (final section in ProfileSection.values) {
+        await tester.tap(find.widgetWithText(InkWell, section.title));
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(find.text(section.title).last), heading, reason: section.title);
+        final card = tester.getRect(find.byType(SettingsCard).first);
+        expect(card.topLeft, firstCard.topLeft, reason: section.title);
+        expect(card.width, firstCard.width, reason: section.title);
+        expect(tester.takeException(), isNull);
+      }
     });
 
     for (final textScale in [1.0, 2.0]) {
@@ -349,6 +372,7 @@ void main() {
         final labels = [
           'Account',
           'Appearance',
+          'Reading',
           'Library',
           'Storage',
           'Accessibility',
@@ -405,9 +429,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('System default'), findsOneWidget);
 
-      for (final label in ['Reading', 'Developer options']) {
-        expect(find.text(label), findsNothing);
-      }
+      expect(find.widgetWithText(InkWell, 'Reading'), findsOneWidget);
+      expect(find.text('Developer options'), findsNothing);
 
       final semantics = tester.ensureSemantics();
 

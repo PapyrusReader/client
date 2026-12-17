@@ -36,14 +36,19 @@ final class PapyrusReader extends StatefulWidget {
     required this.document,
     this.initialLocator,
     this.initialPreferences,
+    this.fontFamilies = const ['serif', 'sans-serif', 'monospace'],
     this.theme,
     this.controller,
     this.registry,
     this.onActivity,
+    this.confirmNavigation,
     this.onLocatorChanged,
     this.onPreferencesChanged,
     this.onBack,
+    this.onSelectionStarted,
     this.onAnnotate,
+    this.onDefine,
+    this.onTranslate,
     this.onNote,
     this.onEditHighlight,
     this.onRemoveHighlight,
@@ -58,14 +63,24 @@ final class PapyrusReader extends StatefulWidget {
   final ReaderDocument document;
   final ReaderLocator? initialLocator;
   final ReaderPreferences? initialPreferences;
+  final List<String> fontFamilies;
   final ReaderThemeData? theme;
   final ReaderController? controller;
   final ReaderEngineRegistry? registry;
   final ValueChanged<ReaderActivityEvent>? onActivity;
+
+  /// When present, ask before leaving the current passage. Loading, reflow
+  /// and explicit saved-location visits do not require confirmation.
+  final Future<bool> Function()? confirmNavigation;
   final ReaderLocatorChanged? onLocatorChanged;
   final ReaderPreferencesChanged? onPreferencesChanged;
   final VoidCallback? onBack;
+
+  /// Called once when a text selection becomes nonempty, before a menu action.
+  final VoidCallback? onSelectionStarted;
   final ValueChanged<ReaderSelection>? onAnnotate;
+  final ValueChanged<ReaderSelection>? onDefine;
+  final ValueChanged<ReaderSelection>? onTranslate;
   final ValueChanged<ReaderSelection>? onNote;
   final ValueChanged<ReaderHighlight>? onEditHighlight;
   final ValueChanged<ReaderHighlight>? onRemoveHighlight;
@@ -137,7 +152,44 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
     if (!_loadedDependencies) {
       _loadedDependencies = true;
       _loadDocument();
+    } else if (_controller.preferences.followAppTheme) {
+      _scheduleThemeUpdate();
     }
+  }
+
+  void _scheduleThemeUpdate() {
+    final generation = _loadGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          generation != _loadGeneration ||
+          _controller.snapshot.status != ReaderStatus.ready) {
+        return;
+      }
+
+      final colors = Theme.of(context).colorScheme;
+      final current = _controller.preferences;
+
+      if (!current.followAppTheme ||
+          (current.backgroundColor == colors.surface &&
+              current.foregroundColor == colors.onSurface &&
+              current.brightness == colors.brightness)) {
+        return;
+      }
+
+      _enqueueCommand((controller) async {
+        final preferences = controller.preferences;
+
+        if (preferences.followAppTheme) {
+          await controller.updatePreferences(
+            preferences.copyWith(
+              backgroundColor: colors.surface,
+              foregroundColor: colors.onSurface,
+              brightness: colors.brightness,
+            ),
+          );
+        }
+      }, context: 'while following the app theme');
+    });
   }
 
   @override
@@ -191,9 +243,13 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
 
   void _scrollPdf(double distance) {
     if (_panel != _ReaderPanel.none || _compactPanelRoute != null) return;
-    _enqueueCommand((controller) async {
-      await controller.pdfTools?.scrollVertically(distance);
-    }, context: 'while scrolling the PDF');
+    _enqueueCommand(
+      (controller) async {
+        await controller.pdfTools?.scrollVertically(distance);
+      },
+      context: 'while scrolling the PDF',
+      navigation: _controller.preferences.layoutMode == ReaderLayoutMode.scroll,
+    );
   }
 
   Map<ShortcutActivator, VoidCallback> get _keyBindings => {
@@ -340,6 +396,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
 
     final theme = Theme.of(context);
     return ReaderPreferences(
+      followAppTheme: true,
       backgroundColor: theme.colorScheme.surface,
       foregroundColor: theme.colorScheme.onSurface,
       brightness: theme.brightness,
@@ -362,6 +419,12 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
         !_draggingProgress &&
         _pendingSeekRevision == null) {
       _dragProgress = null;
+    }
+
+    if (next.status == ReaderStatus.ready &&
+        previous?.status != ReaderStatus.ready &&
+        next.preferences.followAppTheme) {
+      _scheduleThemeUpdate();
     }
 
     if (next.locator != null && next.locator != previous?.locator) {
@@ -490,14 +553,19 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
   Widget _stateChrome(Widget child, ReaderThemeData theme) {
     return Column(
       children: [
-        if (widget.onBack != null)
+        if (widget.onBack case final back?)
           Align(
             alignment: AlignmentDirectional.centerStart,
-            child: ReaderIconButton(
-              icon: Icons.arrow_back_rounded,
-              tooltip: 'Back',
-              onPressed: widget.onBack,
-              theme: theme,
+            child: LayoutBuilder(
+              builder: (context, constraints) => ReaderToolbarBackButton(
+                onPressed: back,
+                theme: theme,
+                height: readerToolbarHeight(
+                  context,
+                  theme,
+                  constraints.maxWidth >= theme.compactBreakpoint,
+                ),
+              ),
             ),
           ),
         Expanded(child: child),
@@ -933,13 +1001,18 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
       },
       child: ReaderSurface(
         enabled: _panel == _ReaderPanel.none && _compactPanelRoute == null,
+        onSelectionStarted: widget.onSelectionStarted,
         onAnnotate: widget.onAnnotate,
+        onDefine: widget.onDefine,
+        onTranslate: widget.onTranslate,
         onNote: widget.onNote,
         onEditHighlight: widget.onEditHighlight,
         onRemoveHighlight: widget.onRemoveHighlight,
         highlights: widget.highlights,
         onToggle: _toggleControls,
         onTurn: (direction) => direction > 0 ? _goNext() : _goPrevious(),
+        confirmNavigation: widget.confirmNavigation,
+        guardedScroll: widget.confirmNavigation == null ? null : _guardScroll,
         child: Theme(
           data: buildReaderMaterialTheme(
             Theme.of(context),
@@ -1216,6 +1289,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
           _enqueueCommand(
             (controller) => controller.goTo(locator),
             context: 'while navigating from contents',
+            navigation: true,
           );
         },
       ),
@@ -1236,12 +1310,14 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
                 _enqueueCommand(
                   (controller) => controller.goTo(locator),
                   context: 'while navigating from the table of contents',
+                  navigation: true,
                 );
               },
             ),
       _ReaderPanel.settings =>
         widget.builders.settings?.call(context, state) ??
             ReaderSettingsPanel(
+              fontFamilies: widget.fontFamilies,
               showHeader: showHeader,
               scrollController: scrollController,
               snapshot: snapshot,
@@ -1257,6 +1333,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
             ),
       _ReaderPanel.search => ReaderPdfSearchPanel(
         tools: _controller.pdfTools!,
+        confirmNavigation: widget.confirmNavigation,
         focusNode: _pdfSearchFocusNode,
         emptyBuilder: widget.builders.searchEmpty,
         close: close,
@@ -1290,6 +1367,11 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
         _activeSeekRevision = revision;
         _pendingSeekRevision = revision;
         try {
+          final confirm = widget.confirmNavigation;
+          if (confirm != null &&
+              (!await confirm() || !mounted || revision != _seekRevision)) {
+            return;
+          }
           await controller.goToProgress(progress);
         } finally {
           if (_activeSeekRevision == revision) _activeSeekRevision = null;
@@ -1308,9 +1390,19 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
     );
   }
 
+  void _guardScroll(Future<void> Function() scroll) {
+    _enqueueCommand(
+      (_) => scroll(),
+      navigation: true,
+      expectedBoundary: true,
+      context: 'while scrolling from a saved passage',
+    );
+  }
+
   void _goPrevious() {
     _enqueueCommand(
       (controller) => controller.goPrevious(),
+      navigation: true,
       expectedBoundary: true,
       context: 'while moving to the previous section',
     );
@@ -1319,6 +1411,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
   void _goNext() {
     _enqueueCommand(
       (controller) => controller.goNext(),
+      navigation: true,
       expectedBoundary: true,
       context: 'while moving to the next section',
     );
@@ -1327,10 +1420,12 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
   void _enqueueCommand(
     Future<void> Function(ReaderController controller) operation, {
     required String context,
+    bool navigation = false,
     bool expectedBoundary = false,
     bool Function()? isCurrent,
   }) {
-    if (!mounted) {
+    if (!mounted ||
+        (navigation && widget.confirmNavigation != null && _isCommandBusy)) {
       return;
     }
 
@@ -1361,6 +1456,14 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
       }
 
       try {
+        final confirm = widget.confirmNavigation;
+        if (navigation && confirm != null) {
+          if (!await confirm() ||
+              !mounted ||
+              generation != _commandGeneration) {
+            return;
+          }
+        }
         await operation(controller);
       } catch (error, stackTrace) {
         if (!mounted ||
@@ -1377,6 +1480,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
         _retryCommand = () => _enqueueCommand(
           operation,
           context: context,
+          navigation: navigation,
           expectedBoundary: expectedBoundary,
           isCurrent: isCurrent,
         );

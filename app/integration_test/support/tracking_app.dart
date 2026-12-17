@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/auth/auth_models.dart';
 import 'package:papyrus/media/media_cache_service.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/reading_goal.dart';
@@ -47,6 +48,9 @@ class FixtureMediaCache extends MediaCacheService {
 }
 
 class FixtureAuth extends ChangeNotifier implements AuthProvider {
+  @override
+  PapyrusUser? get user => null;
+
   @override
   Future<Uint8List> downloadMedia(String assetId) async => Uint8List(0);
 

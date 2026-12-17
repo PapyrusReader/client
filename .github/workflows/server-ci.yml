@@ -42,52 +42,14 @@ jobs:
       POSTGRES_HOST: 127.0.0.1
       POSTGRES_PORT: 5432
       POSTGRES_DB: papyrus
-      TEST_POSTGRES_USER: papyrus
-      TEST_POSTGRES_PASSWORD: papyrus
-      TEST_POSTGRES_HOST: 127.0.0.1
-      TEST_POSTGRES_PORT: 5432
       TEST_POSTGRES_DB: papyrus_test
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.12"
-
-      - uses: astral-sh/setup-uv@v5
-
-      - name: Install dependencies
-        run: uv sync --locked --extra dev
-
-      - name: Ruff
-        run: uv run ruff check .
-
-      - name: Mypy
-        run: uv run mypy .
-
-      - name: Export public API snapshot
-        run: |
-          mkdir -p build/api
-          uv run --locked python scripts/export_openapi.py build/api/openapi.json
-
-      - name: Upload public API snapshot
-        uses: actions/upload-artifact@v4
-        with:
-          name: server-openapi-${{ github.sha }}
-          path: server/build/api/openapi.json
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Pytest
-        env:
-          PAPYRUS_TEST_TIMING: build/test-results/timing.json
-        run: uv run --locked pytest -m "not auth_smoke" --durations=20
-
-      - name: Save test timing report
-        if: ${{ !cancelled() && hashFiles('server/build/test-results/timing.json') != '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: server-test-timing-${{ github.run_attempt }}
-          path: server/build/test-results/timing.*
-          if-no-files-found: error
-          retention-days: 14
+          python-version: '3.12'
+      - run: uv sync --locked --extra dev
+      - run: ../tools/papyrus check server
+      - run: uv run --locked python scripts/export_openapi.py ../docs/_static/openapi.json --check
+      - run: ../tools/papyrus test server -- --durations=20

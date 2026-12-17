@@ -26,15 +26,18 @@ void main() {
   late UpdateController updates;
   late SharedPreferences preferences;
   late GoRouter router;
+  late Future<String> Function(String) fetchNotes;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     preferences = await SharedPreferences.getInstance();
+    fetchNotes = (_) async => '';
     updates = UpdateController(
       preferences: preferences,
       appInfo: () async => PackageInfo(appName: 'Papyrus', packageName: 'papyrus', version: '0.2.0', buildNumber: '6'),
       channelProvider: () async => UpdateChannel.windows,
       manifest: () async => release(),
+      fetchNotes: (tag) => fetchNotes(tag),
     );
     router = GoRouter(
       routes: [
@@ -116,6 +119,54 @@ void main() {
       expect(find.text('Update'), findsOneWidget);
     });
   }
+
+  testWidgets('long release notes scroll while the update action stays available', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final response = Completer<String>();
+    final tags = <String>[];
+
+    fetchNotes = (tag) {
+      tags.add(tag);
+      return response.future;
+    };
+
+    await updates.check(notifyUser: true);
+    await mount(tester, theme: AppTheme.eink, scale: 1.5);
+    expect(tags, isEmpty);
+    await tester.tap(find.text('View update'));
+    await tester.pumpAndSettle();
+    expect(find.text('Update').hitTestable(), findsOneWidget);
+    expect(find.text('What’s new'), findsNothing);
+    const note = 'Saved passages open at the right position.';
+    final notes = List.filled(8, '- $note').join('\n');
+    response.complete('  Fixed page turns.\n\n* Faster search.\r\n$notes\n*None.*\n');
+    await tester.pumpAndSettle();
+    expect(find.text('What’s new'), findsOneWidget);
+    expect(find.text('•'), findsNWidgets(10));
+    expect(find.text('Fixed page turns.'), findsOneWidget);
+    expect(find.text('Faster search.'), findsOneWidget);
+    expect(find.text(note), findsNWidgets(8));
+    expect(find.text('Update').hitTestable(), findsOneWidget);
+    await tester.ensureVisible(find.text('Skip this version'));
+    await tester.tap(find.text('Skip this version'));
+    await tester.pumpAndSettle();
+    expect(updates.skipped, isTrue);
+    expect(tags, ['v0.3.0+7']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unavailable release notes leave the update prompt usable', (tester) async {
+    fetchNotes = (_) async => throw StateError('Offline');
+    await updates.check(notifyUser: true);
+    await mount(tester);
+    await tester.tap(find.text('View update'));
+    await tester.pumpAndSettle();
+    expect(find.text('What’s new'), findsNothing);
+    expect(find.text('Update').hitTestable(), findsOneWidget);
+    expect(updates.status, UpdateStatus.available);
+  });
 
   testWidgets('banner consumes the top safe area only once', (tester) async {
     tester.view.devicePixelRatio = 1;

@@ -8,19 +8,25 @@
  *     { type: 'process', format: 'epub' | 'pdf', bookId, fileData: ArrayBuffer, metadata? }
  *     { type: 'delete',  bookId }
  *     { type: 'getFile', bookId }
+ *     { type: 'unpackDictionary', fileData: Uint8Array }
  *     { type: 'hasFile', bookId }
+ *     { type: 'localBookFileBytes', requestId, bookIds }
+ *     { type: 'clearCachedBookFiles', requestId, bookIds }
  *     { type: 'storeFile', format, bookId, fileData: ArrayBuffer }
  *     { type: 'getCover', requestId, scopeKey, bucket, mediaId }
  *     { type: 'storeCover', requestId, scopeKey, bucket, mediaId, fileData: ArrayBuffer }
  *     { type: 'deleteCover', requestId, scopeKey, bucket, mediaId }
  *     { type: 'promoteCover', requestId, scopeKey, bucket, mediaId, targetMediaId }
  *     { type: 'clearCovers', requestId, scopeKey, bucket }
+ *     { type: 'clearCachedCovers', requestId, scopeKey, bucket: 'cached' }
  *
  *   Outgoing:
  *     { type: 'success', action: 'process', bookId, metadata, coverData, coverMimeType, fileSize, fileHash }
  *     { type: 'success', action: 'delete',  bookId }
  *     { type: 'success', action: 'getFile', bookId, fileData }
  *     { type: 'success', action: 'hasFile', bookId, exists }
+ *     { type: 'success', action: 'localBookFileBytes', requestId, bytes }
+ *     { type: 'success', action: 'clearCachedBookFiles', requestId }
  *     { type: 'success', action: 'storeFile', bookId }
  *     { type: 'success', action: 'promoteCover', requestId, promoted }
  *     { type: 'error',   message }
@@ -36,6 +42,9 @@ self.onmessage = async (event) => {
   const msg = event.data;
   try {
     switch (msg.type) {
+      case 'unpackDictionary':
+        await unpackDictionary(msg.fileData);
+        break;
       case 'process':
         await handleProcess(msg);
         break;
@@ -47,6 +56,15 @@ self.onmessage = async (event) => {
         break;
       case 'hasFile':
         await handleHasFile(msg);
+        break;
+      case 'localBookFileBytes': {
+        const bytes = await localBookFileBytes(new Set(msg.bookIds));
+        postMessage({type: 'success', action: msg.type, requestId: msg.requestId, bytes});
+        break;
+      }
+      case 'clearCachedBookFiles':
+        await clearCachedBookFiles(new Set(msg.bookIds));
+        postMessage({type: 'success', action: msg.type, requestId: msg.requestId});
         break;
       case 'storeFile':
         await handleStoreFile(msg);
@@ -64,6 +82,7 @@ self.onmessage = async (event) => {
         await handlePromoteCover(msg);
         break;
       case 'clearCovers':
+      case 'clearCachedCovers':
         await handleClearCovers(msg);
         break;
       default:
@@ -79,6 +98,28 @@ self.onmessage = async (event) => {
     });
   }
 };
+
+async function unpackDictionary(bytes) {
+  const entries = parseZip(bytes);
+  const decoder = new TextDecoder();
+  const files = {};
+  const transfers = [];
+
+  for (const [path, entry] of entries) {
+    if (!/^wordnet\/((?:data|index)\.(?:noun|verb|adj|adv)|(?:noun|verb|adj|adv)\.exc)$/.test(path)) continue;
+    const name = path.slice('wordnet/'.length);
+    const content = await inflateEntry(bytes, entry);
+    if (name.startsWith('data.')) {
+      // Stored entries share the archive buffer. Each transfer needs its own buffer.
+      files[name] = content.buffer === bytes.buffer ? content.slice() : content;
+      transfers.push(files[name].buffer);
+    } else {
+      files[name] = decoder.decode(content);
+    }
+  }
+
+  postMessage({type: 'success', action: 'unpackDictionary', files}, transfers);
+}
 
 // ---------------------------------------------------------------------------
 // Process dispatcher — switch on format for future extensibility
@@ -202,8 +243,8 @@ async function handlePromoteCover(msg) {
 async function handleClearCovers(msg) {
   const { requestId, scopeKey, bucket } = msg;
   validateCoverBucket(bucket);
-  await opfsClearCovers(scopeKey);
-  postMessage({ type: 'success', action: 'clearCovers', requestId });
+  await opfsClearCovers(scopeKey, msg.type === 'clearCachedCovers');
+  postMessage({ type: 'success', action: msg.type, requestId });
 }
 
 // ---------------------------------------------------------------------------
@@ -650,6 +691,50 @@ function resolvePath(base, relative) {
 
 const KNOWN_EXTENSIONS = ['epub', 'pdf', 'mobi', 'azw3', 'txt', 'cbr', 'cbz'];
 
+async function* localBookFiles(bookIds) {
+  const root = await navigator.storage.getDirectory();
+  let directory;
+  try {
+    directory = await root.getDirectoryHandle('books', {create: false});
+  } catch (error) {
+    if (isNotFoundError(error)) return;
+    throw error;
+  }
+
+  for await (const [name, handle] of directory.entries()) {
+    const dot = name.lastIndexOf('.');
+    if (handle.kind !== 'file' || dot <= 0 || !bookIds.has(name.slice(0, dot)) ||
+        !KNOWN_EXTENSIONS.includes(name.slice(dot + 1))) continue;
+    yield {directory, name, handle};
+  }
+}
+
+async function localBookFileBytes(bookIds) {
+  let bytes = 0;
+  for await (const {handle} of localBookFiles(bookIds)) {
+    try {
+      bytes += (await handle.getFile()).size;
+    } catch (error) {
+      // The book may have been removed during the scan.
+      if (!isNotFoundError(error)) throw error;
+    }
+  }
+  return bytes;
+}
+
+async function clearCachedBookFiles(bookIds) {
+  // Finish enumerating the shared directory before removing entries.
+  const files = [];
+  for await (const file of localBookFiles(bookIds)) files.push(file);
+  for (const {directory, name} of files) {
+    try {
+      await directory.removeEntry(name);
+    } catch (error) {
+      if (!isNotFoundError(error)) throw error;
+    }
+  }
+}
+
 /**
  * Writes bytes to OPFS at books/<bookId>.<format>.
  */
@@ -842,18 +927,17 @@ async function opfsDeleteCover(scopeKey, bucket, mediaId) {
   }
 }
 
-async function opfsClearCovers(scopeKey) {
+async function opfsClearCovers(scopeKey, cachedOnly) {
   validateFilePart(scopeKey, 'scopeKey');
   const root = await navigator.storage.getDirectory();
-  let coversRoot;
   try {
-    coversRoot = await root.getDirectoryHandle('media-covers', { create: false });
-  } catch (error) {
-    if (isNotFoundError(error)) return;
-    throw error;
-  }
-  try {
-    await coversRoot.removeEntry(scopeKey, { recursive: true });
+    const covers = await root.getDirectoryHandle('media-covers', { create: false });
+    if (cachedOnly) {
+      const scope = await covers.getDirectoryHandle(scopeKey, { create: false });
+      await scope.removeEntry('cached', { recursive: true });
+    } else {
+      await covers.removeEntry(scopeKey, { recursive: true });
+    }
   } catch (error) {
     if (!isNotFoundError(error)) throw error;
   }

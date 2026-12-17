@@ -25,3 +25,7 @@ class SyncReadingActivity(TrackingRecord, Base):
 
 class SyncGoalPeriod(TrackingRecord, Base):
     __tablename__ = "goal_periods"
+
+
+class SyncStatisticsReset(TrackingRecord, Base):
+    __tablename__ = "statistics_resets"

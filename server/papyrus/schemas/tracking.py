@@ -14,6 +14,10 @@ class TrackingPayload(BaseModel):
     id: UUID
 
 
+class StatisticsReset(TrackingPayload):
+    reset_at: AwareDatetime
+
+
 class GoalRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     at: AwareDatetime

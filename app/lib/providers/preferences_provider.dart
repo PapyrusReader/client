@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:papyrus/models/collection_grid_size.dart';
+import 'package:papyrus/reader/reading_defaults.dart';
+import 'package:papyrus_reader/papyrus_reader.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Provider for user preferences persisted via SharedPreferences.
@@ -106,25 +108,48 @@ class PreferencesProvider extends ChangeNotifier {
 
   // -- Reading --------------------------------------------------------------
 
-  String get defaultFont => _prefs.getString(_keyDefaultFont) ?? 'Georgia';
+  ReaderPreferences readerPreferences(ReaderFormat format, ColorScheme colors) {
+    final group = ReadingGroup.forFormat(format);
+    final saved = _readReaderMap(group.storageKey);
 
-  set defaultFont(String value) {
-    _prefs.setString(_keyDefaultFont, value);
-    notifyListeners();
+    if (saved.containsKey('pageTurnAnimation')) {
+      return group.resolve(saved, colors);
+    }
+
+    // Earlier versions shared mode between books and comics, and animation across all formats.
+    final migrated = group.resolve({
+      ...saved,
+      'pageTurnAnimation': _prefs.get(_keyPageTurnAnimation),
+      if (group != ReadingGroup.pdfs) 'readingMode': _prefs.get(_keyReadingMode),
+      if (group == ReadingGroup.books) ...{
+        'font': _prefs.get(_keyDefaultFont),
+        'fontSize': _prefs.get(_keyDefaultFontSize),
+        'lineHeight': switch (_prefs.get(_keyLineSpacing)) {
+          'compact' => 1.25,
+          'relaxed' => 1.75,
+          _ => 1.5,
+        },
+        'margin': switch (_prefs.get(_keyMargins)) {
+          'small' => 16,
+          'large' => 40,
+          _ => 24,
+        },
+      },
+    }, colors);
+
+    _prefs.setString(group.storageKey, jsonEncode(group.encode(migrated)));
+    return migrated;
   }
 
-  double get defaultFontSize => _prefs.getDouble(_keyDefaultFontSize) ?? 16;
+  void saveReaderPreferences(ReaderFormat format, ReaderPreferences preferences) {
+    final group = ReadingGroup.forFormat(format);
+    final encoded = jsonEncode(group.encode(preferences));
 
-  set defaultFontSize(double value) {
-    _prefs.setDouble(_keyDefaultFontSize, value);
-    notifyListeners();
-  }
+    if (_prefs.get(group.storageKey) == encoded) {
+      return;
+    }
 
-  /// Line spacing: 'compact', 'normal', or 'relaxed'.
-  String get lineSpacing => _prefs.getString(_keyLineSpacing) ?? 'normal';
-
-  set lineSpacing(String value) {
-    _prefs.setString(_keyLineSpacing, value);
+    _prefs.setString(group.storageKey, encoded);
     notifyListeners();
   }
 
@@ -136,47 +161,11 @@ class PreferencesProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Margins: 'small', 'medium', or 'large'.
-  String get margins => _prefs.getString(_keyMargins) ?? 'medium';
-
-  set margins(String value) {
-    _prefs.setString(_keyMargins, value);
-    notifyListeners();
-  }
-
-  /// Reading mode: 'paginated' or 'scroll'.
-  String get readingMode => _prefs.getString(_keyReadingMode) ?? 'paginated';
-
-  set readingMode(String value) {
-    _prefs.setString(_keyReadingMode, value);
-    notifyListeners();
-  }
-
-  bool get pageTurnAnimation => _prefs.getBool(_keyPageTurnAnimation) ?? true;
-
-  set pageTurnAnimation(bool value) {
-    _prefs.setBool(_keyPageTurnAnimation, value);
-    notifyListeners();
-  }
-
   /// Highlight color: 'yellow', 'green', 'blue', 'pink', or 'orange'.
   String get defaultHighlightColor => _prefs.getString(_keyDefaultHighlightColor) ?? 'yellow';
 
   set defaultHighlightColor(String value) {
     _prefs.setString(_keyDefaultHighlightColor, value);
-    notifyListeners();
-  }
-
-  Map<String, Object?> get pdfReaderPreferences => _readReaderMap('pdf_reader_preferences');
-
-  set pdfReaderPreferences(Map<String, Object?> value) {
-    final encoded = jsonEncode(value);
-
-    if (_prefs.getString('pdf_reader_preferences') == encoded) {
-      return;
-    }
-
-    _prefs.setString('pdf_reader_preferences', encoded);
     notifyListeners();
   }
 
@@ -189,9 +178,9 @@ class PreferencesProvider extends ChangeNotifier {
   String _pdfViewKey(String scope, String bookId) => 'pdf_view:${jsonEncode([scope, bookId])}';
 
   Map<String, Object?> _readReaderMap(String key) {
-    final value = _prefs.getString(key);
+    final value = _prefs.get(key);
 
-    if (value == null) {
+    if (value is! String) {
       return const {};
     }
 

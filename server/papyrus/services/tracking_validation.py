@@ -8,7 +8,7 @@ from pydantic import ValidationError as PayloadError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from papyrus.core.exceptions import ValidationError
-from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule, PeriodRecord
+from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule, PeriodRecord, StatisticsReset
 from papyrus.services.library_sync import owned_row, tombstoned
 
 
@@ -20,10 +20,11 @@ async def validate_tracking_mutation(
     values: dict[str, Any],
     row: Any,
 ) -> dict[str, Any]:
-    schemas: dict[str, type[GoalDefinition] | type[Activity] | type[PeriodRecord]] = {
+    schemas: dict[str, type[GoalDefinition] | type[Activity] | type[PeriodRecord] | type[StatisticsReset]] = {
         "reading_goals": GoalDefinition,
         "reading_activities": Activity,
         "goal_periods": PeriodRecord,
+        "statistics_resets": StatisticsReset,
     }
 
     schema = schemas[table]
@@ -47,6 +48,13 @@ async def validate_tracking_mutation(
                 archived=parsed.is_archived,
             )
         ]
+
+    if isinstance(parsed, StatisticsReset):
+        if parsed.reset_at > datetime.now(UTC) + timedelta(minutes=5):
+            raise ValidationError("Statistics reset cannot be in the future")
+
+        if row is not None and StatisticsReset.model_validate(row.payload).reset_at >= parsed.reset_at:
+            return {"payload": row.payload}
 
     payload = parsed.model_dump(mode="json")
 

@@ -1,14 +1,10 @@
 # Client releases and delivery
 
-Android identity is `com.papyrus.reader`; the first uploaded bundle establishes it
-in Play Console. Keep this identity for all subsequent uploads.
-The app name is Papyrus. The pinned Flutter 3.47.9 toolchain targets Android API 36.
+Use the [product release guide](../RELEASING.md) to prepare, approve, publish and retry a release. This guide covers the Android signing identity `com.papyrus.reader`, client distribution and provider setup.
 
-See the [product release guide](../RELEASING.md) for release preparation, approval, and retries. This guide covers client signing, distribution configuration, and platform acceptance.
+## Release endpoints and Android signing
 
-## Configure GitHub before the first build
-
-The client GitHub **environment named `release`** is restricted to `master`.
+The `release` GitHub Actions environment is restricted to `master`.
 Its public endpoint variables use the registered `papyrus-reader.com` domain:
 
 | Variable | Release value |
@@ -39,13 +35,14 @@ Put these secrets in the same GitHub environment:
 | `ANDROID_KEY_PASSWORD` | Key password |
 
 The workflow restores the file in runner temporary storage, builds the AAB,
-checks 64-bit native ELF alignment for 16 KB page support, and uses the pinned
-bundletool to generate a universal APK from that same bundle. APK packaging
+checks 64-bit native ELF alignment for 16 KB page support, and uses pinned
+bundletool to generate the universal APK from a separate `direct`-flavor bundle.
+The published AAB uses the `play` flavor. APK packaging
 requires the upload key explicitly, verifies its signature, package/version,
 16 KB ZIP alignment and ELF alignment, then uploads both artifacts and removes
 temporary signing files. Passwords are passed through restricted temporary files.
 Direct APKs use the upload signing key, which can differ from Play's app signing
-key. See INSTALL.md before switching installation sources. Never commit a keystore or passwords.
+key. See [installation instructions](INSTALL.md) before switching installation sources. Never commit a keystore or passwords.
 
 Local release builds use the same four environment variables (replace
 `ANDROID_KEYSTORE_BASE64` with `ANDROID_KEYSTORE_PATH`, an absolute local path),
@@ -61,7 +58,7 @@ keyPassword=your-password
 Debug builds keep debug signing. Release builds without an upload key fail with
 an actionable message; they cannot silently use the debug certificate.
 
-## First Google Play upload
+## Play Console setup
 
 1. Create Papyrus in Play Console with the appropriate account/developer details.
    The first uploaded bundle uses `com.papyrus.reader`. Choose **internal testing**
@@ -82,13 +79,6 @@ an actionable message; they cannot silently use the debug certificate.
    `bundletool dump config --bundle=app-play-release.aab` to verify
    `PAGE_ALIGNMENT_16K`, and test an APK generated from the bundle.
 
-After GitHub publication, **Release Papyrus** sends the signed bundle to Play
-internal testing and deploys the web app in independent jobs. **Deliver published
-release** uses the same steps when retrying either destination.
-The first app upload/setup remains manual. Configure the restricted Play service
-account described below before the next release. Delivery failures do not remove
-published downloads.
-
 ## Before closed testing or production
 
 Complete Play's app content and store forms: privacy policy URL, Data safety,
@@ -108,7 +98,7 @@ Official references:
 
 ## Distribution artifacts
 
-Every download includes `vMAJOR.MINOR.PATCH+BUILD` in its filename. Desktop
+Application packages include `vMAJOR.MINOR.PATCH+BUILD` in their filenames. Desktop
 artifacts also include `x64`. The Android AAB and APK are `android-universal` and web is
 architecture independent. GitHub releases contain the AAB, APK, web ZIP, Linux tarball,
 `.deb`, AppImage, Windows ZIP and installer, plus `INSTALL.md`,
@@ -130,8 +120,8 @@ service or Microsoft Store submission is configured. Installed Windows and
 AppImage builds include integrated update delivery. See [APT signing](#apt-signing)
 and [update acceptance](#update-acceptance) below.
 
-The Windows packaging workflow also runs on app changes and supports manual
-dispatch. It saves a `windows-preview-RUN_ID` artifact of the production entrypoint
+CI selects the Windows packaging check for affected changes. To run it
+manually, dispatch the top-level **CI** workflow. It saves a `windows-preview-RUN_ID` artifact of the production entrypoint
 with public production endpoints before compiling the instrumented test entrypoint.
 Both installer and ZIP are checked against the build bundle and launched, including
 the visible window title. The instrumented packages exercise reader and persistence
@@ -162,22 +152,7 @@ installation instructions are in [INSTALL.md](INSTALL.md).
 
 ## Update acceptance
 
-Test an upgrade from the published build to the candidate and verify local books,
-reading positions, settings and profiles survive. Record the source revisions and
-results in the release PR.
-
-- Play: install through internal testing, accept an eligible update, and check
-  cancellation and offline reading.
-- Direct APK: check installation permission, cancellation/retry, and rejection of
-  a package signed with a different key. Only the `direct` flavor may request
-  package-install permission; Play builds must use Play delivery.
-- Windows: follow [Windows acceptance](WINDOWS_TESTING.md), including update on
-  normal shutdown, relaunch, failed installation and portable ZIP fallback.
-- Linux: update a running writable AppImage and reopen it; check read-only and
-  extracted-image fallback. Upgrade a `.deb` through APT and verify a tampered
-  index or package is rejected.
-- Web: leave the old build open during deployment, update outside the reader,
-  and verify local data survives. Check offline behavior and multiple open tabs.
+Use the [update acceptance matrix](UPDATE_TESTING.md#update-acceptance-matrix) for Play, direct APK, Windows, Linux and web. Record the source revisions and device results in the release PR. For APT, also verify that a tampered index or package is rejected.
 
 Native timer releases also require the Android special-use foreground-service
 Play declaration and a signed iOS Live Activity extension matching Runner's version.
@@ -192,9 +167,7 @@ the release PR.
    API and create a service account dedicated to this client.
 2. Invite that service account in Play Console with access to **only**
    `com.papyrus.reader`, app information visibility and testing-track release
-   permissions. Do not grant production, financial or account-administration
-   permissions. Initialize the app, upload the first AAB manually, and complete
-   the internal-testing setup and tester list.
+   permissions. Use the existing [Play Console setup](#play-console-setup) and tester list.
 3. Store its JSON key as `PLAY_SERVICE_ACCOUNT_JSON` in the client GitHub
    `release` environment. Keep the key out of Git, logs and artifacts.
    The API preflight authenticates directly using Google's pinned Python auth
@@ -212,10 +185,7 @@ The host serves `/srv/apps/papyrus/deploy/web/current` through its existing Cadd
 container. Keep the parent `web` directory mounted; mounting the symlink target
 would prevent activation of subsequent releases.
 
-1. Run the server's `deploy/migrate_web_layout.py` against the existing flat web
-   directory. It copies the deployed files into an initial release, creates
-   `current`, and preserves the original flat files. Install the updated Caddy
-   configuration and reload **only** the web Caddy process. Check `/` and `/login`.
+1. Configure the [web host layout](../server/deploy/README.md#updating-the-web-delivery-layout). The server guide includes conversion of an existing flat directory and Caddy validation.
 2. Install `tools/client/install_web.py` as root-owned
    `/usr/local/lib/papyrus-web/install_web.py` on the host. Give a dedicated
    `papyrus-web-deploy` user write access only to the web artifact directory;
@@ -247,19 +217,3 @@ tag cannot silently downgrade production.
 For an operator rollback, atomically replace `current` with the relative target
 recorded by `previous` while holding `.deployment.lock`, then verify the app. The
 `previous` link is retained across an identical successful delivery retry.
-
-## Delivery retries and release immutability
-
-Use **Re-run failed jobs** on the release workflow. For a standalone redelivery, use **Deliver published release** → **Run workflow** on `master`, enter the exact
-published tag, and choose `web`, `play` or `all`. This downloads existing assets,
-resolves the tag to its commit, and verifies the release manifest and checksums.
-It never rebuilds the application. Historic releases without a manifest cannot
-be delivered by this workflow; prepare a new versioned release instead.
-
-Do not rerun the build workflow to retry delivery: rebuilt bytes may differ.
-Existing published assets are never overwritten. A draft interrupted during
-publication must be inspected and completed with its original artifacts; if
-those are unavailable, discard the draft and use a new build number. Tags cannot
-be reassigned. Release summaries distinguish builds, GitHub publication, web
-verification and Play delivery. Missing credentials are errors, not successful
-skips. Actual tester installation is a separate check from API acceptance.
