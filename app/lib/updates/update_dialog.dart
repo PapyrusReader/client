@@ -205,16 +205,30 @@ class _UpdateDialogState extends State<UpdateDialog> {
   }
 
   Widget _buildReleaseNotes(BuildContext context, AsyncSnapshot<List<String>> snapshot) {
+    const padding = EdgeInsets.only(top: Spacing.sm, bottom: Spacing.xs);
+    final textTheme = Theme.of(context).textTheme;
+
+    if (snapshot.connectionState == ConnectionState.waiting) {
+      return Padding(
+        padding: padding,
+        child: Row(
+          spacing: Spacing.sm,
+          children: [
+            const SizedBox.square(dimension: 20, child: AppCircularProgressIndicator(strokeWidth: 2)),
+            Expanded(child: Text('Loading release notes…', style: textTheme.bodyMedium)),
+          ],
+        ),
+      );
+    }
+
     final items = snapshot.data;
 
     if (items == null || items.isEmpty) {
       return const SizedBox.shrink();
     }
 
-    final textTheme = Theme.of(context).textTheme;
-
     return Padding(
-      padding: const EdgeInsets.only(top: Spacing.sm, bottom: Spacing.xs),
+      padding: padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: Spacing.xs,

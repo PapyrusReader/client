@@ -138,11 +138,13 @@ void main() {
     await tester.tap(find.text('View update'));
     await tester.pumpAndSettle();
     expect(find.text('Update').hitTestable(), findsOneWidget);
+    expect(find.text('Loading release notes…'), findsOneWidget);
     expect(find.text('What’s new'), findsNothing);
     const note = 'Saved passages open at the right position.';
     final notes = List.filled(8, '- $note').join('\n');
     response.complete('  Fixed page turns.\n\n* Faster search.\r\n$notes\n*None.*\n');
     await tester.pumpAndSettle();
+    expect(find.text('Loading release notes…'), findsNothing);
     expect(find.text('What’s new'), findsOneWidget);
     expect(find.text('•'), findsNWidgets(10));
     expect(find.text('Fixed page turns.'), findsOneWidget);
@@ -163,6 +165,7 @@ void main() {
     await mount(tester);
     await tester.tap(find.text('View update'));
     await tester.pumpAndSettle();
+    expect(find.text('Loading release notes…'), findsNothing);
     expect(find.text('What’s new'), findsNothing);
     expect(find.text('Update').hitTestable(), findsOneWidget);
     expect(updates.status, UpdateStatus.available);
