@@ -60,6 +60,59 @@ void main() {
   ReaderActivityEvent event({bool ready = true, bool visible = true, List<ReaderContentCoverage> coverage = pages}) =>
       ReaderActivityEvent(ready: ready, visible: visible, cause: ReaderNavigationCause.viewport, coverage: coverage);
 
+  testWidgets('rapid turns save one batch with the latest locator and keep page exposure boundaries', (tester) async {
+    var now = start;
+    final repository = RecordingRepository();
+    final book = Book(id: 'book', title: 'Book', author: '', addedAt: start);
+
+    final tracker = ReadingActivityTracker(
+      repository: repository,
+      book: book,
+      shelfIds: [],
+      deviceId: 'one',
+      now: () => now,
+      onError: (error) => fail('$error'),
+    );
+
+    final session = ReaderSession(book: book, tracker: tracker, saveBook: (_) => fail('Unexpected fallback'));
+
+    for (var index = 0; index < 5; index++) {
+      final locator = EpubReaderLocator(
+        spineIndex: 0,
+        textOffset: index * 100,
+        localProgression: index / 10,
+        totalProgression: index / 10,
+      );
+
+      session.updateLocator(locator);
+
+      session.onActivity(
+        ReaderActivityEvent(
+          ready: true,
+          visible: true,
+          locator: locator,
+          cause: ReaderNavigationCause.turn,
+          coverage: [ReaderContentCoverage(key: 'epub:0:$index', start: 0, end: 1)],
+        ),
+      );
+
+      now = now.add(index == 0 ? const Duration(seconds: 12) : const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+
+    expect(repository.attemptedIds, isEmpty);
+    await tester.pump(session.debounceDuration);
+    expect(repository.attemptedIds, hasLength(1));
+    expect(repository.records, hasLength(4));
+    expect(repository.records.values.expand((row) => row.coverage).single.key, 'book:epub:0:0');
+    expect(repository.patches.single['current_position'], .4);
+    session.setForeground(false);
+    await tester.pump();
+    expect(repository.records, hasLength(5));
+    session.dispose();
+    await tester.pump();
+  });
+
   test('annotation inspection records activity without overwriting the resume location', () async {
     var now = start;
     final repository = RecordingRepository();

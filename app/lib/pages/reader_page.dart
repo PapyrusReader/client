@@ -276,10 +276,6 @@ class _ReaderPageState extends State<ReaderPage> {
 
   void _scopeChanged() {
     _tracker?.updateScope(_trackingStore!.getShelfIdsForBook(widget.bookId));
-
-    if (mounted) {
-      setState(() {});
-    }
   }
 
   @override
@@ -344,6 +340,16 @@ class _ReaderPageState extends State<ReaderPage> {
         ),
       );
     }
+
+    // Progress and sync acknowledgements do not change the open document.
+    // The bookmark button and library panel listen for their own updates.
+    context.select<DataStore, List<Object?>>(
+      (store) => [
+        _library!.isCurrent,
+        for (final annotation in store.getAnnotationsForBook(book.id))
+          if (annotation.location.selection != null) [annotation.id, annotation.color, annotation.location.selection],
+      ],
+    );
 
     final readerPage = Scaffold(
       body: ReaderSystemTextScope(
