@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:papyrus/data/repositories/tracking_repository.dart';
 
 import 'package:flutter/foundation.dart';
@@ -561,29 +560,16 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
       return const _PendingWrites();
     }
 
-    final rows = await database.getAll('SELECT data FROM ps_crud');
-    final bookIds = <String>{};
+    // A non-book mutation still counts as pending. Return one null row for
+    // those writes instead of decoding every queued payload on the UI isolate.
+    final rows = await database.getAll(r"""
+      SELECT DISTINCT CASE WHEN json_valid(data) THEN
+        CASE WHEN json_extract(data, '$.type') = 'books' THEN json_extract(data, '$.id') END
+      END AS book_id
+      FROM ps_crud
+    """);
 
-    for (final row in rows) {
-      final rawData = row['data'];
-
-      if (rawData is! String) {
-        continue;
-      }
-
-      final Object? decoded;
-
-      try {
-        decoded = jsonDecode(rawData);
-      } on FormatException {
-        continue;
-      }
-
-      if (decoded case {'type': 'books', 'id': final String id}) {
-        bookIds.add(id);
-      }
-    }
-
+    final bookIds = rows.map((row) => row['book_id']).whereType<String>().toSet();
     return _PendingWrites(any: rows.isNotEmpty, bookIds: bookIds);
   }
 

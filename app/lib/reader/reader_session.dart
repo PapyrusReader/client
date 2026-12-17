@@ -149,7 +149,10 @@ final class ReaderSession {
     _pendingLocator = locator;
     tracker?.updateLocator(locator);
     _timer?.cancel();
-    _timer = Timer(debounceDuration, () => unawaited(flush().catchError((Object _) {})));
+    _timer = Timer(debounceDuration, () {
+      // The visible page is still being read. Only persist completed intervals.
+      unawaited((tracker?.commitPending() ?? flush()).catchError((Object _) {}));
+    });
   }
 
   Future<void> flush() async {

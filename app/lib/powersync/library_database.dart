@@ -207,15 +207,19 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     await update('book_tags', 'tag_id', tagIds, previousTagIds);
   });
 
+  // Keep the last published rows in this library only. Staged replacements and
+  // server corrections can reuse an ID with a different payload.
+  Map<String, (String, ReadingActivity)> _activityCache = {};
+
   Future<LibrarySnapshot> snapshot() => database.readTransaction((tx) async {
     Future<List<T>> rows<T>(LibraryRowMapper<T> mapper) async => (await tx.getAll(
       'SELECT * FROM ${mapper.table}',
     )).map((row) => mapper.fromRow(Map<String, dynamic>.from(row))).toList();
 
-    Future<List<T>> trackingRows<T>(String table, T Function(Map<String, dynamic>) decode) async {
+    Future<Map<String, String>> trackingPayloads(String table) async {
       final rows = {
         for (final row in await tx.getAll('SELECT id, payload FROM $table'))
-          row['id'] as String: jsonDecode(row['payload'] as String) as Map,
+          row['id'] as String: row['payload'] as String,
       };
 
       for (final staged in await tx.getAll(
@@ -225,17 +229,38 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
         if (staged['deleted'] == 1) {
           rows.remove(staged['row_id']);
         } else {
-          rows[staged['row_id'] as String] = jsonDecode(staged['payload'] as String) as Map;
+          rows[staged['row_id'] as String] = staged['payload'] as String;
         }
       }
 
-      return rows.values.map((row) => decode(Map<String, dynamic>.from(row))).toList();
+      return rows;
+    }
+
+    Future<List<T>> trackingRows<T>(String table, T Function(Map<String, dynamic>) decode) async {
+      final rows = await trackingPayloads(table);
+      return rows.values.map((payload) => decode(jsonDecode(payload) as Map<String, dynamic>)).toList();
+    }
+
+    Future<List<ReadingActivity>> activities() async {
+      final rows = await trackingPayloads('reading_activities');
+      final next = <String, (String, ReadingActivity)>{};
+
+      for (final entry in rows.entries) {
+        final cached = _activityCache[entry.key];
+        final payload = entry.value;
+        next[entry.key] = cached != null && cached.$1 == payload
+            ? cached
+            : (payload, ReadingActivity.fromJson(jsonDecode(payload) as Map<String, dynamic>));
+      }
+
+      _activityCache = next;
+      return next.values.map((row) => row.$2).toList();
     }
 
     return LibrarySnapshot(
       statisticsResetAt: await _statisticsResetAt(tx),
       goals: await trackingRows('reading_goals', ReadingGoal.fromJson),
-      activities: await trackingRows('reading_activities', ReadingActivity.fromJson),
+      activities: await activities(),
       goalPeriods: await trackingRows('goal_periods', GoalPeriodRecord.fromJson),
       books: (await tx.getAll(
         'SELECT * FROM books ORDER BY added_at DESC',
