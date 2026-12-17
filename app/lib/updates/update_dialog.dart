@@ -20,6 +20,7 @@ class UpdateDialog extends StatefulWidget {
 typedef _UpdatePresentation = ({
   String title,
   String? detail,
+  Future<List<String>>? notes,
   String action,
   DateTime? lastChecked,
   bool externalLink,
@@ -79,6 +80,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     return (
       title: _statusTitle(controller),
       detail: _statusDetail(controller),
+      notes: controller.status == UpdateStatus.available ? controller.loadReleaseNotes() : null,
       action: _actionLabel(controller),
       lastChecked: controller.lastChecked,
       externalLink: controller.external && !controller.available && !controller.busy,
@@ -95,7 +97,13 @@ class _UpdateDialogState extends State<UpdateDialog> {
     return AlertDialog(
       scrollable: true,
       insetPadding: const EdgeInsets.all(Spacing.lg),
-      contentPadding: const EdgeInsets.fromLTRB(Spacing.lg, Spacing.md, Spacing.lg, Spacing.sm),
+      contentPadding: EdgeInsets.fromLTRB(
+        Spacing.lg,
+        Spacing.md,
+        Spacing.lg,
+        compact && controller.staged ? Spacing.sm : 0,
+      ),
+      actionsPadding: const EdgeInsets.fromLTRB(Spacing.lg, Spacing.sm, Spacing.lg, Spacing.lg),
       titlePadding: compact ? const EdgeInsets.fromLTRB(Spacing.lg, Spacing.md, Spacing.sm, 0) : null,
       title: compact
           ? Row(
@@ -123,6 +131,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
               const SizedBox(height: Spacing.sm),
               Text(detail, style: theme.textTheme.bodyMedium),
             ],
+            if (_presentation.notes case final notes?)
+              FutureBuilder(key: ObjectKey(notes), future: notes, builder: _buildReleaseNotes),
             if (!controller.available || controller.busy)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
@@ -191,6 +201,36 @@ class _UpdateDialogState extends State<UpdateDialog> {
             child: Text(controller.checking && _showCheckFeedback ? 'Checking…' : _presentation.action),
           ),
       ],
+    );
+  }
+
+  Widget _buildReleaseNotes(BuildContext context, AsyncSnapshot<List<String>> snapshot) {
+    final items = snapshot.data;
+
+    if (items == null || items.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final textTheme = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: Spacing.sm, bottom: Spacing.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: Spacing.xs,
+        children: [
+          Text('What’s new', style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+          for (final item in items)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: Spacing.sm,
+              children: [
+                Text('•', style: textTheme.bodyMedium),
+                Expanded(child: Text(item, style: textTheme.bodyMedium)),
+              ],
+            ),
+        ],
+      ),
     );
   }
 

@@ -11,7 +11,7 @@ on:
         type: boolean
         default: true
       notes:
-        description: Reader-facing release notes (required when creating a PR)
+        description: Release notes for readers, one short bullet per change (required when creating a PR)
         type: string
         required: false
 permissions:

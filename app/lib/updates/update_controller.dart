@@ -30,6 +30,7 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
   final Future<UpdateChannel> Function() channelProvider;
   final Future<int?> Function() playCheck;
   final Future<Map<String, dynamic>> Function() manifest;
+  final Future<String> Function(String tag) fetchNotes;
   final Future<String> Function(UpdateAsset?, void Function(double?)) installer;
   UpdateChannel? channel;
   UpdateRelease? release;
@@ -50,6 +51,7 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
   int? _offeredBuild;
   int? _dismissedBuild;
   Future<void>? _initialization;
+  Future<List<String>>? _releaseNotes;
   final bool backgroundEnabled;
 
   UpdateController({
@@ -58,6 +60,7 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
     this.channelProvider = platform.updateChannel,
     this.playCheck = platform.checkPlayUpdate,
     this.manifest = fetchManifest,
+    this.fetchNotes = _fetchNotes,
     this.installer = platform.installUpdate,
     this.backgroundEnabled = kReleaseMode,
   });
@@ -98,10 +101,42 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
   void setViewingSettings(bool value) {
     if (value && !viewingSettings) {
       _noticeRevision++;
+      _releaseNotes = null;
     }
 
     viewingSettings = value;
     _notify();
+  }
+
+  Future<List<String>> loadReleaseNotes() => _releaseNotes ??= _loadReleaseNotes();
+
+  Future<List<String>> _loadReleaseNotes() async {
+    final build = _offeredBuild;
+
+    if (build == null) {
+      return const [];
+    }
+
+    try {
+      // Play decides eligibility. Use the manifest only to identify the matching release tag.
+      final candidate = channel == UpdateChannel.play ? UpdateRelease.fromJson(await manifest()) : release;
+
+      if (candidate == null || candidate.buildNumber != build) {
+        return const [];
+      }
+
+      final notes = await fetchNotes(candidate.tag);
+      final bullet = RegExp(r'^[-*+•](?:\s+|$)');
+
+      return const LineSplitter()
+          .convert(notes)
+          .map((line) => line.trim().replaceFirst(bullet, ''))
+          .where((item) => item.isNotEmpty && item != '*None.*')
+          .toList();
+    } catch (_) {
+      // Missing notes must never prevent an update.
+      return const [];
+    }
   }
 
   void start() {
@@ -262,6 +297,10 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
         available = release!.buildNumber > currentBuild;
       }
 
+      if (!available || _offeredBuild != offeredBuild) {
+        _releaseNotes = null;
+      }
+
       _offeredBuild = available ? offeredBuild : null;
 
       if (available) {
@@ -372,12 +411,20 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   static Future<Map<String, dynamic>> fetchManifest() async {
+    final uri = platform.updateManifestUri.replace(
+      queryParameters: {'check': '${DateTime.now().millisecondsSinceEpoch}'},
+    );
+
+    return jsonDecode(await _fetchMetadata(uri)) as Map<String, dynamic>;
+  }
+
+  static Future<String> _fetchNotes(String tag) =>
+      _fetchMetadata(Uri.https('raw.githubusercontent.com', '/PapyrusReader/client/$tag/docs/RELEASE_NOTES.md'));
+
+  static Future<String> _fetchMetadata(Uri uri) async {
     final client = http.Client();
 
     try {
-      final uri = platform.updateManifestUri.replace(
-        queryParameters: {'check': '${DateTime.now().millisecondsSinceEpoch}'},
-      );
       final response = await client.send(http.Request('GET', uri)).timeout(const Duration(seconds: 15));
 
       if (response.statusCode != 200) {
@@ -394,7 +441,7 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
 
-      return jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      return utf8.decode(bytes);
     } finally {
       client.close();
     }
