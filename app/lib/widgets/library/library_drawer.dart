@@ -126,6 +126,8 @@ class LibraryDrawer extends StatelessWidget {
                     ExpansionTile(
                       key: const PageStorageKey('drawer-administration'),
                       expansionAnimationStyle: AppMotion.animationStyle(context),
+                      shape: const Border(),
+                      collapsedShape: const Border(),
                       leading: Icon(administrationNavItem.icon),
                       title: Text(administrationNavItem.label),
                       childrenPadding: const EdgeInsetsDirectional.only(start: Spacing.lg),
