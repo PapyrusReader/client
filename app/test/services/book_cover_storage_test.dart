@@ -309,6 +309,10 @@ void main() {
     await service.storeCoverFile(first, 'asset-1', Uint8List.fromList([1]));
     await service.storePendingCoverFile(first, 'book-1', Uint8List.fromList([3]));
     await service.storeCoverFile(second, 'asset-2', Uint8List.fromList([2]));
+    await service.clearCachedCovers(first);
+    expect(await service.getCoverFile(first, 'asset-1'), isNull);
+    expect(await service.getPendingCoverFile(first, 'book-1'), Uint8List.fromList([3]));
+    expect(await service.getCoverFile(second, 'asset-2'), Uint8List.fromList([2]));
     await service.clearCoverFiles(first);
     expect(await service.getCoverFile(first, 'asset-1'), isNull);
     expect(await service.getPendingCoverFile(first, 'book-1'), isNull);

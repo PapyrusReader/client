@@ -16,6 +16,8 @@ import 'package:papyrus/folders/watched_folders.dart';
 import 'package:papyrus/media/media_storage_scope.dart';
 import 'package:papyrus/media/media_upload_queue.dart';
 import 'package:papyrus/models/book.dart';
+import 'package:papyrus/models/reading_activity.dart';
+import 'package:papyrus/powersync/tracking_schema_version.dart';
 import 'package:papyrus/powersync/papyrus_powersync_connector.dart';
 import 'package:papyrus/powersync/powersync_service.dart';
 import 'package:papyrus/providers/auth_provider.dart';
@@ -164,6 +166,48 @@ Future<void> waitForBook(PapyrusPowerSyncService service, String id, {bool prese
   fail('Book $id did not reach expected presence=$present');
 }
 
+Future<void> verifyOfflineStatisticsReset(
+  PapyrusPowerSyncService writer,
+  PapyrusPowerSyncService observer,
+  PapyrusPowerSyncService other,
+  Book book,
+) async {
+  final cutoff = DateTime.now().toUtc().subtract(const Duration(minutes: 5));
+  final start = cutoff.subtract(const Duration(minutes: 2));
+  final stale = ReadingActivity(
+    id: const Uuid().v4(),
+    bookId: book.id,
+    bookTitle: book.title,
+    startTime: start,
+    endTime: cutoff,
+    createdAt: cutoff,
+  );
+
+  await writer.setOnline(false);
+  await writer.trackingRepository.commitTracking(activities: [stale], statisticsResetAt: start);
+  await observer.trackingRepository.commitTracking(statisticsResetAt: cutoff);
+  await writer.setOnline(true);
+
+  for (final db in [writer, observer]) {
+    final snapshot = await db
+        .watchLibrary()
+        .firstWhere(
+          (value) => value.statisticsResetAt == cutoff && value.activities.any((record) => record.id == stale.id),
+        )
+        .timeout(const Duration(seconds: 40));
+    expect(snapshot.books.any((entry) => entry.id == book.id), isTrue);
+    final store = DataStore(bookRepository: db);
+    try {
+      await store.waitUntilLoaded();
+      expect(store.readingActivities.where((entry) => entry.id == stale.id), isEmpty);
+    } finally {
+      store.dispose();
+    }
+  }
+
+  expect((await other.watchLibrary().first).statisticsResetAt, isNull);
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -182,11 +226,19 @@ void main() {
     }
 
     PapyrusPowerSyncService service(AuthRepository repository, String label) {
-      return PapyrusPowerSyncService(
-        connectorFactory: () => PapyrusPowerSyncConnector(authRepository: repository, config: config),
+      late final PapyrusPowerSyncService db;
+      db = PapyrusPowerSyncService(
+        trackingCapability: () => fetchTrackingCapability(config),
+        connectorFactory: () => PapyrusPowerSyncConnector(
+          authRepository: repository,
+          config: config,
+          trackingSchemaVersion: () => db.trackingSchemaVersion,
+          supportsStatisticsReset: () => db.supportsStatisticsReset,
+        ),
         pathResolver: (mode, profileKey, userId) async =>
             path.join(root.path, '$label-${mode.name}-${profileKey ?? 'default'}-${userId ?? 'none'}.db'),
       );
+      return db;
     }
 
     final firstAuth = repository('first');
@@ -239,6 +291,7 @@ void main() {
       await first.setOnline(true);
       await waitForBook(second, book.id, title: 'Offline edit');
       expect((await second.getById(book.id))?.title, 'Offline edit');
+      await verifyOfflineStatisticsReset(first, second, other, book);
       await verifyFolderImport(first, second, firstAuth, root);
       await second.delete(book.id);
       await waitForBook(first, book.id, present: false);

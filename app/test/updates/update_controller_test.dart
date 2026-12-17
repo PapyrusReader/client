@@ -31,6 +31,7 @@ void main() {
   UpdateController controller({
     UpdateChannel channel = UpdateChannel.windows,
     Future<Map<String, dynamic>> Function()? manifest,
+    Future<String> Function(String)? fetchNotes,
     Future<int?> Function()? play,
     Future<String> Function(UpdateAsset?, void Function(double?))? installer,
   }) {
@@ -39,6 +40,7 @@ void main() {
       appInfo: () async => info,
       channelProvider: () async => channel,
       manifest: manifest ?? () async => metadata(),
+      fetchNotes: fetchNotes ?? (_) async => '',
       playCheck: play ?? () async => null,
       installer: installer ?? (_, _) async => 'Installed',
     );
@@ -93,6 +95,28 @@ void main() {
     await updates.install();
     expect(updates.message, 'Play started');
     expect(updates.staged, isFalse);
+  });
+
+  test('Play notes use the published tag only when its build matches the offer', () async {
+    var offer = 7;
+    final tags = <String>[];
+    final updates = controller(
+      channel: UpdateChannel.play,
+      play: () async => offer,
+      fetchNotes: (tag) async {
+        tags.add(tag);
+        return 'Fixed page turns.';
+      },
+    );
+
+    await updates.check();
+    expect(await updates.loadReleaseNotes(), ['Fixed page turns.']);
+    offer = 8;
+    await updates.check();
+    expect(await updates.loadReleaseNotes(), isEmpty);
+    expect(tags, ['v0.2.0+7']);
+    expect(updates.available, isTrue);
+    expect(updates.release, isNull);
   });
 
   test('failed checks remain retryable', () async {

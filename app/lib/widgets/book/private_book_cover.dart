@@ -327,7 +327,12 @@ class _PrivateBookCoverState extends State<CoverImage> {
 
         if (data != null && data.mimeType.startsWith('image/')) {
           final bytes = data.contentAsBytes();
-          return Image.memory(bytes, fit: widget.fit, errorBuilder: (_, _, _) => widget.placeholder);
+          return Image.memory(
+            bytes,
+            fit: widget.fit,
+            frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
+            errorBuilder: (_, _, _) => widget.placeholder,
+          );
         }
       } on FormatException {
         return widget.placeholder;
@@ -342,7 +347,7 @@ class _PrivateBookCoverState extends State<CoverImage> {
           widget.imageUrl!,
           fit: widget.fit,
           webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
-          loadingBuilder: (context, child, progress) => progress == null ? child : const CoverLoadingPlaceholder(),
+          frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
           errorBuilder: (_, _, _) => widget.placeholder,
         );
       }
@@ -364,13 +369,7 @@ class _PrivateBookCoverState extends State<CoverImage> {
         image: localCoverProvider,
         fit: widget.fit,
         gaplessPlayback: true,
-        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-          if (wasSynchronouslyLoaded || frame != null) {
-            return child;
-          }
-
-          return const CoverLoadingPlaceholder();
-        },
+        frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
         errorBuilder: (_, _, _) => widget.placeholder,
       );
     }
@@ -391,7 +390,12 @@ class _PrivateBookCoverState extends State<CoverImage> {
         final bytes = snapshot.data;
 
         if (bytes != null) {
-          return Image.memory(bytes, fit: widget.fit, errorBuilder: (_, _, _) => widget.placeholder);
+          return Image.memory(
+            bytes,
+            fit: widget.fit,
+            frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
+            errorBuilder: (_, _, _) => widget.placeholder,
+          );
         }
 
         if (snapshot.hasError) {

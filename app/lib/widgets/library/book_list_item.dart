@@ -59,6 +59,8 @@ class _BookListItemState extends State<BookListItem> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final progress = widget.showProgress ? widget.book.displayProgress : null;
+    final completed = widget.book.readingStatus == LibraryReadingStatus.completed;
     final isAcquisition = widget.acquisitionJob != null;
     final inSelection = isAcquisition ? widget.isAcquisitionSelectionMode : widget.isSelectionMode;
     final isSelected = isAcquisition ? widget.isAcquisitionSelected : widget.isSelected;
@@ -178,23 +180,24 @@ class _BookListItemState extends State<BookListItem> {
                             minHeight: 3,
                           ),
                         ],
-                      ] else if (widget.showProgress && widget.book.currentPosition > 0) ...[
+                      ] else if (completed && progress == null) ...[
+                        const SizedBox(height: Spacing.xs),
+                        Text(widget.book.readingStatus.label, style: Theme.of(context).textTheme.labelSmall),
+                      ] else if (progress != null) ...[
                         const SizedBox(height: Spacing.xs),
                         Row(
                           children: [
                             Expanded(
                               child: AppLinearProgressIndicator(
-                                value: widget.book.currentPosition,
+                                value: progress,
                                 backgroundColor: colorScheme.surfaceContainerHighest,
-                                color: widget.book.readingStatus == LibraryReadingStatus.completed
-                                    ? colorScheme.tertiary
-                                    : colorScheme.primary,
+                                color: colorScheme.primary,
                                 minHeight: 3,
                               ),
                             ),
                             const SizedBox(width: Spacing.sm),
                             Text(
-                              widget.book.progressLabel,
+                              completed ? widget.book.readingStatus.label : widget.book.progressLabel,
                               style: Theme.of(
                                 context,
                               ).textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant),

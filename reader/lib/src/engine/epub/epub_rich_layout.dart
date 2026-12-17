@@ -292,7 +292,7 @@ Stream<EpubRichPage> paginateEpub(
         painter.dispose();
       }
     }
-    if (stopwatch.elapsedMilliseconds >= 4) {
+    if (stopwatch.elapsedMilliseconds >= 2) {
       if (yieldWork == null) {
         await Future<void>.delayed(Duration.zero);
       } else {
@@ -382,6 +382,20 @@ Widget buildEpubFragment(
   );
 }
 
+/// Only the committed spread participates in the surrounding selection area.
+final class EpubSpreadSelection extends InheritedWidget {
+  const EpubSpreadSelection({
+    required this.active,
+    required super.child,
+    super.key,
+  });
+  final bool active;
+
+  @override
+  bool updateShouldNotify(EpubSpreadSelection oldWidget) =>
+      active != oldWidget.active;
+}
+
 final class EpubSelectionFragment extends StatefulWidget {
   const EpubSelectionFragment({
     required this.fragment,
@@ -451,7 +465,11 @@ final class EpubSelectionFragmentState extends State<EpubSelectionFragment>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final parent = SelectionContainer.maybeOf(context);
+    final spread = context
+        .dependOnInheritedWidgetOfExactType<EpubSpreadSelection>();
+    final parent = spread?.active == false
+        ? null
+        : SelectionContainer.maybeOf(context);
     if (identical(parent, _parent)) return;
     for (final selectable in _selectables) {
       _parent?.remove(selectable);

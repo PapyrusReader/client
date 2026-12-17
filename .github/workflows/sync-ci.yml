@@ -1,0 +1,24 @@
+name: Offline sync recovery
+
+on: workflow_call
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: ./.github/actions/setup-flutter
+      - name: Install Toxiproxy
+        run: |
+          curl -fsSL --retry 3 https://github.com/Shopify/toxiproxy/releases/download/v2.13.0/toxiproxy-server-linux-amd64 -o "$RUNNER_TEMP/toxiproxy-server"
+          echo 'bf529e8bb9a05cd293f45a3f1d0aa66ff9469680dcdca7e0ebeae21f1b83de89  toxiproxy-server' | (cd "$RUNNER_TEMP" && sha256sum -c -)
+          chmod +x "$RUNNER_TEMP/toxiproxy-server"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - run: tools/client/run_sync_fault.sh server

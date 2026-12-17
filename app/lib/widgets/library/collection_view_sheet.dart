@@ -18,7 +18,20 @@ Future<void> showCollectionViewSheet(
   final changes = Listenable.merge([controls, controls.gridAvailableWidth]);
 
   void changeGridItemWidth(double width) {
+    if (!context.mounted) {
+      return;
+    }
+
     controls.gridDensity.width = width;
+    onChanged?.call();
+  }
+
+  void changeMode(Set<LibraryViewMode> selection) {
+    if (!context.mounted) {
+      return;
+    }
+
+    controls.setViewMode(selection.single);
     onChanged?.call();
   }
 
@@ -51,10 +64,7 @@ Future<void> showCollectionViewSheet(
                   ButtonSegment(value: LibraryViewMode.list, icon: Icon(Icons.view_list), label: Text('List')),
                 ],
                 selected: {controls.viewMode},
-                onSelectionChanged: (selection) {
-                  controls.setViewMode(selection.single);
-                  onChanged?.call();
-                },
+                onSelectionChanged: changeMode,
               ),
               if (controls.viewMode == LibraryViewMode.grid) ...[
                 const SizedBox(height: Spacing.lg),

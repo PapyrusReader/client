@@ -116,21 +116,28 @@ void main() {
       );
     }
 
-    testWidgets('renders desktop offline storage card and actions', (tester) async {
+    testWidgets('desktop shows local storage without offering unavailable backup actions', (tester) async {
       await tester.pumpWidget(buildSection(isDesktop: true));
+      await tester.pumpAndSettle();
       expect(find.text('Library storage'), findsOneWidget);
-      expect(find.text('Your library is stored on this device.'), findsOneWidget);
-      expect(find.text('Export backup'), findsOneWidget);
-      expect(find.text('Import backup'), findsOneWidget);
+      expect(find.text('0 books'), findsOneWidget);
+      expect(find.text('Backups unavailable'), findsOneWidget);
+      expect(find.text('Export backup'), findsNothing);
+      expect(find.text('Import backup'), findsNothing);
       expect(find.text('Clear local library'), findsOneWidget);
     });
 
-    testWidgets('renders mobile storage settings rows', (tester) async {
-      await tester.pumpWidget(buildSection(isDesktop: false));
+    testWidgets('mobile lets readers cancel before clearing their local library', (tester) async {
+      await tester.pumpWidget(buildSection());
       expect(find.text('Storage'), findsOneWidget);
-      expect(find.text('Library'), findsOneWidget);
-      expect(find.text('Stored on this device'), findsOneWidget);
-      expect(find.text('Export or import a backup'), findsOneWidget);
+      expect(find.text('Stored only on this device'), findsOneWidget);
+      expect(find.text('Backups unavailable'), findsOneWidget);
+      await tester.tap(find.text('Clear local library'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('You can’t undo this.'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
       expect(find.text('Clear local library'), findsOneWidget);
     });
   });

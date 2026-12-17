@@ -493,9 +493,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byType(PageView), findsOneWidget);
-    final pageView = tester.widget<PageView>(find.byType(PageView));
-    expect(pageView.childrenDelegate.estimatedChildCount, greaterThan(1));
+    final viewport = tester.getRect(find.byKey(const ValueKey('epub-pager')));
+    final pages = find.byType(ListView);
+    expect(pages, findsNWidgets(2));
+    expect(tester.getRect(pages.first).center.dx, viewport.center.dx);
+    expect(
+      tester.getRect(pages.last).center.dx,
+      viewport.center.dx + viewport.width,
+    );
+    expect(engine.snapshot.coverage.single.end, lessThan(1));
   });
 
   testWidgets('paginated text blocks preserve sanitized semantic content', (
@@ -536,7 +542,12 @@ void main() {
     await tester.pumpAndSettle();
 
     final blocks = tester
-        .widgetList<Text>(find.byType(Text))
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byKey(const ValueKey(('epub-spread', 0, 0))),
+            matching: find.byType(Text),
+          ),
+        )
         .map((text) => text.data ?? text.textSpan?.toPlainText())
         .whereType<String>()
         .toList();
@@ -576,7 +587,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.fling(find.byType(PageView), const Offset(-600, 0), 1200);
+    await tester.fling(
+      find.byKey(const ValueKey('epub-pager')),
+      const Offset(-600, 0),
+      1200,
+    );
     await tester.pumpAndSettle();
 
     final locator = await engine.currentLocator() as EpubReaderLocator;
@@ -613,14 +628,22 @@ void main() {
       await tester.pumpWidget(viewport());
       await tester.pumpAndSettle();
 
-      var pageView = tester.widget<PageView>(find.byType(PageView));
-      // The trailing item is the first page of the following chapter.
-      final pageCount = pageView.childrenDelegate.estimatedChildCount! - 1;
-      expect(pageView.controller, isNotNull);
-      expect(
-        pageView.controller!.page,
-        closeTo(((pageCount - 1) * 0.5).round(), 0.01),
-      );
+      void expectVisible(double progress) {
+        final match = RegExp(
+          r'Page (\d+) of (\d+)',
+        ).firstMatch(engine.snapshot.locationLabel!)!;
+        final total = int.parse(match[2]!);
+        expect(int.parse(match[1]!), 1 + ((total - 1) * progress).round());
+        final spread = find.byKey(
+          ValueKey(('epub-spread', 0, engine.locator.textOffset!)),
+        );
+        expect(
+          tester.getRect(spread),
+          tester.getRect(find.byKey(const ValueKey('epub-pager'))),
+        );
+      }
+
+      expectVisible(.5);
 
       await engine.goTo(
         EpubReaderLocator(
@@ -632,11 +655,7 @@ void main() {
       await tester.pumpWidget(viewport());
       await tester.pumpAndSettle();
 
-      pageView = tester.widget<PageView>(find.byType(PageView));
-      expect(
-        pageView.controller!.page,
-        closeTo(((pageCount - 1) * 0.8).round(), 0.01),
-      );
+      expectVisible(.8);
     },
   );
 

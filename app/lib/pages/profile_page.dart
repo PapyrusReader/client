@@ -13,12 +13,15 @@ import 'package:papyrus/widgets/profile/accessibility_settings_section.dart';
 import 'package:papyrus/widgets/profile/account_settings_section.dart';
 import 'package:papyrus/widgets/profile/appearance_settings_section.dart';
 import 'package:papyrus/widgets/profile/metadata_settings_section.dart';
+import 'package:papyrus/widgets/profile/reading_settings_section.dart';
 import 'package:papyrus/widgets/profile/storage_sync_settings_section.dart';
+import 'package:papyrus/widgets/settings/settings_section.dart';
 import 'package:provider/provider.dart';
 
 enum ProfileSection {
   account('account', 'Account', Icons.person_outline),
   appearance('appearance', 'Appearance', Icons.palette_outlined),
+  reading('reading', 'Reading', Icons.auto_stories_outlined),
   library('library', 'Library', Icons.local_library_outlined),
   storageSync('storage', 'Storage', Icons.cloud_outlined),
   accessibility('accessibility', 'Accessibility', Icons.accessibility_outlined),
@@ -33,9 +36,13 @@ enum ProfileSection {
 
 /// Compact settings index with pushed detail pages, or a wide sidebar and panel.
 class ProfilePage extends StatefulWidget {
-  const ProfilePage({super.key, this.section});
+  const ProfilePage({super.key, this.section, this.detail}) : assert(detail == null || section != null);
 
   final ProfileSection? section;
+
+  /// Nested settings use the parent's navigation and the same insets as Appearance.
+  /// The card title only appears in the wide layout.
+  final ({String title, String? cardTitle, List<Widget> rows})? detail;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -84,11 +91,12 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
             _buildMobileItem(context, ProfileSection.accessibility, subtitle: 'Text size, contrast, motion'),
             const Divider(height: Spacing.lg),
+            _buildMobileItem(context, ProfileSection.reading, subtitle: 'Reader preferences and statistics'),
             _buildMobileItem(context, ProfileSection.library, subtitle: preferences.metadataSource),
             _buildMobileItem(
               context,
               ProfileSection.storageSync,
-              subtitle: auth.isOfflineMode ? 'On-device library, backups' : 'Sync, servers, downloads',
+              subtitle: auth.isOfflineMode ? 'Library on this device' : 'Sync, servers, downloads',
             ),
             const ListTile(
               enabled: false,
@@ -128,10 +136,10 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Widget _buildMobileDetail(BuildContext context) {
     return Scaffold(
-      appBar: AppPageBar(context: context, title: Text(_selectedSection.title), leading: const AppBackButton()),
+      appBar: AppPageBar(context: context, title: Text(_sectionTitle), leading: const AppBackButton()),
       body: SafeArea(
         child: ListView(
-          key: PageStorageKey('settings-${_selectedSection.path}'),
+          key: PageStorageKey('settings-${widget.detail?.title ?? _selectedSection.path}'),
           padding: const EdgeInsets.fromLTRB(Spacing.md, Spacing.sm, Spacing.md, Spacing.lg),
           children: [
             _buildSectionContent(context, isDesktop: false),
@@ -180,6 +188,12 @@ class _ProfilePageState extends State<ProfilePage> {
                     icon: Icons.palette_outlined,
                     label: 'Appearance',
                     section: ProfileSection.appearance,
+                  ),
+                  _buildNavItem(
+                    context,
+                    icon: ProfileSection.reading.icon,
+                    label: ProfileSection.reading.title,
+                    section: ProfileSection.reading,
                   ),
                   _buildNavItem(
                     context,
@@ -269,7 +283,7 @@ class _ProfilePageState extends State<ProfilePage> {
           borderRadius: BorderRadius.circular(AppRadius.md),
           child: InkWell(
             canRequestFocus: enabled,
-            onTap: enabled ? onTap ?? () => setState(() => _selectedSection = section!) : null,
+            onTap: enabled ? onTap ?? () => _selectSection(section!) : null,
             borderRadius: BorderRadius.circular(AppRadius.md),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.sm + 2),
@@ -295,6 +309,16 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+  void _selectSection(ProfileSection section) {
+    if (widget.detail == null) {
+      setState(() => _selectedSection = section);
+    } else if (section == _selectedSection) {
+      popAppPage(context);
+    } else {
+      context.go('/profile/${section.path}');
+    }
+  }
+
   Widget _buildDesktopContent(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
 
@@ -317,12 +341,19 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  String get _sectionTitle => _selectedSection.title;
+  String get _sectionTitle => widget.detail?.title ?? _selectedSection.title;
 
   Widget _buildSectionContent(BuildContext context, {bool isDesktop = true}) {
+    if (widget.detail case final detail?) {
+      return isDesktop
+          ? SettingsCard(title: detail.cardTitle, children: detail.rows)
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: detail.rows);
+    }
+
     return switch (_selectedSection) {
       ProfileSection.account => AccountSettingsSection(isDesktop: isDesktop, showHeader: false),
       ProfileSection.appearance => AppearanceSettingsSection(isDesktop: isDesktop, showHeader: false),
+      ProfileSection.reading => ReadingSettingsSection(isDesktop: isDesktop),
       ProfileSection.library => MetadataSettingsSection(isDesktop: isDesktop),
       ProfileSection.storageSync => StorageSyncSettingsSection(isDesktop: isDesktop, showHeader: false),
       ProfileSection.accessibility => AccessibilitySettingsSection(isDesktop: isDesktop, showHeader: false),

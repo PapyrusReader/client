@@ -1,5 +1,8 @@
-You can sign in with your password and open your library while email verification is pending. In Account settings, you can check your verification status and request a new verification email.
-
-Reopening a book now uses the latest saved reading position. Touching a PDF just as it opens no longer interrupts reading.
-
-Fixed a rare server error that could leave a replaced book or cover unavailable after upload.
+- Save and reuse filtered views of your books.
+- Preview reading settings for books, documents and comics.
+- Turn EPUB pages more smoothly across chapters.
+- Look up words offline in English, French and Polish.
+- Open saved passages even when a book needs downloading.
+- Reset reading statistics without losing your place.
+- Free up storage by clearing downloaded books and covers.
+- See what’s new before updating Papyrus.

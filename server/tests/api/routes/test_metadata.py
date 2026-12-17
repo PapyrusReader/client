@@ -141,7 +141,13 @@ async def test_failures_are_sanitized_and_not_cached(public_client, upstream, fa
 
 
 @pytest.mark.parametrize(
-    "body", [b"not json", b"[]", b'{"items":[{"volumeInfo":{"authors":5}}]}', b"x" * (metadata.MAX_RESPONSE_BYTES + 1)]
+    "body",
+    [
+        pytest.param(b"not json", id="invalid-json"),
+        pytest.param(b"[]", id="top-level-array"),
+        pytest.param(b'{"items":[{"volumeInfo":{"authors":5}}]}', id="invalid-authors"),
+        pytest.param(b"x" * (metadata.MAX_RESPONSE_BYTES + 1), id="oversized-response"),
+    ],
 )
 async def test_invalid_upstream_body_is_rejected(public_client, upstream, body):
     upstream.side_effect = lambda *args, **kwargs: io.BytesIO(body)

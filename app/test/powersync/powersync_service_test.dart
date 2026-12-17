@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
+import 'package:papyrus/media/media_storage_scope.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/providers/goals_provider.dart';
 import 'package:papyrus/powersync/library_database.dart';
+import 'package:papyrus/powersync/papyrus_schema.dart';
 import 'package:papyrus/powersync/powersync_service.dart';
 import 'package:papyrus/powersync/sync_state.dart';
 import 'package:path/path.dart' as path;
@@ -338,11 +340,92 @@ void main() {
     await first.close();
   });
 
-  test('clearAuthenticatedCache removes local account cache for the active account', () async {
+  test('clearAuthenticatedCache preserves unsynced changes and rejects the wrong profile', () async {
     final first = service();
     await first.activateAuthenticated('user-one');
     await first.upsert(_book('account-book'));
-    await first.clearAuthenticatedCache();
+    for (final profile in ['official', 'other']) {
+      await expectLater(
+        first.clearAuthenticatedCache(
+          scope: MediaStorageScope(profileKey: profile, userId: 'user-one'),
+          deleteFiles: (_) async => fail('Unsafe cache clear'),
+        ),
+        throwsStateError,
+      );
+    }
+    expect(await first.getById('account-book'), isNotNull);
+    await first.close();
+  });
+
+  test('a failed cache clear does not cancel a queued account change', () async {
+    final first = service();
+    addTearDown(first.close);
+    await first.activateAuthenticated('user-one');
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final clearing = first.clearAuthenticatedCache(
+      scope: MediaStorageScope(profileKey: 'official', userId: 'user-one'),
+      deleteFiles: (_) async {
+        started.complete();
+        await release.future;
+        throw StateError('Storage unavailable');
+      },
+    );
+    await started.future;
+    final switching = first.activateGuest();
+    release.complete();
+    await expectLater(clearing, throwsStateError);
+    await switching;
+    expect(first.mode, LibraryDatabaseMode.guest);
+  });
+
+  test('a write during file cleanup prevents reset and leaves the library writable', () async {
+    final first = service();
+    addTearDown(first.close);
+    await first.activateAuthenticated('user-one');
+    await expectLater(
+      first.clearAuthenticatedCache(
+        scope: MediaStorageScope(profileKey: 'official', userId: 'user-one'),
+        deleteFiles: (_) => first.upsert(_book('during-clear')),
+      ),
+      throwsStateError,
+    );
+    expect(await first.getById('during-clear'), isNotNull);
+    await first.upsert(_book('after-clear'));
+    expect(await first.getById('after-clear'), isNotNull);
+  });
+
+  test('clearAuthenticatedCache keeps references until downloaded books are removed', () async {
+    final scope = MediaStorageScope(profileKey: 'official', userId: 'user-one');
+    final seed = service();
+    await seed.activateAuthenticated(scope.userId);
+    await seed.upsert(_book('account-book').copyWith(fileMediaId: 'media'));
+    await seed.upsert(_book('local-only'));
+    await seed.upsert(_book('physical').copyWith(isPhysical: true, fileMediaId: 'old-media'));
+    await seed.close();
+    final database = PowerSyncDatabase(
+      schema: papyrusAccountSchema,
+      path: path.join(directory.path, 'account-official-user-one.db'),
+    );
+    await database.initialize();
+    var transaction = await database.getNextCrudTransaction();
+    while (transaction != null) {
+      await transaction.complete();
+      transaction = await database.getNextCrudTransaction();
+    }
+    await database.close();
+
+    final first = service();
+    await first.activateAuthenticated(scope.userId);
+    await expectLater(
+      first.clearAuthenticatedCache(scope: scope, deleteFiles: (_) async => throw StateError('Storage unavailable')),
+      throwsStateError,
+    );
+    expect(await first.getById('account-book'), isNotNull);
+    await first.clearAuthenticatedCache(
+      scope: scope,
+      deleteFiles: (ids) async => expect(ids, {'account-book'}),
+    );
     expect(first.mode, LibraryDatabaseMode.authenticated);
     expect(await first.getById('account-book'), isNull);
     await first.close();

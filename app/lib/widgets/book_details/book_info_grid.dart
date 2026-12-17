@@ -65,7 +65,7 @@ class BookInfoGrid extends StatelessWidget {
     }
 
     // Reading status
-    if (book.readingStatus != LibraryReadingStatus.unread) {
+    if (book.readingStatus != LibraryReadingStatus.unread && book.readingStatus != LibraryReadingStatus.completed) {
       entries.add(_InfoEntry('Status', book.readingStatus.label));
     }
 

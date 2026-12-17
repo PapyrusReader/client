@@ -1,3 +1,4 @@
+import 'package:papyrus/data/library_view_store.dart';
 import 'package:papyrus/folders/watched_folders.dart';
 import 'package:papyrus/media/media_storage_scope.dart';
 import 'package:papyrus/opds/opds_catalogs.dart';
@@ -15,6 +16,7 @@ class GuestAccountDeletionService {
     required this.catalogs,
     required this.downloads,
     this.folders,
+    this.views,
   });
 
   final AuthProvider auth;
@@ -23,6 +25,7 @@ class GuestAccountDeletionService {
   final OpdsCatalogs catalogs;
   final OpdsDownloads downloads;
   final WatchedFolders? folders;
+  final LibraryViewStore? views;
 
   Future<void> delete() => auth.deleteGuestAccount(() async {
     await folders?.suspend();
@@ -37,6 +40,7 @@ class GuestAccountDeletionService {
         await files.clearCoverFiles(MediaStorageScope.localGuest);
         await catalogs.clearScope(MediaStorageScope.localGuest.persistenceKey);
         await folders?.clear();
+        await views?.clear(MediaStorageScope.localGuest.persistenceKey);
       },
     );
   });

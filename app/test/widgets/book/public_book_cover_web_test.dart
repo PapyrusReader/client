@@ -32,12 +32,16 @@ void main() {
           ),
         );
 
+        expect(find.byKey(const Key('cover-image-loading')), findsOneWidget);
+        expect(find.byIcon(Icons.hourglass_empty_rounded), findsOneWidget);
+
         for (var attempt = 0; attempt < 100 && find.byType(HtmlElementView).evaluate().isEmpty; attempt++) {
           await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
           await tester.pump();
         }
 
         expect(find.byType(HtmlElementView), findsOneWidget);
+        expect(find.byKey(const Key('cover-image-loading')), findsNothing);
         expect(find.text('Missing cover'), findsNothing);
         expect(find.text('No cover image'), findsNothing);
         expect(tester.takeException(), isNull);

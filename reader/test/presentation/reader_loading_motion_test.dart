@@ -72,7 +72,7 @@ void main() {
       expect(phases, containsAll([ReaderStatus.loading, ReaderStatus.ready]));
       expect(engine.snapshot.contentReady, isTrue);
       expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(find.byType(PageView), findsOneWidget);
+      expect(find.byKey(const ValueKey('epub-pager')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -198,6 +198,57 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('host fonts and theme changes reach the open book', (
+    tester,
+  ) async {
+    final engine = testEpubEngine();
+    final document = ReaderDocument(
+      id: 'preferences',
+      format: ReaderFormat.epub,
+      loadBytes: () async => syntheticEpub(longChapter: true),
+    );
+    final reader = PapyrusReader(
+      document: document,
+      fontFamilies: const ['Literata', 'OpenDyslexic'],
+      initialPreferences: const ReaderPreferences(
+        fontFamily: 'Literata',
+        followAppTheme: true,
+      ),
+      registry: ReaderEngineRegistry([
+        ReaderEngineRegistration(
+          formats: const {ReaderFormat.epub},
+          factory: () => engine,
+        ),
+      ]),
+    );
+
+    await tester.pumpWidget(MaterialApp(home: reader));
+    await tester.pumpAndSettle();
+    await pumpReaderCommand(tester, engine.goNext());
+    final location = engine.locator;
+    final dark = ThemeData.dark();
+    await tester.pumpWidget(MaterialApp(theme: dark, home: reader));
+    await tester.pumpAndSettle();
+    expect(engine.preferences.backgroundColor, dark.colorScheme.surface);
+    expect(engine.locator, location);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Reading settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Literata').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OpenDyslexic').last);
+    await tester.pumpAndSettle();
+    expect(engine.preferences.fontFamily, 'OpenDyslexic');
+
+    await tester.tap(find.text('OpenDyslexic').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('System').last);
+    await tester.pumpAndSettle();
+    expect(engine.preferences.fontFamily, isNull);
+  });
+
   testWidgets('reading settings update animation without moving the page', (
     tester,
   ) async {
@@ -228,18 +279,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Reading settings'));
     await tester.pumpAndSettle();
-    final animation = find.byType(DropdownButtonFormField<bool>);
+    final animation = find.text('Page turn animation');
     await tester.ensureVisible(animation);
-    await tester.tap(animation);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('None').last);
+    await tester.tap(animation);
     await tester.pumpAndSettle();
     expect(engine.preferences.pageTurnAnimation, isFalse);
     expect(changes.last.pageTurnAnimation, isFalse);
     expect(engine.locator, location);
     await tester.tap(animation);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Slide').last);
     await tester.pumpAndSettle();
     expect(engine.preferences.pageTurnAnimation, isTrue);
     expect(tester.takeException(), isNull);

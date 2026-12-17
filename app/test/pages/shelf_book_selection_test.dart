@@ -15,6 +15,7 @@ import 'package:papyrus/themes/app_theme.dart';
 import 'package:papyrus/widgets/library/book_card.dart';
 import 'package:papyrus/widgets/library/book_list_item.dart';
 import 'package:papyrus/widgets/library/library_filter_chips.dart';
+import 'package:papyrus/widgets/library/library_page_header.dart';
 import 'package:provider/provider.dart';
 
 import '../helpers/test_helpers.dart';
@@ -158,10 +159,10 @@ void main() {
 
   Future<void> open(WidgetTester tester, {bool emptyAction = false, bool desktop = false}) async {
     final add = desktop
-        ? find.widgetWithText(FilledButton, 'Add to shelf').first
+        ? find.byType(LibraryAddButton)
         : emptyAction
         ? find.text('Add to shelf')
-        : find.byTooltip('Add to shelf');
+        : find.byType(FloatingActionButton);
     await tester.tap(add);
     await tester.pumpAndSettle();
     expect(router.canPop(), isTrue);
@@ -324,13 +325,16 @@ void main() {
         expect(selection.selectedBookIds, {'one'});
         expect(find.textContaining(' selected'), findsNothing);
         expect(find.byTooltip('Deselect all').hitTestable(), findsOneWidget);
+        await open(tester, desktop: width >= 840);
+        await tester.tap(find.byTooltip('Back to shelf'));
+        await tester.pumpAndSettle();
+        expect(selection.selectedBookIds, {'one'});
 
-        if (width < 840) {
-          expect(
-            tester.getRect(find.byTooltip('Deselect all')).right,
-            lessThanOrEqualTo(tester.getRect(find.byTooltip('Shelf options')).left),
-          );
-        }
+        final toggle = tester.getRect(find.byTooltip('Deselect all'));
+        final nextAction = tester.getRect(find.byTooltip('Manage topics'));
+        expect(toggle.center.dy, nextAction.center.dy);
+        expect(toggle.right, lessThan(nextAction.left));
+        expect(find.byTooltip('Remove from shelf').hitTestable(), findsOneWidget);
 
         expect(tester.getRect(find.text('Weekend reading')), titleRect);
         expect(tester.getRect(find.byType(TextField)), searchRect);
@@ -339,6 +343,13 @@ void main() {
         expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'First');
         expect(find.byTooltip('Remove from shelf'), findsOneWidget);
 
+        await tester.tap(find.byTooltip('Deselect all'));
+        await tester.pumpAndSettle();
+        expect(selection.selectedBookIds, isEmpty);
+        expect(selection.isSelectionMode, isTrue);
+        await tester.tap(find.byType(viewMode == LibraryViewMode.grid ? BookCard : BookListItem));
+        await tester.pumpAndSettle();
+        expect(selection.selectedBookIds, {'one'});
         await tester.enterText(find.byType(TextField), 'Second');
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Select all'));

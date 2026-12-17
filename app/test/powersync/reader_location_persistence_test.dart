@@ -56,6 +56,7 @@ void main() {
       await db.bookmarks.upsert(bookmark);
       await db.annotations.upsert(annotation);
       await db.notes.upsert(note);
+      await db.notes.upsert(note.copyWith(id: 'located-note', location: location));
       expect(decodeLibraryRow(bookmarkRowMapper.toRow(bookmark))['reader_locator'], start.toJson());
       expect(
         (decodeLibraryRow(annotationRowMapper.toRow(annotation))['location'] as Map)['selection'],
@@ -67,6 +68,7 @@ void main() {
       expect((await db.bookmarks.getById('bookmark'))!.readerLocator, start.toJson());
       expect((await db.annotations.getById('annotation'))!.location.selection, selection.toJson());
       expect((await db.notes.getById('note'))!.location, isNull);
+      expect((await db.notes.getById('located-note'))!.location!.readerLocator, start.toJson());
       expect((await db.notes.getById('note'))!.content, 'Remember');
       final store = DataStore(bookRepository: db);
       await store.waitUntilLoaded();

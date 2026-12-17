@@ -188,6 +188,14 @@ streams:
       FROM reading_activities
       WHERE owner_user_id::text = auth.user_id()
 
+  statistics_resets:
+    auto_subscribe: true
+    query: |
+      SELECT id, owner_user_id::text AS owner_user_id, payload::text AS payload,
+        created_at::text AS created_at, updated_at::text AS updated_at
+      FROM statistics_resets
+      WHERE owner_user_id::text = auth.user_id()
+
   goal_periods:
     auto_subscribe: true
     query: |

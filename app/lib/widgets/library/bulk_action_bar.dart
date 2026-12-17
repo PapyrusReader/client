@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 
-/// Row of bulk action buttons used in both the contextual header (desktop)
-/// and the bottom bar (mobile).
+/// Actions for the current book selection.
 class BulkActionBar extends StatelessWidget {
+  final bool enabled;
   final VoidCallback? onAddToShelf;
   final VoidCallback? onManageTopics;
   final VoidCallback? onChangeStatus;
@@ -13,6 +13,7 @@ class BulkActionBar extends StatelessWidget {
 
   const BulkActionBar({
     super.key,
+    this.enabled = true,
     this.onAddToShelf,
     this.onManageTopics,
     this.onChangeStatus,
@@ -26,20 +27,36 @@ class BulkActionBar extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(icon: const Icon(Icons.folder_outlined), tooltip: 'Add to shelf', onPressed: onAddToShelf),
+        IconButton(
+          icon: const Icon(Icons.folder_outlined),
+          tooltip: 'Add to shelf',
+          onPressed: enabled ? onAddToShelf : null,
+        ),
         const SizedBox(width: Spacing.xs),
-        IconButton(icon: const Icon(Icons.label_outline), tooltip: 'Manage topics', onPressed: onManageTopics),
+        IconButton(
+          icon: const Icon(Icons.label_outline),
+          tooltip: 'Manage topics',
+          onPressed: enabled ? onManageTopics : null,
+        ),
         const SizedBox(width: Spacing.xs),
-        IconButton(icon: const Icon(Icons.auto_stories), tooltip: 'Change status', onPressed: onChangeStatus),
+        IconButton(
+          icon: const Icon(Icons.auto_stories),
+          tooltip: 'Change status',
+          onPressed: enabled ? onChangeStatus : null,
+        ),
         const SizedBox(width: Spacing.xs),
-        IconButton(icon: const Icon(Icons.favorite_border), tooltip: 'Toggle favorite', onPressed: onToggleFavorite),
+        IconButton(
+          icon: const Icon(Icons.favorite_border),
+          tooltip: 'Toggle favorite',
+          onPressed: enabled ? onToggleFavorite : null,
+        ),
         const SizedBox(width: Spacing.xs),
         IconButton(
           icon: onRemoveFromShelf == null
-              ? Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.error)
+              ? Icon(Icons.delete_outline, color: enabled ? Theme.of(context).colorScheme.error : null)
               : const Icon(Icons.playlist_remove),
           tooltip: onRemoveFromShelf == null ? 'Delete' : 'Remove from shelf',
-          onPressed: onRemoveFromShelf ?? onDelete,
+          onPressed: enabled ? onRemoveFromShelf ?? onDelete : null,
         ),
       ],
     );

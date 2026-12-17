@@ -19,6 +19,8 @@ import 'package:sqlite_async/sqlite_async.dart';
 class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, ReadingTimerRepository {
   final PowerSyncDatabase database;
   final Future<void> Function() onWrite;
+  final String? profileId;
+  bool supportsStatisticsReset = false;
   bool active = true;
   int trackingSchemaVersion = 0;
   bool get trackingSupported => trackingSchemaVersion == currentTrackingSchemaVersion;
@@ -27,7 +29,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
   @override
   bool get isCurrent => active;
 
-  LibraryDatabase(this.database, this.onWrite);
+  LibraryDatabase(this.database, this.onWrite, {this.profileId});
 
   late final shelves = SqlEntityRepository(this, shelfRowMapper);
   late final tags = SqlEntityRepository(this, tagRowMapper);
@@ -231,6 +233,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     }
 
     return LibrarySnapshot(
+      statisticsResetAt: await _statisticsResetAt(tx),
       goals: await trackingRows('reading_goals', ReadingGoal.fromJson),
       activities: await trackingRows('reading_activities', ReadingActivity.fromJson),
       goalPeriods: await trackingRows('goal_periods', GoalPeriodRecord.fromJson),
@@ -247,26 +250,51 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     );
   });
 
-  Future<void> enableTracking({int schemaVersion = currentTrackingSchemaVersion}) async {
+  Future<DateTime?> _statisticsResetAt(SqliteReadContext tx) async {
+    final rows = await tx.getAll(
+      "SELECT payload FROM statistics_resets UNION ALL SELECT payload FROM tracking_staging WHERE table_name = 'statistics_resets'",
+    );
+
+    DateTime? latest;
+
+    for (final row in rows) {
+      final at = DateTime.parse(jsonDecode(row['payload'] as String)['reset_at'] as String).toUtc();
+
+      if (latest == null || at.isAfter(latest)) {
+        latest = at;
+      }
+    }
+
+    return latest;
+  }
+
+  Future<void> enableTracking({int schemaVersion = currentTrackingSchemaVersion, bool statisticsReset = false}) async {
+    final previousReset = supportsStatisticsReset;
     final previous = trackingSchemaVersion;
 
     try {
       await write((tx) async {
         trackingSchemaVersion = schemaVersion;
 
-        if (!trackingSupported) {
-          return;
-        }
+        supportsStatisticsReset = statisticsReset;
 
         final staged = await tx.getAll('SELECT * FROM tracking_staging ORDER BY table_name DESC');
 
         for (final table in trackingTableNames) {
+          if (!_canUploadTrackingTable(table)) {
+            continue;
+          }
+
           for (final row in staged.where((row) => row['table_name'] == table)) {
             final payload = Map<String, dynamic>.from(jsonDecode(row['payload'] as String) as Map);
 
             if (row['deleted'] == 1) {
               await tx.execute('DELETE FROM $table WHERE id = ?', [row['row_id']]);
             } else {
+              if (table == 'statistics_resets') {
+                payload['reset_at'] = (await _statisticsResetAt(tx))!.toIso8601String();
+              }
+
               await _trackingRow(tx, table, payload, force: true);
             }
 
@@ -276,9 +304,13 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
       });
     } catch (_) {
       trackingSchemaVersion = previous;
+      supportsStatisticsReset = previousReset;
       rethrow;
     }
   }
+
+  bool _canUploadTrackingTable(String table) =>
+      table == 'statistics_resets' ? supportsStatisticsReset : trackingSupported;
 
   Future<void> _trackingRow(
     SqliteWriteContext tx,
@@ -293,7 +325,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
         ? await tx.getOptional('SELECT id FROM tracking_staging WHERE id = ?', ['$table:$id'])
         : null;
 
-    if (!trackingSupported || staged != null) {
+    if (!_canUploadTrackingTable(table) || staged != null) {
       await tx.execute(
         'INSERT OR REPLACE INTO tracking_staging (id, table_name, row_id, payload, deleted) VALUES (?, ?, ?, ?, ?)',
         ['$table:$id', table, id, jsonEncode(payload), deleted ? 1 : 0],
@@ -472,17 +504,56 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     await upsertRow(tx, 'books', PowerSyncBookMapper.toRow(updated), previous: PowerSyncBookMapper.toRow(book));
   });
 
+  // Moving back changes the current status. Keep credit for the first finish
+  // unless the user reset statistics or explicitly undid that completion.
+  Future<bool> _needsCompletionActivity(SqliteReadContext tx, String bookId, String? completedAt) async {
+    if (completedAt == null) return true;
+    final cutoff = await _statisticsResetAt(tx);
+    if (cutoff != null && !DateTime.parse(completedAt).isAfter(cutoff)) return true;
+
+    final rows = await tx.getAll(
+      r"""
+      SELECT payload FROM (
+        SELECT payload FROM reading_activities
+        UNION ALL
+        SELECT payload FROM tracking_staging WHERE table_name = 'reading_activities' AND deleted = 0
+      )
+      WHERE json_extract(payload, '$.book_id') = ? AND json_extract(payload, '$.kind') IN ('completion', 'reversal')
+      """,
+      [bookId],
+    );
+    final history = rows
+        .map((row) => ReadingActivity.fromJson(jsonDecode(row['payload'] as String)))
+        .where((entry) => cutoff == null || entry.endTime.isAfter(cutoff))
+        .toList();
+    // Older books may have only a completion date.
+    return history.any((entry) => entry.kind == 'completion') && effectiveActivities(history).isEmpty;
+  }
+
   @override
   Future<void> commitTracking({
     List<ReadingGoal> goals = const [],
     List<ReadingActivity> activities = const [],
     List<GoalPeriodRecord> periods = const [],
+    DateTime? statisticsResetAt,
     String? deleteGoalId,
     Book? book,
     Book? previousBook,
+    ReadingActivity? readerCompletion,
     String? readerBookId,
     Map<String, dynamic>? readerPatch,
   }) => write((tx) async {
+    if (statisticsResetAt != null) {
+      final latest = await _statisticsResetAt(tx);
+
+      if (latest == null || statisticsResetAt.isAfter(latest)) {
+        await _trackingRow(tx, 'statistics_resets', {
+          'id': profileId ?? '00000000-0000-0000-0000-000000000000',
+          'reset_at': statisticsResetAt.toUtc().toIso8601String(),
+        });
+      }
+    }
+
     if (book != null) {
       await upsertRow(
         tx,
@@ -492,11 +563,11 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
       );
     }
 
-    if (readerBookId != null && readerPatch != null) {
+    if (readerBookId != null && (readerPatch != null || readerCompletion != null)) {
       final row = await tx.getOptional('SELECT * FROM books WHERE id = ?', [readerBookId]);
 
       if (row != null) {
-        final patch = Map<String, dynamic>.from(readerPatch);
+        final patch = Map<String, dynamic>.from(readerPatch ?? {});
 
         final metadata = row['custom_metadata'] is String
             ? Map<String, dynamic>.from(jsonDecode(row['custom_metadata'] as String) as Map)
@@ -507,10 +578,16 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
         }
 
         patch['custom_metadata'] = jsonEncode(metadata);
-        patch['started_at'] = row['started_at'] ?? patch['last_read_at'];
+        patch['started_at'] = row['started_at'] ?? patch['last_read_at'] ?? readerCompletion?.endTime.toIso8601String();
 
-        if (row['reading_status'] == null || row['reading_status'] == 'unread') {
-          patch['reading_status'] = 'inProgress';
+        if (readerCompletion != null && row['reading_status'] != 'completed') {
+          patch.putIfAbsent('reading_status', () => 'completed');
+          if (await _needsCompletionActivity(tx, readerBookId, row['completed_at'] as String?)) {
+            patch['completed_at'] = readerCompletion.endTime.toIso8601String();
+            await _trackingRow(tx, 'reading_activities', readerCompletion.toJson());
+          }
+        } else if (row['reading_status'] == null || row['reading_status'] == 'unread') {
+          patch.putIfAbsent('reading_status', () => 'inProgress');
         }
 
         await upsertRow(tx, 'books', {...row, ...patch});

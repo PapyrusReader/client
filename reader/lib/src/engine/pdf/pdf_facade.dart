@@ -98,7 +98,6 @@ typedef PdfMetadataDocumentLoader = Future<PdfMetadataDocument> Function();
 Future<PdfFacade> createPdfrxFacade(
   Uint8List bytes, {
   required String sourceName,
-  bool preserveColors = false,
   PdfViewState? initialView,
   bool preferInitialLocator = false,
   ValueChanged<PdfViewState>? onViewChanged,
@@ -127,7 +126,6 @@ Future<PdfFacade> createPdfrxFacade(
 
     final facade = _PdfrxFacade(
       documentRef: reference,
-      preserveColors: preserveColors,
       initialView: initialView,
       preferInitialLocator: preferInitialLocator,
       onViewChanged: onViewChanged,
@@ -186,7 +184,6 @@ final class _PdfrxFacade extends PdfReaderTools
     implements PdfFacade, DisposablePdfFacade {
   _PdfrxFacade({
     required PdfDocumentRef documentRef,
-    this.preserveColors = false,
     PdfViewState? initialView,
     bool preferInitialLocator = false,
     this.onViewChanged,
@@ -204,7 +201,6 @@ final class _PdfrxFacade extends PdfReaderTools
   }
 
   final PdfDocumentRef _documentRef;
-  final bool preserveColors;
   final ValueChanged<PdfViewState>? onViewChanged;
   final Future<void> Function(Uri)? onOpenLink;
   late final PdfTextSearchSession _searcher;
@@ -219,7 +215,11 @@ final class _PdfrxFacade extends PdfReaderTools
   bool _applyingView = false;
 
   @override
-  bool get isReady => !_disposed && _controller.isReady && !_restoring;
+  bool get isReady =>
+      !_disposed &&
+      !_restoring &&
+      _activeSpread.ready.isCompleted &&
+      _controller.isReady;
   @override
   int get pageNumber => _pageIndex + 1;
   @override
@@ -303,10 +303,25 @@ final class _PdfrxFacade extends PdfReaderTools
     _positionChanged();
   }
 
+  Future<bool> _allowNavigation() async {
+    final confirm = _confirmNavigation;
+
+    if (confirm != null && !await confirm()) {
+      return false;
+    }
+
+    return isReady;
+  }
+
   @override
   Future<void> goToPage(int pageNumber) async {
     if (!isReady) return;
     RangeError.checkValueInInterval(pageNumber, 1, pageCount, 'pageNumber');
+
+    if (!await _allowNavigation()) {
+      return;
+    }
+
     await showPage(pageNumber - 1, 0);
     _positionChanged();
   }
@@ -322,6 +337,11 @@ final class _PdfrxFacade extends PdfReaderTools
     List<PdfViewState> destination,
   ) async {
     if (!isReady || source.isEmpty) return;
+
+    if (!await _allowNavigation()) {
+      return;
+    }
+
     final current = _captureView();
     if (current == null) return;
     final target = source.last;
@@ -379,6 +399,11 @@ final class _PdfrxFacade extends PdfReaderTools
       if (destination.pageNumber < 1 || destination.pageNumber > pageCount) {
         return;
       }
+
+      if (!await _allowNavigation()) {
+        return;
+      }
+
       final previous = _captureView();
       if (!await _activatePage(destination.pageNumber - 1)) return;
       _fitMode = PdfFitMode.custom;
@@ -443,7 +468,7 @@ final class _PdfrxFacade extends PdfReaderTools
   }
 
   PdfViewState? _captureView() {
-    if (!_controller.isReady || _configuration == null || _restoring) {
+    if (!isReady || _configuration == null) {
       return null;
     }
     final page = _controller.layout.pageLayouts[_pageIndex];
@@ -519,6 +544,7 @@ final class _PdfrxFacade extends PdfReaderTools
   PageController? _pagesController;
   Drag? _pageDrag;
   double _lastPageDragDelta = 0;
+  Future<bool> Function()? _confirmNavigation;
   bool _pagingEnabled = false;
   bool _pageSwipeEnabled = false;
   Offset? _instantMouseDrag;
@@ -577,14 +603,10 @@ final class _PdfrxFacade extends PdfReaderTools
     _controller.viewSize.height / _spread.height,
   );
 
-  bool get _atFit =>
-      _controller.isReady && _controller.currentZoom <= _fitZoom * 1.02;
+  bool get _atFit => isReady && _controller.currentZoom <= _fitZoom * 1.02;
 
   bool _canTurnWithWheel(Offset delta) {
-    if (_disposed ||
-        _restoring ||
-        _configuration?.layoutMode != ReaderLayoutMode.paginated ||
-        !_controller.isReady) {
+    if (!isReady || _configuration?.layoutMode != ReaderLayoutMode.paginated) {
       return false;
     }
     if (_atFit) return true;
@@ -659,12 +681,17 @@ final class _PdfrxFacade extends PdfReaderTools
 
   Future<void> _turnSpread(int direction, {bool fromWheel = false}) async {
     final config = _configuration;
-    if (_disposed || _restoring || config == null || !_controller.isReady) {
+    if (!isReady || config == null) {
       return;
     }
     final step = config.facingPages ? 2 : 1;
     final target = (_pageIndex ~/ step) * step + direction * step;
     if (target < 0 || target >= pageCount) return;
+
+    if (!await _allowNavigation()) {
+      return;
+    }
+
     await _controller.textSelectionDelegate.clearTextSelection();
     final alignBottom = fromWheel && direction < 0 && !_atFit;
     await _showPage(target, 0, alignBottom: alignBottom);
@@ -811,7 +838,11 @@ final class _PdfrxFacade extends PdfReaderTools
               !_restoring &&
               !_textSelected &&
               !_multiTouch;
+          _confirmNavigation = ReaderInteractionScope.maybeOf(
+            context,
+          )?.confirmNavigation;
           _pagingEnabled =
+              _confirmNavigation == null &&
               _pageSwipeEnabled &&
               configuration.pageTurnAnimation &&
               !MediaQuery.disableAnimationsOf(context);
@@ -855,9 +886,8 @@ final class _PdfrxFacade extends PdfReaderTools
                 _endLinkTap(event);
                 final offset = _swipe.end(event);
 
-                if (configuration.layoutMode == ReaderLayoutMode.paginated &&
-                    (!configuration.pageTurnAnimation ||
-                        MediaQuery.disableAnimationsOf(context)) &&
+                if (_pageSwipeEnabled &&
+                    !_pagingEnabled &&
                     offset != null &&
                     !_restoring &&
                     _atFit &&
@@ -968,37 +998,23 @@ final class _PdfrxFacade extends PdfReaderTools
                           }),
                         );
                       },
-                      customizeContextMenuItems: (params, items) {
-                        if (!params.textSelectionDelegate.hasSelectedText ||
-                            !params.textSelectionDelegate.isCopyAllowed) {
-                          return;
-                        }
-
-                        final interactions = ReaderInteractionScope.maybeOf(
-                          context,
+                      buildContextMenu: (_, params) {
+                        if (!params.isTextSelectionEnabled) return null;
+                        return Align(
+                          alignment: Alignment.topLeft,
+                          child: buildPdfSelectionToolbar(
+                            bounds: Rect.fromPoints(
+                              params.anchorA,
+                              params.anchorB ?? params.anchorA,
+                            ),
+                            selection: params.textSelectionDelegate,
+                            interactions: ReaderInteractionScope.maybeOf(
+                              context,
+                            ),
+                            dismiss: params.dismissContextMenu,
+                            saveSelection: _saveSelection,
+                          ),
                         );
-
-                        for (final entry in [
-                          ('Annotate', interactions?.onAnnotate),
-                          ('Add note', interactions?.onNote),
-                        ]) {
-                          final action = entry.$2;
-
-                          if (action != null) {
-                            items.add(
-                              ContextMenuButtonItem(
-                                label: entry.$1,
-                                onPressed: () {
-                                  params.dismissContextMenu();
-                                  _saveSelection(
-                                    params.textSelectionDelegate,
-                                    action,
-                                  );
-                                },
-                              ),
-                            );
-                          }
-                        }
                       },
                       highlights:
                           ReaderInteractionScope.maybeOf(context)?.highlights ??
@@ -1063,9 +1079,12 @@ final class _PdfrxFacade extends PdfReaderTools
                 configuration.pageTurnAnimation &&
                 !MediaQuery.disableAnimationsOf(context),
             canTurn: _canTurnWithWheel,
+            onScroll: configuration.layoutMode == ReaderLayoutMode.scroll
+                ? (distance) => scrollVertically(distance / zoom)
+                : null,
             onTurn: (direction) => _turnSpread(direction, fromWheel: true),
             child: applyPdfBrightness(
-              preserveColors ? Brightness.light : configuration.brightness,
+              configuration.brightness,
               pages == null
                   ? buildViewer(0)
                   : Listener(
@@ -1258,11 +1277,11 @@ final class _PdfrxFacade extends PdfReaderTools
   }
 
   void _positionChanged() {
-    if (_disposed || _restoring || _scheduled || !_controller.isReady) return;
+    if (!isReady || _scheduled) return;
     _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
-      if (_disposed || _restoring || !_controller.isReady) return;
+      if (!isReady) return;
       final config = _configuration;
       final index = config?.layoutMode == ReaderLayoutMode.paginated
           ? _pageIndex
@@ -1505,7 +1524,7 @@ PdfViewerParams buildPdfViewerParams(
   Size viewportSize = const Size(800, 600),
   PdfPageLayoutFunction? layoutPages,
   int Function()? currentPageIndex,
-  PdfViewerContextMenuUpdateMenuItemsFunction? customizeContextMenuItems,
+  PdfViewerContextMenuBuilder? buildContextMenu,
   List<ReaderHighlight> highlights = const [],
   PdfViewerPagePaintCallback? searchPainter,
   ValueChanged<PdfLink>? onLink,
@@ -1533,7 +1552,7 @@ PdfViewerParams buildPdfViewerParams(
     onInteractionEnd: onInteractionEnd,
     viewerOverlayBuilder: viewerOverlayBuilder,
     onGeneralTap: onGeneralTap,
-    customizeContextMenuItems: customizeContextMenuItems,
+    buildContextMenu: buildContextMenu,
     scaleByPointerScale: .5,
     scaleGestureSensitivity: 1,
     scaleInertiaMaxExcursion: .01,

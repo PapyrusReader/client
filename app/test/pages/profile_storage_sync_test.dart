@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:papyrus/themes/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +16,7 @@ import 'package:papyrus/media/media_upload_queue.dart';
 import 'package:papyrus/media/media_storage_scope.dart';
 import 'package:papyrus/services/book_import_service_stub.dart'
     if (dart.library.js_interop) 'package:papyrus/services/book_import_service.dart';
+import 'package:papyrus/widgets/profile/file_storage_usage.dart';
 import 'package:papyrus/widgets/profile/storage_sync_settings_section.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/pages/profile_page.dart';
@@ -77,8 +80,10 @@ class _FakePowerSyncService extends PapyrusPowerSyncService {
   LibraryDatabaseMode? currentMode;
   SyncState currentSyncState;
   int reconnectCalls = 0;
+  Completer<void>? reconnectRequest;
   int clearGuestLibraryCalls = 0;
   int clearAuthenticatedCacheCalls = 0;
+  Set<String> downloadedBookIds = {};
   List<Book> guestBooks = [];
 
   @override
@@ -93,6 +98,7 @@ class _FakePowerSyncService extends PapyrusPowerSyncService {
   @override
   Future<void> reconnect() async {
     reconnectCalls += 1;
+    await reconnectRequest?.future;
   }
 
   @override
@@ -103,15 +109,38 @@ class _FakePowerSyncService extends PapyrusPowerSyncService {
   }
 
   @override
-  Future<void> clearAuthenticatedCache() async {
+  Future<void> clearAuthenticatedCache({
+    required MediaStorageScope scope,
+    required Future<void> Function(Set<String> bookIds) deleteFiles,
+  }) async {
+    await deleteFiles(downloadedBookIds);
     clearAuthenticatedCacheCalls += 1;
   }
 }
 
 class _Files extends BookImportService {
+  final localSizes = <String, int>{};
+  Completer<void>? measurementGate;
+  int measurements = 0;
+
+  @override
+  Future<int> localBookFileBytes(Set<String> bookIds) async {
+    measurements++;
+    await measurementGate?.future;
+    return bookIds.fold<int>(0, (total, id) => total + (localSizes[id] ?? 0));
+  }
+
   final deletedBooks = <String>[];
   final clearedScopes = <MediaStorageScope>[];
   bool failDeletion = false;
+
+  @override
+  Future<void> clearCachedBookFiles(Set<String> bookIds) async {
+    for (final id in bookIds) {
+      await deleteBookFile(id);
+      localSizes.remove(id);
+    }
+  }
 
   @override
   Future<void> deleteBookFile(String bookId) async {
@@ -123,7 +152,13 @@ class _Files extends BookImportService {
   }
 
   @override
+  Future<void> clearCachedCovers(MediaStorageScope scope) async {
+    clearedScopes.add(scope);
+  }
+
+  @override
   Future<void> clearCoverFiles(MediaStorageScope scope) async {
+    expect(scope, MediaStorageScope.localGuest);
     clearedScopes.add(scope);
   }
 }
@@ -273,14 +308,75 @@ void main() {
     expect(auth.isOfflineMode, isTrue);
   });
 
+  testWidgets('clear local data protects uploads and refreshes the measured size after deletion', (tester) async {
+    final auth = await buildAuthProvider(signedIn: true);
+    final scope = MediaStorageScope(profileKey: 'official', userId: auth.user!.userId);
+    final uploads = MediaUploadQueue(await SharedPreferences.getInstance());
+    await uploads.activateScope(scope);
+    final book = testBook(id: 'cached', title: 'Book', fileSize: 1024);
+    final files = _Files()..localSizes.addAll({'cached': 1024, 'another-profile': 512});
+    final folders = _Folders();
+    addTearDown(folders.dispose);
+    final service = _FakePowerSyncService(
+      currentMode: LibraryDatabaseMode.authenticated,
+      currentSyncState: const SyncState(connected: true),
+    )..downloadedBookIds = {book.id};
+
+    await tester.pumpWidget(
+      await buildPage(
+        authProvider: auth,
+        powerSyncService: service,
+        dataStore: dataStoreWithBooks([book]),
+        mediaUploadQueue: uploads,
+        files: files,
+        folders: folders,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1.0 KB on this device'), findsOneWidget);
+
+    Future<void> clear() async {
+      await tester.tap(find.text('Clear local data'));
+      await tester.pumpAndSettle();
+      expect(find.text('Clear local data?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Clear'));
+      await tester.pumpAndSettle();
+    }
+
+    await uploads.enqueueBookFile(book: book, filename: 'book.epub', contentType: 'application/epub+zip');
+    await clear();
+    expect(find.textContaining('Finish pending uploads'), findsOneWidget);
+    expect(service.clearAuthenticatedCacheCalls, 0);
+    expect(files.deletedBooks, isEmpty);
+    expect(files.clearedScopes, isEmpty);
+    expect(folders.suspended, isFalse);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await uploads.removeTasksForBook(book.id);
+    await clear();
+    expect(service.clearAuthenticatedCacheCalls, 1);
+    expect(files.localSizes, {'another-profile': 512});
+    expect(files.clearedScopes, [scope]);
+    expect(folders.suspended, isFalse);
+    expect(find.text('0 B on this device'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
   testWidgets('offline storage sync UI is local-first and hides sync internals', (tester) async {
     final auth = await buildAuthProvider(guest: true);
     final service = _FakePowerSyncService(currentMode: LibraryDatabaseMode.guest, currentSyncState: const SyncState());
-    await tester.pumpWidget(await buildPage(authProvider: auth, powerSyncService: service));
+
+    final store = dataStoreWithBooks([
+      testBook(id: '1', title: 'First', fileSize: 1024),
+      testBook(id: '2', title: 'Second'),
+    ]);
+
+    await tester.pumpWidget(await buildPage(authProvider: auth, powerSyncService: service, dataStore: store));
     await tester.pumpAndSettle();
-    await tester.pumpAndSettle();
-    expect(find.text('Stored on this device'), findsOneWidget);
-    expect(find.text('Export or import a backup'), findsOneWidget);
+    expect(find.text('Stored only on this device'), findsOneWidget);
+    expect(find.text('2 books'), findsOneWidget);
+    expect(find.byTooltip('Sync now'), findsNothing);
+    expect(find.text('Backups unavailable'), findsOneWidget);
     expect(find.text('Clear local library'), findsOneWidget);
     expect(find.textContaining('Nothing is sent to Papyrus servers'), findsNothing);
     expect(find.text('Guest local'), findsNothing);
@@ -304,12 +400,15 @@ void main() {
     expect(find.text('Enable acquisition'), findsNothing);
   });
 
-  testWidgets('authenticated mobile storage omits acquisition settings', (tester) async {
+  testWidgets('mobile storage shows the active server and last sync without acquisition settings', (tester) async {
     final auth = await buildAuthProvider(signedIn: true);
+    final lastSync = DateTime.utc(2026, 6, 27, 10, 30);
+
     final service = _FakePowerSyncService(
       currentMode: LibraryDatabaseMode.authenticated,
-      currentSyncState: const SyncState(connected: true),
+      currentSyncState: SyncState(connected: true, lastSyncedAt: lastSync),
     );
+
     final availability = AcquisitionAvailabilityProvider(loadCapabilities: (_) async => _capabilities(enabled: true));
     await availability.refresh(Uri.parse('https://api.test'));
 
@@ -318,28 +417,42 @@ void main() {
     );
 
     await tester.pumpAndSettle();
+    expect(find.text('Active server'), findsOneWidget);
+    expect(find.text('Official server'), findsOneWidget);
+    expect(find.text('Last sync'), findsOneWidget);
+    expect(find.text(lastSync.toLocal().toString()), findsOneWidget);
     expect(find.text('File storage'), findsOneWidget);
     expect(find.text('Acquisition'), findsNothing);
     expect(find.text('Enable acquisition'), findsNothing);
     expect(find.text('Manage integrations'), findsNothing);
+
+    await tester.tap(find.byTooltip('Sync now'));
+    await tester.pumpAndSettle();
+    expect(service.reconnectCalls, 1);
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('offline desktop storage sync is local-first and hides sync internals', (tester) async {
     final auth = await buildAuthProvider(guest: true);
     final service = _FakePowerSyncService(currentMode: LibraryDatabaseMode.guest, currentSyncState: const SyncState());
 
+    final store = dataStoreWithBooks([testBook(id: '1', title: 'First', fileSize: 12 * 1024 * 1024)]);
+
     await tester.pumpWidget(
-      await buildPage(authProvider: auth, powerSyncService: service, screenSize: const Size(1200, 900)),
+      await buildPage(
+        authProvider: auth,
+        powerSyncService: service,
+        dataStore: store,
+        screenSize: const Size(1200, 900),
+      ),
     );
 
-    await tester.pump();
-    await tester.tap(find.text('Storage').first);
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.text('Library storage'), findsOneWidget);
-    expect(find.text('Your library is stored on this device.'), findsOneWidget);
+    expect(find.text('Stored only on this device'), findsOneWidget);
+    expect(find.text('1 book · 12 MB of book files'), findsOneWidget);
     expect(find.textContaining('Nothing is sent to Papyrus servers'), findsNothing);
-    expect(find.text('Export backup'), findsOneWidget);
-    expect(find.text('Import backup'), findsOneWidget);
+    expect(find.text('Backups unavailable'), findsOneWidget);
     expect(find.text('Clear local library'), findsOneWidget);
     expect(find.text('Guest local'), findsNothing);
     expect(find.text('papyrus-guest.db'), findsNothing);
@@ -364,6 +477,10 @@ void main() {
       testBook(id: 'book-1', title: 'Small book', fileSize: 100 * 1024 * 1024),
       testBook(id: 'book-2', title: 'Large book', fileSize: 250 * 1024 * 1024),
     ]);
+    final gate = Completer<void>();
+    final files = _Files()
+      ..localSizes['book-1'] = 100 * 1024 * 1024
+      ..measurementGate = gate;
 
     final service = _FakePowerSyncService(
       currentMode: LibraryDatabaseMode.authenticated,
@@ -379,16 +496,43 @@ void main() {
         powerSyncService: service,
         screenSize: const Size(1200, 900),
         dataStore: dataStore,
+        files: files,
+        pageBuilder: (_) => const ProfilePage(section: ProfileSection.appearance),
         acquisitionAvailabilityProvider: availability,
       ),
     );
 
     await tester.pumpAndSettle();
+    expect(files.measurements, 0);
     await tester.tap(find.text('Storage').first);
+    await tester.pump();
+    expect(find.text('Calculating local usage…'), findsOneWidget);
+    expect(find.text('350 MB used, 674 MB available of 1 GB'), findsOneWidget);
+    expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, 350 / 1024);
+    expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Reconnect')).onPressed, isNotNull);
+    expect(files.measurements, 1);
+    gate.complete();
     await tester.pumpAndSettle();
+    expect(find.text('Calculating local usage…'), findsNothing);
     expect(find.text('Data sync'), findsOneWidget);
     expect(find.text('Official server'), findsWidgets);
+    expect(find.text('Last sync'), findsOneWidget);
+    final timestamp = find.text(service.currentSyncState.lastSyncedAt!.toLocal().toString());
+    expect(tester.getTopLeft(timestamp).dx, tester.getTopLeft(find.text('Official server')).dx);
+    expect(tester.getTopLeft(find.text('File storage')).dx, tester.getTopLeft(find.text('Last sync')).dx);
+    expect(tester.getTopLeft(find.text('34% used')).dx, tester.getTopLeft(timestamp).dx);
+    final centers = [
+      'Active server',
+      'Status',
+      'Last sync',
+      'File storage',
+    ].map((label) => tester.getCenter(find.text(label)).dy).toList();
+    expect(centers[1] - centers[0], tester.getSize(find.byTooltip('Sync now')).height);
+    expect(centers[3] - centers[2], centers[2] - centers[1]);
     expect(find.text('350 MB used, 674 MB available of 1 GB'), findsOneWidget);
+    expect(find.text('100 MB on this device'), findsOneWidget);
+    final local = find.descendant(of: find.byType(FileStorageUsage), matching: find.byType(FractionallySizedBox));
+    expect(tester.widget<FractionallySizedBox>(local).widthFactor, 100 / 1024);
     expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, 350 / 1024);
     final reconnectButton = find.widgetWithText(OutlinedButton, 'Reconnect');
     final manageButton = find.widgetWithText(OutlinedButton, 'Manage servers');
@@ -407,7 +551,7 @@ void main() {
     expect(find.text('Available on this server'), findsNothing);
     expect(find.text('Search external sources and send releases to your connected clients.'), findsNothing);
     expect(find.text('Manage integrations'), findsNothing);
-    expect(find.text('Clear local copy'), findsOneWidget);
+    expect(find.text('Clear local data'), findsOneWidget);
     expect(find.text('Clear account local cache'), findsNothing);
     expect(find.text('Pending changes'), findsNothing);
     expect(find.text('Metadata sync'), findsNothing);
@@ -422,6 +566,14 @@ void main() {
     await tester.tap(find.text('Reconnect'));
     await tester.pump();
     expect(service.reconnectCalls, 1);
+    dataStore.replaceBooksFromSync([...dataStore.books, testBook(id: 'book-3', title: 'New book')]);
+    await tester.pumpAndSettle();
+    expect(files.measurements, 1);
+    await tester.tap(find.text('Appearance'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Storage'));
+    await tester.pumpAndSettle();
+    expect(files.measurements, 2);
   });
 
   testWidgets('manage servers lists official and custom servers for switching', (tester) async {
@@ -439,9 +591,11 @@ void main() {
       ),
     );
 
-    await syncSettings.addCustomServer('https://reader.example');
+    final custom = await syncSettings.addCustomServer('https://reader.example');
     syncSettings.selectServer(SyncSettingsProvider.officialServerId);
     final auth = await buildAuthProvider(signedIn: true);
+    final uploads = MediaUploadQueue(prefs);
+    await uploads.activateScope(MediaStorageScope(profileKey: 'official', userId: auth.user!.userId));
 
     final service = _FakePowerSyncService(
       currentMode: LibraryDatabaseMode.authenticated,
@@ -449,10 +603,24 @@ void main() {
     );
 
     await tester.pumpWidget(
-      await buildPage(authProvider: auth, powerSyncService: service, syncSettingsProvider: syncSettings),
+      await buildPage(
+        authProvider: auth,
+        powerSyncService: service,
+        syncSettingsProvider: syncSettings,
+        mediaUploadQueue: uploads,
+      ),
     );
 
     await tester.pumpAndSettle();
+    expect(find.text('No completed sync yet'), findsOneWidget);
+    await tester.tap(find.text('Clear local data'));
+    await tester.pumpAndSettle();
+    syncSettings.selectServer(custom.id);
+    await tester.tap(find.widgetWithText(FilledButton, 'Clear'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('The active library changed'), findsOneWidget);
+    expect(service.clearAuthenticatedCacheCalls, 0);
+    syncSettings.selectServer(SyncSettingsProvider.officialServerId);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Manage servers'));
     await tester.pumpAndSettle();
@@ -535,6 +703,18 @@ void main() {
     expect(find.text('Sync error: upload failed'), findsOneWidget);
     expect(find.text('Pending changes'), findsNothing);
     expect(find.text('Local changes pending upload'), findsNothing);
+
+    final request = Completer<void>();
+    service.reconnectRequest = request;
+    await tester.tap(find.byTooltip('Sync now'));
+    await tester.pump();
+    expect(find.byTooltip('Sync in progress'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Reconnect')).onPressed, isNull);
+    expect(service.reconnectCalls, 1);
+    request.completeError(StateError('Server unavailable'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not start sync'), findsOneWidget);
+    expect(find.byTooltip('Sync now'), findsOneWidget);
   });
 }
 

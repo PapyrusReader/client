@@ -103,7 +103,7 @@ void main() {
       await tester.tap(find.byTooltip('Next'));
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('Preparing pages…'), findsNothing);
-      expect(find.byType(PageView), findsOneWidget);
+      expect(find.byKey(const ValueKey('epub-pager')), findsOneWidget);
       expect(engine.snapshot.locator, original);
       worker.fail = true;
       worker.gate.complete();
@@ -175,7 +175,7 @@ void main() {
         for (var frame = 0; frame < 10; frame++) {
           await tester.pump(const Duration(milliseconds: 16));
           expect(find.text('Preparing pages…'), findsNothing);
-          expect(find.byType(PageView), findsOneWidget);
+          expect(find.byKey(const ValueKey('epub-pager')), findsOneWidget);
         }
         await tester.pumpAndSettle();
         expect(engine.locator.spineIndex, 1);
@@ -225,16 +225,14 @@ void main() {
         expect(engine.locator.totalProgression, 1);
         await pumpReaderCommand(tester, engine.goToProgress(.55));
         final position = engine.locator;
-        final controller = tester
-            .widget<PageView>(find.byType(PageView))
-            .controller;
+        final pager = tester.element(find.byKey(const ValueKey('epub-pager')));
         await engine.updatePreferences(
           engine.preferences.copyWith(backgroundColor: Colors.black),
         );
         await tester.pumpAndSettle();
         expect(
-          tester.widget<PageView>(find.byType(PageView)).controller,
-          same(controller),
+          tester.element(find.byKey(const ValueKey('epub-pager'))),
+          same(pager),
         );
         expect(engine.snapshot.contentReady, isTrue);
         expect(engine.locator.textOffset, position.textOffset);

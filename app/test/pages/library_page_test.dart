@@ -1,3 +1,5 @@
+import 'package:papyrus/data/library_view_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -20,6 +22,7 @@ import 'package:papyrus/widgets/library/book_card.dart';
 import 'package:papyrus/widgets/library/book_grid.dart';
 import 'package:papyrus/widgets/library/book_list_item.dart';
 import 'package:papyrus/widgets/library/library_filter_chips.dart';
+import 'package:papyrus/widgets/library/library_advanced_filter_sheet.dart';
 import 'package:papyrus/widgets/library/library_page_header.dart';
 import 'package:papyrus/widgets/library/online_books_header.dart';
 import 'package:papyrus/widgets/library/online_results_view.dart';
@@ -64,8 +67,192 @@ void main() {
       );
     }
 
+    testWidgets('create, switch and update a view from one compact Books chip', (tester) async {
+      const size = Size(320, 800);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      final store = LibraryViewStore(await SharedPreferences.getInstance());
+      final provider = LibraryProvider(viewStore: store)..setViewScope('guest');
+      addTearDown(provider.dispose);
+      await tester.pumpWidget(buildPage(screenSize: size, provider: provider));
+      await tester.pumpAndSettle();
+      final height = tester.getSize(find.byType(LibraryFilterChips)).height;
+      expect(find.byTooltip('Switch view'), findsOneWidget);
+      await tester.tap(find.byTooltip('Advanced filters'));
+      await tester.pumpAndSettle();
+      final formats = find.descendant(of: find.byType(LibraryAdvancedFilterSheet), matching: find.text('EPUB'));
+      await tester.ensureVisible(formats);
+      await tester.tap(formats);
+      expect(find.text('Create new'), findsNothing);
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining(RegExp(r'^Show \d+ books?$')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Switch view'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create new'));
+      await tester.pumpAndSettle();
+      const name = 'Reading on my commute with a very long view name';
+      await tester.enterText(find.byType(TextFormField), name);
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(provider.activeViewName, name);
+      expect(tester.getSize(find.byType(LibraryFilterChips)).height, height);
+      expect(provider.selectedFormats, {'epub'});
+      provider.setFormatFilters({'pdf'});
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Switch view'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, name));
+      await tester.pumpAndSettle();
+      expect(provider.activeViewName, name);
+      expect(provider.selectedFormats, {'epub'});
+      provider.setFormatFilters({'pdf'});
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Switch view'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Manage $name'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(provider.activeViewName, name);
+      expect(store.read('guest').saved[name]!.filters.formats, {'pdf'});
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('deleting a view requires confirming its name', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = LibraryViewStore(await SharedPreferences.getInstance());
+      final library = LibraryProvider(viewStore: store)..setViewScope('guest');
+      addTearDown(library.dispose);
+      await library.saveView('Main');
+      await tester.pumpWidget(buildPage(provider: library));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Switch view'));
+      await tester.pumpAndSettle();
+
+      Future<void> requestDeletion() async {
+        await tester.tap(find.byTooltip('Manage Main'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete'));
+        await tester.pumpAndSettle();
+        expect(find.text('Delete “Main”?'), findsOneWidget);
+      }
+
+      await requestDeletion();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(library.activeViewName, 'Main');
+      expect(store.read('guest').saved, contains('Main'));
+      await requestDeletion();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+      expect(library.activeViewName, isNull);
+      expect(store.read('guest').saved, isEmpty);
+    });
+
+    testWidgets('Clear all precedes Views and clears a restored view with default settings', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = LibraryViewStore(await SharedPreferences.getInstance());
+      final first = LibraryProvider(viewStore: store)..setViewScope('guest');
+      await first.saveView('Main');
+      first.dispose();
+
+      final library = LibraryProvider(viewStore: store)..setViewScope('guest');
+      addTearDown(library.dispose);
+      await tester.pumpWidget(buildPage(provider: library));
+      await tester.pumpAndSettle();
+      final clear = find.text('Clear all');
+      expect(tester.getRect(clear).right, lessThan(tester.getRect(find.text('Main')).left));
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(library.activeViewName, isNull);
+      expect(clear, findsNothing);
+      await tester.tap(find.text('Views'));
+      await tester.pumpAndSettle();
+      expect(find.text('Views').hitTestable(), findsOneWidget);
+      await tester.tap(find.widgetWithText(ListTile, 'Main'));
+      await tester.pumpAndSettle();
+      expect(library.activeViewName, 'Main');
+      expect(clear, findsOneWidget);
+    });
+
     List<Book> renderedGridBooks(WidgetTester tester) {
       return tester.widget<BookGrid>(find.byType(BookGrid)).books;
+    }
+
+    for (final (width, viewMode) in [(320.0, LibraryViewMode.grid), (1200.0, LibraryViewMode.list)]) {
+      testWidgets('local book selection keeps search and Add book available at $width', (tester) async {
+        final size = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final gateway = _LibraryAcquisitionGateway(jobs: [_libraryJob(AcquisitionJobStatus.downloading)]);
+        final downloads = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
+        addTearDown(downloads.dispose);
+        await downloads.refreshConfiguration();
+        await downloads.refreshJobs();
+        libraryProvider.setViewMode(viewMode);
+        await tester.pumpWidget(buildPage(screenSize: size, downloadsProvider: downloads));
+        await tester.pumpAndSettle();
+        final search = find.byType(TextField);
+        final searchState = tester.state(search);
+        await tester.enterText(search, 'Dune');
+        await tester.pumpAndSettle();
+
+        if (viewMode == LibraryViewMode.grid) {
+          await tester.longPress(find.byType(BookCard));
+        } else {
+          await tester.tap(find.byTooltip('More options'));
+        }
+
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Select'));
+        await tester.pumpAndSettle();
+        expect(tester.state(search), same(searchState));
+        expect(libraryProvider.selectedBookIds, {'book-2'});
+        final toggle = tester.getRect(find.byTooltip('Deselect all'));
+        final delete = tester.getRect(find.byTooltip('Delete'));
+        expect(toggle.center.dy, delete.center.dy);
+        expect(toggle.left, lessThan(delete.left));
+        expect(toggle.top, greaterThan(size.height / 2));
+
+        final addBook = viewMode == LibraryViewMode.grid ? find.byTooltip('Add book') : find.byType(LibraryAddButton);
+        await tester.tap(addBook);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Find books online'));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Delete'), findsNothing);
+        await tester.tap(find.byTooltip('Back'));
+        await tester.pumpAndSettle();
+        expect(libraryProvider.selectedBookIds, {'book-2'});
+
+        await tester.enterText(search, '1984');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Select all'));
+        await tester.pumpAndSettle();
+        expect(libraryProvider.selectedBookIds, {'book-2', 'book-3'});
+        await tester.tap(find.byTooltip('Deselect all'));
+        await tester.pumpAndSettle();
+        expect(libraryProvider.selectedBookIds, {'book-2'});
+        await tester.enterText(search, '');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Select all'));
+        await tester.pumpAndSettle();
+        expect(libraryProvider.selectedBookIds, {'book-2', 'book-3', 'book-4', 'book-5'});
+        expect(downloads.selectedJobIds, isEmpty);
+        await tester.tap(find.byTooltip('Deselect all'));
+        await tester.pumpAndSettle();
+        expect(libraryProvider.selectedBookIds, isEmpty);
+        expect(libraryProvider.isSelectionMode, isTrue);
+        expect(tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.delete_outline)).onPressed, isNull);
+        await tester.tap(find.byTooltip('Exit selection'));
+        await tester.pumpAndSettle();
+        expect(libraryProvider.isSelectionMode, isFalse);
+        expect(find.byTooltip('Select all'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
     }
 
     for (final width in [400.0, 1200.0]) {

@@ -46,7 +46,7 @@ void main() {
 
         for (var frame = 0; frame < 30; frame++) {
           await tester.pump(const Duration(milliseconds: 16));
-          expect(find.byTooltip('Back'), findsNothing);
+          expect(find.byTooltip('Back'), findsOneWidget);
           expect(find.byType(CircularProgressIndicator), findsOneWidget);
         }
 
@@ -58,15 +58,28 @@ void main() {
         final content = find.byKey(const ValueKey('reader-content'));
         final bounds = tester.getRect(content);
         final started = Stopwatch()..start();
-        await tester.tap(find.byTooltip('Next'));
+        final chapterLabel = find.textContaining(RegExp(r'Chapter \d+ of'));
+        final initial = tester.widget<Text>(chapterLabel).data;
+        await tester.timedDragFrom(
+          Offset(bounds.left + bounds.width * .85, bounds.center.dy),
+          Offset(-bounds.width * .7, 0),
+          const Duration(milliseconds: 220),
+        );
 
         for (var frame = 0; frame < 20; frame++) {
           await tester.pump(const Duration(milliseconds: 16));
           expect(find.text('Preparing pages…'), findsNothing);
-          expect(find.byType(PageView), findsOneWidget);
+          expect(find.byKey(const ValueKey('epub-pager')), findsOneWidget);
         }
 
         await tester.pumpAndSettle();
+        final destination = tester.widget<Text>(chapterLabel).data;
+        expect(destination, isNot(initial));
+
+        if (book == 'alice' || book == 'pride') {
+          expect(destination, matches(RegExp(r'^Chapter 2 of \d+ · Page 1 of')));
+        }
+
         timings['${book}_turn_and_observation_ms'] = started.elapsedMilliseconds;
         expect(find.text('50%'), findsNothing);
         expect(find.text('7%'), findsNothing);
@@ -85,17 +98,13 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Table of contents'));
         await tester.pumpAndSettle();
-        expect(find.byType(AppBottomSheet), findsOneWidget);
-        expect(tester.getRect(content), bounds);
-        await binding.takeScreenshot('reader-$book-contents-sheet-native');
-        await tester.drag(
-          find.descendant(of: find.byType(AppBottomSheet), matching: find.byType(ListView)),
-          const Offset(0, -100),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.descendant(of: find.byType(AppBottomSheet), matching: find.byType(ListTile)).first);
-        await tester.pumpAndSettle();
+        expect(find.text('Chapters'), findsOneWidget);
         expect(find.byType(AppBottomSheet), findsNothing);
+        await binding.takeScreenshot('reader-$book-contents-native');
+        await tester.tap(find.byType(ListTile).hitTestable().first);
+        await tester.pumpAndSettle();
+        expect(find.text('Chapters'), findsNothing);
+        expect(tester.getRect(content), bounds);
         await tester.tap(find.byTooltip('Next'));
         await tester.pumpAndSettle();
         await tester.tapAt(bounds.center);
@@ -109,7 +118,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 350));
         await tester.pumpAndSettle();
         expect(find.byTooltip('Reading settings'), findsOneWidget);
-        final location = tester.widget<Text>(find.textContaining(RegExp(r'Chapter \d+ of'))).data;
+        final location = tester.widget<Text>(chapterLabel).data;
         await binding.takeScreenshot('reader-$book-native');
         await tester.tap(find.byTooltip('Back').first);
         await tester.pumpAndSettle();
@@ -129,7 +138,16 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('Open pdf'));
           await waitForReader(tester, pdf: true);
-          await tester.tap(find.byTooltip('Reading settings'));
+          final more = find.byTooltip('More reader actions');
+
+          if (more.evaluate().isNotEmpty) {
+            await tester.tap(more);
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Reading settings'));
+          } else {
+            await tester.tap(find.byTooltip('Reading settings'));
+          }
+
           await tester.pumpAndSettle();
           expect(find.byType(AppBottomSheet), findsOneWidget);
           await binding.takeScreenshot('reader-pdf-settings-sheet-native');
@@ -155,9 +173,18 @@ Future<void> waitForReader(WidgetTester tester, {bool pdf = false}) async {
     await tester.pump(const Duration(milliseconds: 100));
 
     if (find.byType(PapyrusReader).evaluate().isNotEmpty &&
-        find.byTooltip('Next').evaluate().isNotEmpty &&
-        (pdf || find.byType(PageView).evaluate().isNotEmpty)) {
+        find.byKey(const ValueKey('reader-content')).evaluate().isNotEmpty &&
+        find.byType(CircularProgressIndicator).evaluate().isEmpty &&
+        (pdf || find.byKey(const ValueKey('epub-pager')).evaluate().isNotEmpty)) {
       await tester.pumpAndSettle();
+
+      if (find.byTooltip('Back').evaluate().isEmpty) {
+        await tester.tapAt(tester.getCenter(find.byKey(const ValueKey('reader-content'))));
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.byTooltip('Back'), findsOneWidget);
       return;
     }
   }

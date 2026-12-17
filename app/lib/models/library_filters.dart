@@ -103,6 +103,66 @@ class LibraryFilters {
        statuses = Set.unmodifiable(statuses),
        ratings = Set.unmodifiable(ratings);
 
+  Map<String, Object?> toJson() {
+    List<String> dates(LibraryDateRange range) => [range.start.toIso8601String(), range.end.toIso8601String()];
+
+    return {
+      if (authors.isNotEmpty) 'authors': authors.toList(),
+      if (languages.isNotEmpty) 'languages': languages.toList(),
+      if (formats.isNotEmpty) 'formats': formats.toList(),
+      if (topicIds.isNotEmpty) 'topicIds': topicIds.toList(),
+      if (shelfIds.isNotEmpty) 'shelfIds': shelfIds.toList(),
+      if (folderIds.isNotEmpty) 'folderIds': folderIds.toList(),
+      if (publishers.isNotEmpty) 'publishers': publishers.toList(),
+      if (seriesNames.isNotEmpty) 'seriesNames': seriesNames.toList(),
+      if (statuses.isNotEmpty) 'statuses': statuses.map((status) => status.name).toList(),
+      if (favoriteFilter != FavoriteFilter.any) 'favoriteFilter': favoriteFilter.name,
+      if (progressRange case final range?) 'progressRange': [range.start, range.end],
+      if (ratings.isNotEmpty) 'ratings': ratings.toList(),
+      if (includeUnrated) 'includeUnrated': true,
+      if (publicationDateRange case final range?) 'publicationDateRange': dates(range),
+      if (dateAddedRange case final range?) 'dateAddedRange': dates(range),
+      if (lastReadDateRange case final range?) 'lastReadDateRange': dates(range),
+    };
+  }
+
+  factory LibraryFilters.fromJson(Map<String, dynamic> json) {
+    Set<String> strings(String key) => (json[key] as List?)?.cast<String>().toSet() ?? {};
+
+    LibraryDateRange? dates(String key) {
+      if (json[key] case [String start, String end]) {
+        return LibraryDateRange(DateTime.parse(start), DateTime.parse(end));
+      }
+
+      return null;
+    }
+
+    return LibraryFilters(
+      authors: strings('authors'),
+      languages: strings('languages'),
+      formats: strings('formats'),
+      topicIds: strings('topicIds'),
+      shelfIds: strings('shelfIds'),
+      folderIds: strings('folderIds'),
+      publishers: strings('publishers'),
+      seriesNames: strings('seriesNames'),
+      statuses: strings('statuses').map(LibraryReadingStatus.values.byName).toSet(),
+      favoriteFilter: FavoriteFilter.values.byName(json['favoriteFilter'] as String? ?? 'any'),
+      progressRange: switch (json['progressRange']) {
+        [num start, num end] when start >= 0 && start <= end && end <= 1 => LibraryProgressRange(
+          start.toDouble(),
+          end.toDouble(),
+        ),
+        _ => null,
+      },
+      ratings: (json['ratings'] as List?)?.cast<int>().toSet() ?? {},
+      includeUnrated: json['includeUnrated'] as bool? ?? false,
+      publicationDateRange: dates('publicationDateRange'),
+      dateAddedRange: dates('dateAddedRange'),
+      lastReadDateRange: dates('lastReadDateRange'),
+    );
+  }
+
   int get activeCategoryCount {
     var count = 0;
 

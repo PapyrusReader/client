@@ -122,8 +122,8 @@ void main() {
 
       final provider = PreferencesProvider(await SharedPreferences.getInstance());
       final colors = ColorScheme.fromSeed(seedColor: Colors.deepPurple, brightness: Brightness.dark);
-      final preferences = ReaderBookAdapter.preferencesFor(provider, colors);
-      expect(preferences.fontFamily, 'Georgia');
+      final preferences = provider.readerPreferences(ReaderFormat.epub, colors);
+      expect(preferences.fontFamily, 'Literata');
       expect(preferences.fontSize, 20);
       expect(preferences.lineHeight, 1.75);
       expect(preferences.pageMargins, const EdgeInsets.all(40));
@@ -145,18 +145,18 @@ void main() {
         backgroundColor: Color(0xff151719),
         foregroundColor: Color(0xffece7de),
       );
-      ReaderBookAdapter.persistPreferences(provider, changed, pdf: true);
+      provider.saveReaderPreferences(ReaderFormat.pdf, changed);
       final reopened = PreferencesProvider(await SharedPreferences.getInstance());
       final colors = ColorScheme.fromSeed(seedColor: Colors.green);
-      final restored = ReaderBookAdapter.preferencesFor(reopened, colors, pdf: true);
+      final restored = reopened.readerPreferences(ReaderFormat.pdf, colors);
       expect(restored.highlightLinks, isFalse);
-      expect(ReaderBookAdapter.preferencesFor(reopened, colors).highlightLinks, isTrue);
+      expect(reopened.readerPreferences(ReaderFormat.epub, colors).highlightLinks, isTrue);
       expect(restored.columnMode, changed.columnMode);
       expect(restored.layoutMode, changed.layoutMode);
       expect(restored.brightness, changed.brightness);
       expect(restored.backgroundColor, changed.backgroundColor);
       expect(restored.foregroundColor, changed.foregroundColor);
-      expect(ReaderBookAdapter.preferencesFor(reopened, colors).layoutMode, ReaderLayoutMode.paginated);
+      expect(reopened.readerPreferences(ReaderFormat.epub, colors).layoutMode, ReaderLayoutMode.paginated);
     });
 
     test('PDF view state remains isolated by server, user and book', () async {
@@ -191,18 +191,61 @@ void main() {
         pageTurnAnimation: false,
       );
 
-      ReaderBookAdapter.persistPreferences(provider, readerPreferences);
-      expect(provider.defaultFont, 'Atkinson Hyperlegible');
-      expect(provider.defaultFontSize, 22);
-      expect(provider.lineSpacing, 'relaxed');
-      expect(provider.margins, 'large');
-      expect(provider.readingMode, 'scroll');
-      final reopened = PreferencesProvider(await SharedPreferences.getInstance());
-      expect(reopened.pageTurnAnimation, isFalse);
-      expect(
-        ReaderBookAdapter.preferencesFor(reopened, ColorScheme.fromSeed(seedColor: Colors.purple)).pageTurnAnimation,
-        isFalse,
-      );
+      provider.saveReaderPreferences(ReaderFormat.mobi, readerPreferences);
+      final storage = await SharedPreferences.getInstance();
+      await storage.reload();
+      final reopened = PreferencesProvider(storage);
+      final colors = ColorScheme.fromSeed(seedColor: Colors.purple);
+
+      for (final format in ReaderFormat.values.where((format) => format.isReflowable)) {
+        expect(reopened.readerPreferences(format, colors), readerPreferences);
+      }
+
+      final system = readerPreferences.copyWith(fontFamily: null, columnMode: ReaderColumnMode.double);
+      reopened.saveReaderPreferences(ReaderFormat.txt, system);
+      await storage.reload();
+      expect(PreferencesProvider(storage).readerPreferences(ReaderFormat.epub, colors), system);
+    });
+
+    test('comics inherit legacy mode once and remain independent of PDFs and books', () async {
+      SharedPreferences.setMockInitialValues({
+        'default_font': 'sans-serif',
+        'reading_mode': 'scroll',
+        'page_turn_animation': false,
+        'pdf_reader_preferences': jsonEncode({'highlightLinks': false, 'columns': 'double'}),
+      });
+      final storage = await SharedPreferences.getInstance();
+      final provider = PreferencesProvider(storage);
+      final colors = ColorScheme.fromSeed(seedColor: Colors.purple);
+      final books = provider.readerPreferences(ReaderFormat.epub, colors);
+      expect(books.fontFamily, isNull);
+      provider.saveReaderPreferences(ReaderFormat.epub, books.copyWith(layoutMode: ReaderLayoutMode.paginated));
+      final comics = provider.readerPreferences(ReaderFormat.cbz, colors);
+      expect(comics.layoutMode, ReaderLayoutMode.scroll);
+      expect(comics.pageTurnAnimation, isFalse);
+      final changed = comics.copyWith(columnMode: ReaderColumnMode.automatic, pageTurnAnimation: true);
+      provider.saveReaderPreferences(ReaderFormat.cbz, changed);
+      await storage.reload();
+      expect(provider.readerPreferences(ReaderFormat.cbr, colors), changed);
+      expect(provider.readerPreferences(ReaderFormat.azw3, colors).columnMode, ReaderColumnMode.single);
+      final pdf = provider.readerPreferences(ReaderFormat.pdf, colors);
+      expect(pdf.highlightLinks, isFalse);
+      expect(pdf.columnMode, ReaderColumnMode.double);
+      expect(pdf.pageTurnAnimation, isFalse);
+    });
+
+    test('following the app theme survives unrelated edits without freezing its colors', () async {
+      SharedPreferences.setMockInitialValues({});
+      final provider = PreferencesProvider(await SharedPreferences.getInstance());
+      const light = ColorScheme.light();
+      const dark = ColorScheme.dark();
+      final initial = provider.readerPreferences(ReaderFormat.epub, light);
+      provider.saveReaderPreferences(ReaderFormat.epub, initial.copyWith(fontSize: 24));
+      final updated = provider.readerPreferences(ReaderFormat.epub, dark);
+      expect(updated.backgroundColor, dark.surface);
+      expect(updated.foregroundColor, dark.onSurface);
+      expect(updated.fontFamily, 'Literata');
+      expect(updated.fontSize, 24);
     });
   });
 }
