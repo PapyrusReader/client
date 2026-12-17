@@ -6,7 +6,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/rendering.dart';
 
 import '../../domain/reader_preferences.dart';
-import '../../domain/reader_types.dart';
 import '../../domain/reader_selection.dart';
 import '../../domain/reader_locator.dart';
 import '../../presentation/reader_interaction_scope.dart';
@@ -183,8 +182,8 @@ Future<List<EpubRichPage>> layoutEpubChapter(
   cancelled: cancelled,
 ).toList();
 
-/// Measures each paragraph once and cuts at actual line boundaries. Long
-/// paragraphs never trigger repeated binary-search layouts or surrogate splits.
+/// Use the paragraph line boundaries to estimate a cut, then check the height
+/// of split fragments before adding them to a page.
 Stream<EpubRichPage> paginateEpub(
   List<EpubContentBlock> blocks, {
   required Size contentSize,
@@ -225,68 +224,109 @@ Stream<EpubRichPage> paginateEpub(
         textDirection: direction,
         textScaler: textScaler,
       )..layout(maxWidth: width);
-      EpubPageFragment fragment(int start, int end, double height) {
-        if (preferences.layoutMode != ReaderLayoutMode.scroll) {
-          return EpubPageFragment(block, start, end, height);
-        }
-        // A split paragraph is laid out as a new Text widget. Its final newline
-        // or reshaped runs can add a line that was absent from the original cut.
-        // Scroll extents must describe that rendered fragment, not the estimate.
-        final measured = TextPainter(
-          text: block.span(preferences, start: start, end: end),
-          textDirection: direction,
-          textScaler: textScaler,
-        )..layout(maxWidth: width);
-        try {
-          return EpubPageFragment(block, start, end, measured.height);
-        } finally {
-          measured.dispose();
-        }
-      }
 
       try {
-        final lines = painter.computeLineMetrics();
-        final text = span.toPlainText();
-        var start = 0;
-        var segmentHeight = 0.0;
-        for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-          final line = lines[lineIndex];
-          final top = line.baseline - line.ascent;
-          final bottom = line.baseline + line.descent;
-          // Ascent/descent exclude part of the line-height leading on Skia fonts.
-          // Count the complete line box so several paragraphs cannot overfill a
-          // page even when the glyph bounds are shorter than their line boxes.
-          final lineHeight = line.height;
-          if (used + segmentHeight + lineHeight + spacing > height &&
-              (used > 0 || segmentHeight > 0)) {
-            final position = painter.getPositionForOffset(
-              Offset(line.left + line.width / 2, (top + bottom) / 2),
-            );
-            // Query inside the line: x=0 can resolve to the previous line's end
-            // on Skia, even when the y coordinate belongs to the following line.
-            final boundary = painter
-                .getLineBoundary(
-                  TextPosition(
-                    offset: position.offset,
-                    affinity: TextAffinity.downstream,
-                  ),
-                )
-                .start;
-            if (boundary > start) {
-              fragments.add(fragment(start, boundary, segmentHeight));
-              start = boundary;
-            }
-            if (fragments.isNotEmpty) {
-              yield finish();
-              if (cancelled()) return;
-            }
-            segmentHeight = 0;
+        final length = block.length;
+        late final lines = painter.computeLineMetrics();
+
+        int lineStart(int index) {
+          if (index == lines.length) {
+            return length;
           }
-          segmentHeight += lineHeight;
+
+          final line = lines[index];
+          final position = painter.getPositionForOffset(
+            Offset(
+              line.left + line.width / 2,
+              line.baseline + (line.descent - line.ascent) / 2,
+            ),
+          );
+
+          return painter.getLineBoundary(position).start;
         }
-        if (start < text.length) {
-          fragments.add(fragment(start, text.length, segmentHeight));
-          used += segmentHeight + spacing;
+
+        // Splitting at a hard break can add a final empty line to the Text
+        // widget. Shaping can also change when a run starts on a new page.
+        double measure(int start, int end) {
+          if (start == 0 && end == length) {
+            return painter.height;
+          }
+
+          final fragment = TextPainter(
+            text: block.span(preferences, start: start, end: end),
+            textDirection: direction,
+            textScaler: textScaler,
+          )..layout(maxWidth: width);
+
+          try {
+            return fragment.height;
+          } finally {
+            fragment.dispose();
+          }
+        }
+
+        var firstLine = 0;
+        var start = 0;
+
+        while (start < length) {
+          if (start == 0 &&
+              (used + painter.height + spacing <= height || lines.isEmpty)) {
+            fragments.add(EpubPageFragment(block, 0, length, painter.height));
+            used += painter.height + spacing;
+            break;
+          }
+
+          var after = firstLine;
+          var estimate = used;
+
+          while (after < lines.length) {
+            final next = estimate + lines[after].height;
+
+            if (next + spacing > height && (after > firstLine || used > 0)) {
+              break;
+            }
+
+            estimate = next;
+            after++;
+          }
+
+          // Validate the cut against the independent paragraph that will
+          // actually be painted. A single oversized line remains scrollable.
+          while (after > firstLine) {
+            final end = lineStart(after);
+
+            if (end <= start) {
+              // An empty line can resolve to the previous text boundary.
+              // Step past it without emitting an empty fragment or page.
+              firstLine = after;
+              break;
+            }
+
+            final fragmentHeight = measure(start, end);
+            final gap = end == length ? spacing : 0;
+
+            if (used + fragmentHeight + gap <= height ||
+                (fragments.isEmpty && after == firstLine + 1)) {
+              fragments.add(
+                EpubPageFragment(block, start, end, fragmentHeight),
+              );
+
+              used += fragmentHeight + gap;
+              start = end;
+              firstLine = after;
+              break;
+            }
+
+            after--;
+          }
+
+          if (start < length && fragments.isNotEmpty) {
+            yield finish();
+
+            if (cancelled()) {
+              return;
+            }
+          }
         }
       } finally {
         painter.dispose();

@@ -21,6 +21,117 @@ double _displacement(WidgetTester tester, EpubReaderEngine engine) =>
     tester.getTopLeft(_pager).dx - tester.getTopLeft(_spread(engine)).dx;
 
 void main() {
+  Future<EpubReaderEngine> openPhoneReader(WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final engine = testEpubEngine();
+
+    await engine.load(
+      ReaderDocument(
+        id: 'phone-swipes',
+        format: ReaderFormat.epub,
+        loadBytes: () async => syntheticEpub(longChapter: true),
+      ),
+      preferences: const ReaderPreferences(),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(home: Builder(builder: engine.buildViewport)),
+    );
+    await tester.pumpAndSettle();
+    return engine;
+  }
+
+  testWidgets(
+    'a phone drag follows early horizontal motion and ignores vertical drift',
+    (tester) async {
+      final engine = await openPhoneReader(tester);
+      final initial = engine.locator;
+      final start = tester.getCenter(_pager);
+      final drag = await tester.startGesture(start);
+      await drag.moveBy(const Offset(-6, 1));
+      await tester.pump();
+      expect(_displacement(tester, engine), closeTo(6, .01));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(engine.locator, initial);
+
+      final vertical = await tester.startGesture(start);
+      await vertical.moveBy(const Offset(-44, 120));
+      await tester.pump();
+      expect(_displacement(tester, engine), 0);
+      await vertical.up();
+      await tester.pumpAndSettle();
+      expect(engine.locator, initial);
+    },
+  );
+
+  testWidgets(
+    'short phone swipes survive sparse sampling and lift-off jitter in both directions',
+    (tester) async {
+      final engine = await openPhoneReader(tester);
+
+      for (final direction in [1, -1]) {
+        for (final samples in [
+          [(60, 42.0)],
+          [(12, 8.0), (28, 23.0), (48, 44.0), (56, 43.0)],
+          [(36, 20.0), (90, 51.0), (156, 80.0), (180, 81.0)],
+        ]) {
+          final before = engine.locator.textOffset!;
+          final start = tester.getCenter(_pager);
+          final gesture = await tester.startGesture(start);
+
+          for (final (millis, distance) in samples) {
+            await gesture.moveTo(
+              start + Offset(-distance * direction, 3),
+              timeStamp: Duration(milliseconds: millis),
+            );
+
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+
+          await gesture.up(
+            timeStamp: Duration(milliseconds: samples.last.$1 + 8),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            (engine.locator.textOffset! - before).sign,
+            direction,
+            reason: '$samples',
+          );
+        }
+      }
+
+      expect(engine.locator.textOffset, 0);
+    },
+  );
+
+  testWidgets(
+    'a second swipe carries motion past the settling page without queuing a replay',
+    (tester) async {
+      final engine = await openPhoneReader(tester);
+      final start = tester.getCenter(_pager);
+      final first = await tester.startGesture(start);
+      await first.moveBy(const Offset(-100, 0));
+      await first.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final remaining =
+          tester.getSize(_pager).width - _displacement(tester, engine);
+      expect(remaining, inExclusiveRange(0, 100));
+
+      final next = await tester.startGesture(start);
+      await next.moveBy(const Offset(-100, 0));
+      await tester.pump();
+      expect(engine.snapshot.locationLabel, contains('Page 2 of'));
+      expect(_displacement(tester, engine), closeTo(100 - remaining, .01));
+      await next.up();
+      await tester.pumpAndSettle();
+      expect(engine.snapshot.locationLabel, contains('Page 3 of'));
+      expect(_displacement(tester, engine), 0);
+    },
+  );
+
   testWidgets(
     'small EPUB wheel turns cross chapters instantly with animations enabled',
     (tester) async {

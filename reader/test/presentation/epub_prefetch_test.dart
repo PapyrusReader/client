@@ -103,6 +103,43 @@ void main() {
     },
   );
 
+  testWidgets('a chapter arriving under a held finger follows the live drag', (
+    tester,
+  ) async {
+    final worker = _GatedNeighbor(1);
+    final engine = EpubReaderEngine(workerFactory: () async => worker);
+    addTearDown(engine.dispose);
+
+    await engine.load(
+      ReaderDocument(
+        id: 'held-swipe',
+        format: ReaderFormat.epub,
+        loadBytes: () async => syntheticEpub(firstChapterBody: '<p>Cover.</p>'),
+      ),
+      preferences: const ReaderPreferences(),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(home: Builder(builder: engine.buildViewport)),
+    );
+    await tester.pumpAndSettle();
+    final cover = find.byKey(const ValueKey(('epub-spread', 0, 0)));
+    final bounds = tester.getRect(cover);
+    final gesture = await tester.startGesture(bounds.center);
+    await gesture.moveBy(const Offset(-40, 0));
+    await tester.pump();
+    expect(tester.getRect(cover), bounds);
+    await gesture.moveBy(const Offset(-60, 0));
+    worker.gate.complete();
+    await tester.pumpAndSettle();
+    expect(tester.getRect(cover).left, closeTo(bounds.left - 100, .01));
+    expect(engine.locator.spineIndex, 0);
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    expect(tester.getRect(cover), bounds);
+    expect(engine.locator.spineIndex, 0);
+  });
+
   for (final reverse in [false, true]) {
     testWidgets(
       'delayed chapter keeps its source readable, reversed $reverse',
