@@ -131,6 +131,8 @@ class BookStorageStatusController extends ChangeNotifier {
   }
 
   void markAvailable(String bookId) {
+    _deviceChecks.remove(bookId);
+
     if (_deviceStatuses[bookId] == BookDeviceStatus.available) {
       return;
     }

@@ -89,6 +89,8 @@ class Note {
       'chapter_title': location?.chapterTitle,
       'page_number': location?.pageNumber,
       'percentage': location?.percentage,
+      'reader_locator': location?.readerLocator,
+      'selection': location?.selection,
       'tags': tags,
       'is_pinned': isPinned,
       'created_at': createdAt.toIso8601String(),
@@ -110,6 +112,8 @@ class Note {
               chapterTitle: json['chapter_title'] as String?,
               pageNumber: json['page_number'] as int,
               percentage: (json['percentage'] as num?)?.toDouble(),
+              readerLocator: (json['reader_locator'] as Map?)?.cast<String, Object?>(),
+              selection: (json['selection'] as Map?)?.cast<String, Object?>(),
             )
           : null,
       tags: (json['tags'] as List<dynamic>?)?.map((item) => item as String).toList() ?? [],

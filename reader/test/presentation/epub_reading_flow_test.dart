@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,74 @@ import '../support/in_process_epub_worker.dart';
 import '../support/synthetic_epub.dart';
 
 void main() {
+  for (final mode in ReaderLayoutMode.values) {
+    testWidgets(
+      'a saved passage waits for confirmation before moving in $mode',
+      (tester) async {
+        final engine = testEpubEngine();
+        var requests = 0;
+        var allow = false;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: PapyrusReader(
+              registry: ReaderEngineRegistry([
+                ReaderEngineRegistration(
+                  formats: const {ReaderFormat.epub},
+                  factory: () => engine,
+                ),
+              ]),
+              initialPreferences: ReaderPreferences(layoutMode: mode),
+              document: ReaderDocument(
+                id: 'preview',
+                format: ReaderFormat.epub,
+                loadBytes: () async => syntheticEpub(longChapter: true),
+              ),
+              confirmNavigation: () async {
+                requests++;
+                return allow;
+              },
+            ),
+          ),
+        );
+
+        await tester.pumpAndSettle();
+        final initial = engine.locator;
+        expect(requests, 0);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        expect(requests, 1);
+        expect(engine.locator, initial);
+        await tester.sendEventToBinding(
+          const PointerScrollEvent(
+            position: Offset(400, 300),
+            scrollDelta: Offset(0, 100),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(requests, 2);
+        expect(engine.locator, initial);
+
+        Future<void> swipe() async {
+          final paginated = mode == ReaderLayoutMode.paginated;
+          await tester.dragFrom(
+            const Offset(700, 500),
+            paginated ? const Offset(-600, 0) : const Offset(0, -350),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        await swipe();
+        expect(requests, 3);
+        expect(engine.locator, initial);
+        allow = true;
+        await swipe();
+        expect(requests, 4);
+        expect(engine.locator, isNot(initial));
+      },
+    );
+  }
+
   for (final columns in [ReaderColumnMode.single, ReaderColumnMode.double]) {
     testWidgets(
       'reading coverage identifies each rendered page in $columns layout',

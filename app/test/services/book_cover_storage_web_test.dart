@@ -32,6 +32,8 @@ void main() {
           coverMessages.push(copied);
           queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', {data: {
             requestId: copied.requestId,
+            action: copied.type,
+            bookId: copied.bookId,
             type: failCoverRequest ? 'error' : 'success',
             message: 'storage denied',
           }})));
@@ -48,6 +50,13 @@ void main() {
     service.dispose();
     PaintingBinding.instance.imageCache.clear();
     _evaluate('globalThis.Worker = originalWorker; delete globalThis.originalWorker;'.toJS);
+  });
+
+  test('caching a downloaded book leaves the bytes readable for the first open', () async {
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    await service.storeBookFile('book', 'epub', bytes);
+    expect(bytes, [1, 2, 3]);
+    expect((_evaluate('String(new Uint8Array(coverMessages[0].fileData))'.toJS) as JSString).toDart, '1,2,3');
   });
 
   test('web cover transfer preserves caller buffers and sends the scoped bucket', () async {

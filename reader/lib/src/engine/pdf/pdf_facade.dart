@@ -303,10 +303,25 @@ final class _PdfrxFacade extends PdfReaderTools
     _positionChanged();
   }
 
+  Future<bool> _allowNavigation() async {
+    final confirm = _confirmNavigation;
+
+    if (confirm != null && !await confirm()) {
+      return false;
+    }
+
+    return isReady;
+  }
+
   @override
   Future<void> goToPage(int pageNumber) async {
     if (!isReady) return;
     RangeError.checkValueInInterval(pageNumber, 1, pageCount, 'pageNumber');
+
+    if (!await _allowNavigation()) {
+      return;
+    }
+
     await showPage(pageNumber - 1, 0);
     _positionChanged();
   }
@@ -322,6 +337,11 @@ final class _PdfrxFacade extends PdfReaderTools
     List<PdfViewState> destination,
   ) async {
     if (!isReady || source.isEmpty) return;
+
+    if (!await _allowNavigation()) {
+      return;
+    }
+
     final current = _captureView();
     if (current == null) return;
     final target = source.last;
@@ -379,6 +399,11 @@ final class _PdfrxFacade extends PdfReaderTools
       if (destination.pageNumber < 1 || destination.pageNumber > pageCount) {
         return;
       }
+
+      if (!await _allowNavigation()) {
+        return;
+      }
+
       final previous = _captureView();
       if (!await _activatePage(destination.pageNumber - 1)) return;
       _fitMode = PdfFitMode.custom;
@@ -519,6 +544,7 @@ final class _PdfrxFacade extends PdfReaderTools
   PageController? _pagesController;
   Drag? _pageDrag;
   double _lastPageDragDelta = 0;
+  Future<bool> Function()? _confirmNavigation;
   bool _pagingEnabled = false;
   bool _pageSwipeEnabled = false;
   Offset? _instantMouseDrag;
@@ -661,6 +687,11 @@ final class _PdfrxFacade extends PdfReaderTools
     final step = config.facingPages ? 2 : 1;
     final target = (_pageIndex ~/ step) * step + direction * step;
     if (target < 0 || target >= pageCount) return;
+
+    if (!await _allowNavigation()) {
+      return;
+    }
+
     await _controller.textSelectionDelegate.clearTextSelection();
     final alignBottom = fromWheel && direction < 0 && !_atFit;
     await _showPage(target, 0, alignBottom: alignBottom);
@@ -807,7 +838,11 @@ final class _PdfrxFacade extends PdfReaderTools
               !_restoring &&
               !_textSelected &&
               !_multiTouch;
+          _confirmNavigation = ReaderInteractionScope.maybeOf(
+            context,
+          )?.confirmNavigation;
           _pagingEnabled =
+              _confirmNavigation == null &&
               _pageSwipeEnabled &&
               configuration.pageTurnAnimation &&
               !MediaQuery.disableAnimationsOf(context);
@@ -851,9 +886,8 @@ final class _PdfrxFacade extends PdfReaderTools
                 _endLinkTap(event);
                 final offset = _swipe.end(event);
 
-                if (configuration.layoutMode == ReaderLayoutMode.paginated &&
-                    (!configuration.pageTurnAnimation ||
-                        MediaQuery.disableAnimationsOf(context)) &&
+                if (_pageSwipeEnabled &&
+                    !_pagingEnabled &&
                     offset != null &&
                     !_restoring &&
                     _atFit &&
@@ -1045,6 +1079,9 @@ final class _PdfrxFacade extends PdfReaderTools
                 configuration.pageTurnAnimation &&
                 !MediaQuery.disableAnimationsOf(context),
             canTurn: _canTurnWithWheel,
+            onScroll: configuration.layoutMode == ReaderLayoutMode.scroll
+                ? (distance) => scrollVertically(distance / zoom)
+                : null,
             onTurn: (direction) => _turnSpread(direction, fromWheel: true),
             child: applyPdfBrightness(
               configuration.brightness,

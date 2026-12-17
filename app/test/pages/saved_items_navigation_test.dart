@@ -33,6 +33,16 @@ void main() {
         final store = DataStore()
           ..loadData(
             books: [book],
+            notes: [
+              Note(
+                id: 'located-note',
+                bookId: book.id,
+                title: 'Located thought',
+                content: 'Remember this passage',
+                location: BookLocation(pageNumber: 8, readerLocator: bookmarkLocator.toJson()),
+                createdAt: DateTime(2026),
+              ),
+            ],
             bookmarks: [
               Bookmark(
                 id: 'bookmark',
@@ -58,6 +68,7 @@ void main() {
         final router = GoRouter(
           initialLocation: '/bookmarks',
           routes: [
+            GoRoute(path: '/notes', builder: (_, _) => const NotesPage()),
             GoRoute(path: '/bookmarks', builder: (_, _) => const BookmarksPage()),
             GoRoute(path: '/annotations', builder: (_, _) => const AnnotationsPage()),
             GoRoute(
@@ -81,6 +92,7 @@ void main() {
         await tester.pumpAndSettle();
         for (final (path, label, locator) in [
           ('/bookmarks', 'Saved target', bookmarkLocator),
+          ('/notes', 'Located thought', bookmarkLocator),
           ('/annotations', '"Selected target"', annotationLocator),
         ]) {
           router.go(path);
@@ -97,7 +109,7 @@ void main() {
       });
     }
 
-    testWidgets('dedicated notes open an editor without reader navigation at width $width', (tester) async {
+    testWidgets('freehand notes open an editor without reader navigation at width $width', (tester) async {
       tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -111,7 +123,6 @@ void main() {
               bookId: book.id,
               title: 'Freehand thoughts',
               content: 'Remember this idea',
-              location: const BookLocation(pageNumber: 15),
               createdAt: DateTime(2026),
             ),
           ],

@@ -710,6 +710,21 @@ final class _EpubViewportState extends State<_EpubViewport>
         : position.pixels >= position.maxScrollExtent - 1;
   }
 
+  Future<void> _scrollBy(double distance) async {
+    if (_busy || _restoring || !_scrollController.hasClients) return;
+    if (_canTurnWithWheel(Offset(0, distance))) {
+      await _turnWithWheel(distance.sign.toInt());
+      return;
+    }
+    final position = _scrollController.position;
+    _scrollController.jumpTo(
+      (position.pixels + distance).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      ),
+    );
+  }
+
   Future<void> _turnWithWheel(int direction) {
     _selectionKey.currentState?.selectableRegion.clearSelection();
     return widget.engine.turnPage(direction, animate: false);
@@ -1027,6 +1042,7 @@ final class _EpubViewportState extends State<_EpubViewport>
       });
       return ReaderPageWheel(
         canTurn: _canTurnWithWheel,
+        onScroll: _scrollBy,
         onTurn: _turnWithWheel,
         child: _withSwipes(
           scrolling: true,
@@ -1215,6 +1231,10 @@ final class _EpubViewportState extends State<_EpubViewport>
               }
               content = ReaderPageWheel(
                 canTurn: (delta) => ready && _canTurnWithWheel(delta),
+                onScroll:
+                    displayPreferences.layoutMode == ReaderLayoutMode.scroll
+                    ? _scrollBy
+                    : null,
                 onTurn: _turnWithWheel,
                 child: content,
               );

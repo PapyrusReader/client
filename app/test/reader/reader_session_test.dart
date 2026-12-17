@@ -54,8 +54,14 @@ void main() {
         );
         session.updateLocator(location(.2));
         session.onActivity(activity(location(.2), ReaderNavigationCause.restore));
+        session.recordScrollIntent();
+        session.onActivity(activity(location(.21), ReaderNavigationCause.viewport));
+        await session.flush();
+        expect(saved, isEmpty);
+        expect(session.needsConfirmation, isTrue);
+        session.confirmNavigation();
         // A failed/no-op page turn must not adopt the inspected location.
-        session.onActivity(activity(location(.2), ReaderNavigationCause.turn));
+        session.onActivity(activity(location(.21), ReaderNavigationCause.turn));
         expect(session.isLocationVisit, isTrue);
         if (scroll) session.recordScrollIntent();
         session.updateLocator(location(.3));
@@ -69,6 +75,7 @@ void main() {
         await session.flush();
         expect(saved.last.currentPosition, .4);
         session.beginLocationVisit();
+        expect(session.needsConfirmation, isTrue);
         session.updateLocator(location(.1));
         session.onActivity(activity(location(.1), ReaderNavigationCause.jump));
         session.dispose();

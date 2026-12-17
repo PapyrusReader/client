@@ -9,6 +9,7 @@ final class ReaderPdfSearchPanel extends StatefulWidget {
     required this.tools,
     required this.close,
     required this.closeOnSelection,
+    this.confirmNavigation,
     this.emptyBuilder,
     this.focusNode,
     super.key,
@@ -17,6 +18,7 @@ final class ReaderPdfSearchPanel extends StatefulWidget {
   final PdfReaderTools tools;
   final VoidCallback close;
   final bool closeOnSelection;
+  final Future<bool> Function()? confirmNavigation;
   final WidgetBuilder? emptyBuilder;
   final FocusNode? focusNode;
 
@@ -63,6 +65,11 @@ final class _ReaderPdfSearchPanelState extends State<ReaderPdfSearchPanel> {
       }
 
       try {
+        final confirm = widget.confirmNavigation;
+        if (confirm != null &&
+            (!await confirm() || !mounted || queryRevision != _queryRevision)) {
+          return;
+        }
         await tools.selectMatch(index);
         if (mounted &&
             queryRevision == _queryRevision &&

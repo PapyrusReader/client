@@ -1,5 +1,4 @@
 import 'package:papyrus/config/page_history.dart';
-import 'dart:convert';
 import 'package:papyrus_reader/papyrus_reader.dart';
 import 'dart:async';
 import 'dart:typed_data';
@@ -18,6 +17,7 @@ import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/book_details_provider.dart';
 import 'package:papyrus/providers/book_storage_status_controller.dart';
 import 'package:papyrus/reader/reader_book_adapter.dart';
+import 'package:papyrus/reader/reader_navigation.dart';
 import 'package:papyrus/services/book_delete_cleanup_service.dart';
 import 'package:papyrus/services/book_download_service.dart';
 import 'package:papyrus/services/book_import_service_stub.dart'
@@ -340,7 +340,7 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
             BookNotes(
               notes: provider.notes,
               onAddNote: _onAddNote,
-              onNoteTap: _onEditNote,
+              onNoteTap: _onNoteTap,
               onNoteActions: _onNoteActions,
             ),
           ],
@@ -379,7 +379,7 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
         return BookNotes(
           notes: provider.notes,
           onAddNote: _onAddNote,
-          onNoteTap: _onEditNote,
+          onNoteTap: _onNoteTap,
           onNoteActions: _onNoteActions,
         );
     }
@@ -527,11 +527,7 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
       return;
     }
 
-    await context.pushNamed(
-      'BOOK_READER',
-      pathParameters: {'bookId': book.id},
-      queryParameters: {if (locator != null) 'location': jsonEncode(locator.toJson())},
-    );
+    await openBookReader(context, book.id, locator: locator);
   }
 
   BookReadingActionState _readingActionState(BookStorageStatusController? controller, Book book) {
@@ -679,6 +675,17 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
       bookId: _provider.book!.id,
       onSave: (annotation) => _provider.addAnnotation(annotation, repository: repository),
     );
+  }
+
+  void _onNoteTap(Note note) {
+    final locator = ReaderBookAdapter.noteLocator(_provider.book, note);
+
+    if (locator == null) {
+      _onEditNote(note);
+      return;
+    }
+
+    _onContinueReading(locator: locator);
   }
 
   void _onNoteActions(Note note) async {

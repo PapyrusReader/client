@@ -61,6 +61,7 @@ final class _EpubPager {
   double _lastDelta = 0;
   double _origin = 0;
   bool _multiple = false;
+  ValueChanged<int>? _guardedTurn;
 
   bool get idle => _phase == _TurnPhase.idle;
 
@@ -190,7 +191,9 @@ final class _EpubPager {
     final delta = -details.primaryDelta!;
     if (delta != 0) _lastDelta = delta;
     _distance += delta;
-    if (!host._animateTurns) return;
+    if (!host._animateTurns || _guardedTurn != null) {
+      return;
+    }
 
     final value = (_origin + _distance / _width).clamp(-1.0, 1.0);
     final direction = value.sign.toInt();
@@ -251,6 +254,12 @@ final class _EpubPager {
   }
 
   void _swipe(int direction) {
+    final guardedTurn = _guardedTurn;
+    if (guardedTurn != null) {
+      guardedTurn(direction);
+      return;
+    }
+
     unawaited(
       turn(direction, animate: host._animateTurns).then<void>(
         (_) {},
@@ -294,7 +303,9 @@ final class _EpubPager {
 
   Widget build(double width, ReaderPreferences preferences) {
     _width = width;
-    final highlights = ReaderInteractionScope.maybeOf(host.context)?.highlights;
+    final interactions = ReaderInteractionScope.maybeOf(host.context);
+    _guardedTurn = interactions?.guardedTurn;
+    final highlights = interactions?.highlights;
 
     if (_preferences != preferences || !listEquals(_highlights, highlights)) {
       _rendered.clear();
