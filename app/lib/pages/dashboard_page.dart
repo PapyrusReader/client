@@ -35,8 +35,8 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final dataStore = context.read<DataStore>();
-    _provider.attach(dataStore);
+    // A covered dashboard must not recalculate reading totals on every save.
+    _provider.attach(TickerMode.valuesOf(context).enabled ? context.read<DataStore>() : null);
   }
 
   @override

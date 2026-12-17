@@ -8,6 +8,7 @@ import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
 import 'package:papyrus/models/book.dart';
+import 'package:papyrus/models/annotation.dart';
 import 'package:papyrus/media/media_cache_service.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/auth/auth_models.dart';
@@ -198,7 +199,25 @@ void main() {
     );
 
     await tester.pump();
-    expect(tester.widget<PapyrusReader>(find.byType(PapyrusReader)).initialLocator, saved);
+    final reader = tester.widget<PapyrusReader>(find.byType(PapyrusReader));
+    expect(reader.initialLocator, saved);
+    store.replaceBooksFromSync([book]);
+    await tester.pump();
+    expect(tester.widget<PapyrusReader>(find.byType(PapyrusReader)), same(reader));
+
+    final selection = ReaderSelection(text: 'Quote', start: previous, end: saved);
+
+    final annotation = Annotation(
+      id: 'selection',
+      bookId: book.id,
+      selectedText: selection.text,
+      location: BookLocation(pageNumber: 1, selection: selection.toJson()),
+      createdAt: DateTime.utc(2026),
+    );
+
+    store.loadData(books: [book], annotations: [annotation]);
+    await tester.pump();
+    expect(tester.widget<PapyrusReader>(find.byType(PapyrusReader)).highlights.single.id, annotation.id);
   });
 
   testWidgets('invalid requested location does not fall back to the resume position', (tester) async {
