@@ -500,6 +500,7 @@ final class _PdfrxFacade extends PdfReaderTools
   });
 
   Future<bool> _activatePage(int index) async {
+    _edgeTurn = null;
     _mousePanX = null;
     final hadFocus =
         _controller.isReady && (_controller.focusNode?.hasFocus ?? false);
@@ -547,10 +548,15 @@ final class _PdfrxFacade extends PdfReaderTools
   Future<bool> Function()? _confirmNavigation;
   bool _pagingEnabled = false;
   bool _pageSwipeEnabled = false;
-  Offset? _instantMouseDrag;
-  final Set<int> _pagePointers = {};
+  Offset? _instantPageDrag;
+  final Map<int, Offset> _pagePointers = {};
+  int? _landingSpread;
+  _IncomingPinch? _incomingPinch;
   PointerDownEvent? _pagePointerStart;
   double? _mousePanX;
+  _PdfTouchPan? _zoomedTouch;
+  _PdfEdgeTurn? _edgeTurn;
+  _CaughtPdfSwipe? _caughtSwipe;
   bool _multiTouch = false;
   int get _spreadStep => _configuration?.facingPages == true ? 2 : 1;
 
@@ -568,6 +574,7 @@ final class _PdfrxFacade extends PdfReaderTools
     int pageIndex,
     double pageOffset, {
     bool alignBottom = false,
+    _PdfEdgeTurn? turn,
   }) async {
     final previous = _captureView();
     _pageOffset = pageOffset;
@@ -580,10 +587,14 @@ final class _PdfrxFacade extends PdfReaderTools
       _savedView = null;
       _restoring = true;
       try {
-        await _restorePage(
-          zoomOverride: previous?.zoom,
-          alignBottom: alignBottom,
-        );
+        if (turn != null && turn.targetPage == pageIndex) {
+          await turn.position(_controller, _spread);
+        } else {
+          await _restorePage(
+            zoomOverride: previous?.zoom,
+            alignBottom: alignBottom,
+          );
+        }
       } finally {
         _restoring = false;
       }
@@ -679,7 +690,11 @@ final class _PdfrxFacade extends PdfReaderTools
     }
   }
 
-  Future<void> _turnSpread(int direction, {bool fromWheel = false}) async {
+  Future<void> _turnSpread(
+    int direction, {
+    bool fromWheel = false,
+    _PdfEdgeTurn? turn,
+  }) async {
     final config = _configuration;
     if (!isReady || config == null) {
       return;
@@ -694,10 +709,10 @@ final class _PdfrxFacade extends PdfReaderTools
 
     await _controller.textSelectionDelegate.clearTextSelection();
     final alignBottom = fromWheel && direction < 0 && !_atFit;
-    await _showPage(target, 0, alignBottom: alignBottom);
+    await _showPage(target, 0, alignBottom: alignBottom, turn: turn);
     if (_disposed) return;
     final page = _controller.layout.pageLayouts[target];
-    final offset = alignBottom
+    final offset = alignBottom || turn != null
         ? ((_controller.visibleRect.top - page.top) / page.height).clamp(
             0.0,
             1.0,
@@ -718,6 +733,13 @@ final class _PdfrxFacade extends PdfReaderTools
       firstPage,
       _configuration!.facingPages,
     );
+    final turn = _edgeTurn;
+
+    if (turn != null && turn.targetPage == firstPage) {
+      await turn.position(controller, rect);
+      return;
+    }
+
     final scale = switch (_fitMode) {
       PdfFitMode.custom => zoom,
       PdfFitMode.width => size.width / rect.width,
@@ -807,6 +829,10 @@ final class _PdfrxFacade extends PdfReaderTools
           );
           if (_viewKey != key) {
             _viewKey = key;
+            _landingSpread = null;
+            _incomingPinch = null;
+            _caughtSwipe = null;
+            _edgeTurn = null;
             _pageLayout = null;
             for (final spread in _spreads.values) {
               spread.finish();
@@ -876,7 +902,9 @@ final class _PdfrxFacade extends PdfReaderTools
               },
               onPointerCancel: (event) {
                 _swipe.cancel(event);
-                _instantMouseDrag = null;
+                _instantPageDrag = null;
+                _zoomedTouch = null;
+                _edgeTurn = null;
                 _pageDrag?.cancel();
                 _pageDrag = null;
                 _pagesController?.jumpToPage(_pageIndex ~/ _spreadStep);
@@ -962,8 +990,17 @@ final class _PdfrxFacade extends PdfReaderTools
                                   margin: params.margin,
                                 )
                           : null,
-                      panX: () =>
-                          active() && !_applyingView ? _mousePanX : null,
+                      touchSelection:
+                          paginated &&
+                          _pagePointerStart?.kind == PointerDeviceKind.touch,
+                      panCenter: (center) {
+                        if (!active() || _applyingView) {
+                          return center;
+                        }
+
+                        return _edgeTurn?.sourceCenter ??
+                            Offset(_mousePanX ?? center.dx, center.dy);
+                      },
                       onInteractionStart: _startPageDrag,
                       onInteractionUpdate: _updatePageDrag,
                       onInteractionEnd: _endPageDrag,
@@ -1089,16 +1126,21 @@ final class _PdfrxFacade extends PdfReaderTools
                   ? buildViewer(0)
                   : Listener(
                       onPointerDown: _pagePointerDown,
+                      onPointerMove: _pagePointerMoved,
+                      onPointerHover: (event) {
+                        if (_pagePointers.isEmpty &&
+                            _pagePointerStart?.kind ==
+                                PointerDeviceKind.touch &&
+                            event.kind == PointerDeviceKind.mouse) {
+                          _pagePointerStart = null;
+                          notifyListeners();
+                        }
+                      },
                       onPointerSignal: (_) => _mousePanX = null,
                       onPointerUp: _pagePointerEnded,
                       onPointerCancel: _pagePointerEnded,
-                      child: NotificationListener<ScrollEndNotification>(
-                        onNotification: (notification) {
-                          if (notification.depth == 0) {
-                            scheduleMicrotask(_settlePage);
-                          }
-                          return false;
-                        },
+                      child: NotificationListener<ScrollNotification>(
+                        onNotification: _pageScrolled,
                         child: ScrollConfiguration(
                           behavior: ScrollConfiguration.of(context).copyWith(
                             dragDevices: {
@@ -1141,42 +1183,276 @@ final class _PdfrxFacade extends PdfReaderTools
     );
   }
 
+  bool _pageScrolled(ScrollNotification notification) {
+    if (notification.depth != 0) {
+      return false;
+    }
+
+    if (notification is ScrollEndNotification) {
+      scheduleMicrotask(_settlePage);
+    } else if (notification is ScrollUpdateNotification &&
+        _pagePointers.isEmpty &&
+        notification.dragDetails == null) {
+      // The first finger stops the animation before the second can arrive.
+      // Remember which edge it was approaching, even on a short fling.
+      final page = _pagesController?.page;
+      final delta = notification.scrollDelta ?? 0;
+
+      if (page != null && delta != 0) {
+        _landingSpread ??= delta > 0 ? page.ceil() : page.floor();
+      }
+    }
+
+    return false;
+  }
+
   void _pagePointerDown(PointerDownEvent event) {
-    _pagePointers.add(event.pointer);
+    _pagePointers[event.pointer] = event.localPosition;
+
     if (_pagePointers.length == 1) {
-      _instantMouseDrag = null;
+      _caughtSwipe = null;
+      _instantPageDrag = null;
+      _zoomedTouch = null;
       _pagePointerStart = event;
       _mousePanX = null;
+      // A pinch can start before the first frame of the release animation.
+      final pages = _pagesController;
+      _landingSpread ??= pages?.page?.round();
+
+      // The incoming viewer ignores input until it becomes active. Take
+      // over the moving pager at its exact position, on either visible page.
+      if (_edgeTurn != null &&
+          _pagingEnabled &&
+          event.kind == PointerDeviceKind.touch &&
+          pages != null &&
+          pages.hasClients) {
+        _caughtSwipe = _CaughtPdfSwipe(event);
+        _lastPageDragDelta = 0;
+        _beginPageDrag(pages, event.position);
+      }
     }
+
     if (_pagePointers.length > 1 && !_multiTouch) {
+      final caught = _caughtSwipe != null;
       _multiTouch = true;
-      _instantMouseDrag = null;
+      _caughtSwipe = null;
+      _mousePanX = null;
+      _instantPageDrag = null;
+      _zoomedTouch = null;
       _pageDrag?.cancel();
       _pageDrag = null;
-      _pagesController?.jumpToPage(_pageIndex ~/ _spreadStep);
+      final target = _landingSpread;
+
+      if (target != null &&
+          (caught || target != _spreadIndex) &&
+          _pagingEnabled &&
+          event.kind == PointerDeviceKind.touch &&
+          _pagePointerStart?.kind == PointerDeviceKind.touch) {
+        unawaited(_catchPinch(target));
+      } else {
+        _edgeTurn = null;
+        _pagesController?.jumpToPage(_spreadIndex);
+      }
+
       notifyListeners();
     }
+  }
+
+  // The incoming viewer missed the first touch during the transition. Keep
+  // this gesture in viewport coordinates until the fingers lift. Subsequent
+  // pinches go through the active PDF viewer as usual.
+  Future<void> _catchPinch(int target) async {
+    final pinch = _IncomingPinch(
+      _pagePointers.values.first,
+      _pagePointers.values.last,
+    );
+
+    _incomingPinch = pinch;
+
+    if (target == _spreadIndex) {
+      _edgeTurn = null;
+      _pagesController?.jumpToPage(target);
+    } else {
+      await _showPage(target * _spreadStep, 0, turn: _edgeTurn);
+    }
+
+    if (_incomingPinch != pinch || !isReady || _spreadIndex != target) {
+      return;
+    }
+
+    pinch.attach(_controller);
+    _updatePinch();
+  }
+
+  void _pagePointerMoved(PointerMoveEvent event) {
+    if (_pagePointers.containsKey(event.pointer)) {
+      _pagePointers[event.pointer] = event.localPosition;
+      final swipe = _caughtSwipe;
+
+      if (swipe != null) {
+        swipe.velocity.addPosition(event.timeStamp, event.position);
+        swipe.dx += event.delta.dx;
+        swipe.position = event.position;
+        _continueSwipe(swipe);
+
+        // A short fling can still be closer to its source. Preserve its
+        // destination through first-finger jitter while a pinch forms.
+        if (_edgeTurn == null ||
+            (event.position.dx - _pagePointerStart!.position.dx).abs() >=
+                kTouchSlop) {
+          _landingSpread = _pagesController?.page?.round();
+        }
+      } else {
+        _updatePinch();
+      }
+    }
+  }
+
+  void _updatePinch() {
+    final pinch = _incomingPinch;
+
+    if (pinch == null || _pagePointers.length != 2 || !isReady) {
+      return;
+    }
+
+    pinch.update(
+      _controller,
+      _pagePointers.values.first,
+      _pagePointers.values.last,
+    );
   }
 
   void _pagePointerEnded(PointerEvent event) {
     _pagePointers.remove(event.pointer);
-    if (_pagePointers.isEmpty && _multiTouch) {
-      _multiTouch = false;
-      notifyListeners();
+    _incomingPinch = null;
+
+    if (_pagePointers.isEmpty) {
+      _landingSpread = null;
+      final swipe = _caughtSwipe;
+
+      if (swipe != null) {
+        swipe.release = event is PointerCancelEvent
+            ? Velocity.zero
+            : swipe.velocity.getVelocity();
+        _continueSwipe(swipe);
+      }
+
+      if (_multiTouch) {
+        _multiTouch = false;
+        notifyListeners();
+      }
+
+      // A held page cannot commit until its last pointer has lifted.
+      scheduleMicrotask(_settlePage);
     }
-    // A mouse press can outlast the ballistic turn. ScrollEnd then runs while
-    // the pointer is down, so release must retry committing the visible page.
-    if (_pagePointers.isEmpty) scheduleMicrotask(_settlePage);
+  }
+
+  // Consume the distance to the page boundary first, then pan the document.
+  // Any movement beyond its far edge starts another turn in the same stroke.
+  void _continueSwipe(_CaughtPdfSwipe swipe) {
+    final pages = _pagesController;
+
+    if (swipe.activating) {
+      return;
+    }
+
+    if (pages == null || !pages.hasClients || !isReady) {
+      _caughtSwipe = null;
+      _pageDrag?.cancel();
+      return;
+    }
+
+    while (swipe.dx.abs() > .001) {
+      final turn = _edgeTurn;
+
+      if (turn == null) {
+        final visible = _controller.visibleRect;
+        final forward = swipe.dx < 0;
+        final room = forward
+            ? _spread.right - visible.right
+            : visible.left - _spread.left;
+        final pan = min(swipe.dx.abs(), max(0.0, room * zoom)) * swipe.dx.sign;
+
+        if (pan != 0) {
+          final center = visible.center - Offset(pan / zoom, 0);
+          final matrix = _controller.calcMatrixFor(center, zoom: zoom);
+          unawaited(_controller.goTo(matrix, duration: Duration.zero));
+          swipe.dx -= pan;
+        }
+
+        if (swipe.dx.abs() < .5 ||
+            !_beginEdgeTurn(pages, forward, swipe.position)) {
+          swipe.dx = 0;
+          break;
+        }
+
+        continue;
+      }
+
+      final entering = (swipe.dx < 0) == turn.forward;
+      final target = entering ? turn.targetPage ~/ _spreadStep : _spreadIndex;
+      final distance =
+          (pages.page! - target) * pages.position.viewportDimension;
+
+      if (swipe.dx.abs() < distance.abs()) {
+        _dragPageBy(swipe.position, swipe.dx);
+        swipe.dx = 0;
+        break;
+      }
+
+      swipe.dx -= distance;
+
+      if (entering) {
+        // Keep samples arriving while the target viewer is becoming active.
+        swipe.activating = true;
+        unawaited(_activateDuringSwipe(swipe, turn));
+        return;
+      }
+
+      _edgeTurn = null;
+      pages.jumpToPage(_spreadIndex);
+    }
+
+    final release = swipe.release;
+
+    if (release != null) {
+      _caughtSwipe = null;
+      _endPageDrag(ScaleEndDetails(velocity: release));
+    }
+  }
+
+  Future<void> _activateDuringSwipe(
+    _CaughtPdfSwipe swipe,
+    _PdfEdgeTurn turn,
+  ) async {
+    await _showPage(turn.targetPage, 0, turn: turn);
+
+    if (_disposed || _caughtSwipe != swipe) {
+      return;
+    }
+
+    if (_pageIndex != turn.targetPage) {
+      _caughtSwipe = null;
+      return;
+    }
+
+    swipe.activating = false;
+    _continueSwipe(swipe);
   }
 
   void _startPageDrag(ScaleStartDetails details) {
+    if (_caughtSwipe != null) {
+      return;
+    }
+
     _lastPageDragDelta = 0;
     final start = _pagePointerStart;
     final mouse =
         details.pointerCount == 1 && start?.kind == PointerDeviceKind.mouse;
     _mousePanX = null;
     final pages = _pagesController;
-    if (!_pageSwipeEnabled ||
+    if (_multiTouch ||
+        !_pageSwipeEnabled ||
         pages == null ||
         !pages.hasClients ||
         details.pointerCount != 1) {
@@ -1186,25 +1462,144 @@ final class _PdfrxFacade extends PdfReaderTools
     // Keep the zoomed document still inside its moving page slot.
     _mousePanX = mouse ? _controller.visibleRect.center.dx : null;
     if (!_atFit) {
-      if (!mouse) return;
+      if (!mouse) {
+        if (start?.kind == PointerDeviceKind.touch && isReady) {
+          _zoomedTouch = _PdfTouchPan(
+            details.focalPoint,
+            _controller.visibleRect.center.dx,
+          );
+        }
+
+        return;
+      }
+
       final delta = details.focalPoint - start!.position;
       if (delta.dx.abs() <= delta.dy.abs()) return;
     }
     if (!_pagingEnabled) {
-      if (mouse) _instantMouseDrag = details.focalPoint - start!.position;
+      if (mouse) _instantPageDrag = details.focalPoint - start!.position;
       return;
     }
+    _beginPageDrag(pages, details.focalPoint);
+  }
+
+  void _beginPageDrag(PageController pages, Offset position) {
     _pageDrag = pages.position.drag(
-      DragStartDetails(globalPosition: details.focalPoint),
+      DragStartDetails(globalPosition: position),
       () => _pageDrag = null,
     );
   }
 
+  bool _beginEdgeTurn(PageController pages, bool forward, Offset position) {
+    final visible = _controller.visibleRect;
+    final target = _spreadIndex + (forward ? 1 : -1);
+    final room = forward
+        ? _spread.right - visible.right
+        : visible.left - _spread.left;
+
+    if (target < 0 || target * _spreadStep >= pageCount || room * zoom > .5) {
+      return false;
+    }
+
+    final turn = _PdfEdgeTurn(
+      targetPage: target * _spreadStep,
+      forward: forward,
+      sourceCenter: visible.center,
+      top: visible.top - _spread.top,
+      zoom: zoom,
+    );
+
+    _edgeTurn = turn;
+
+    if (_pagingEnabled) {
+      final incoming = _spreads[target];
+
+      if (incoming != null && incoming.ready.isCompleted) {
+        unawaited(
+          _prepareSpread(incoming, turn.targetPage, _controller.viewSize),
+        );
+      }
+
+      _beginPageDrag(pages, position);
+    }
+
+    return true;
+  }
+
+  double? _panToPageEdge(_PdfTouchPan touch, ScaleUpdateDetails details) {
+    final pages = _pagesController;
+
+    if (!_pageSwipeEnabled ||
+        _multiTouch ||
+        _textSelected ||
+        !isReady ||
+        pages == null ||
+        !pages.hasClients ||
+        details.pointerCount != 1 ||
+        details.scale != 1) {
+      _zoomedTouch = null;
+      return null;
+    }
+
+    // pdfrx has already panned the document for this sample. Only the
+    // movement it could not consume at the edge belongs to the pager.
+    final movement = details.focalPoint - touch.origin;
+    final visible = _controller.visibleRect;
+    final pan = (touch.centerX - visible.center.dx) * zoom;
+    final overflow = movement.dx - pan;
+
+    if (touch.turn == 0) {
+      if (overflow.abs() < .5 || movement.dx.abs() <= movement.dy.abs()) {
+        return null;
+      }
+
+      if (!_beginEdgeTurn(pages, overflow < 0, details.focalPoint)) {
+        return null;
+      }
+    } else if (touch.turn * overflow <= 0) {
+      // The finger crossed back onto the original page. Apply the remainder
+      // of this same sample to the document and resume normal panning.
+      _instantPageDrag = null;
+      _edgeTurn = null;
+      _pageDrag?.cancel();
+      _pageDrag = null;
+      pages.jumpToPage(_spreadIndex);
+      touch.turn = 0;
+      final center = visible.center - Offset(overflow / zoom, 0);
+      final matrix = _controller.calcMatrixFor(center, zoom: zoom);
+      unawaited(_controller.goTo(matrix, duration: Duration.zero));
+      return null;
+    }
+
+    final delta = overflow - touch.turn;
+    touch.turn = overflow;
+
+    if (!_pagingEnabled) {
+      _instantPageDrag = Offset(overflow, 0);
+      return null;
+    }
+
+    return delta;
+  }
+
   void _updatePageDrag(ScaleUpdateDetails details) {
-    if (_instantMouseDrag != null) {
-      _instantMouseDrag =
+    if (_caughtSwipe != null) {
+      return;
+    }
+
+    final touch = _zoomedTouch;
+    final delta = touch == null
+        ? details.focalPointDelta.dx
+        : _panToPageEdge(touch, details);
+
+    if (delta == null) {
+      return;
+    }
+
+    if (_instantPageDrag != null) {
+      _instantPageDrag =
           details.pointerCount == 1 && (details.scale - 1).abs() <= .001
-          ? _instantMouseDrag! + details.focalPointDelta
+          ? _instantPageDrag! + details.focalPointDelta
           : null;
     }
     final drag = _pageDrag;
@@ -1215,24 +1610,35 @@ final class _PdfrxFacade extends PdfReaderTools
       _pagesController?.jumpToPage(_pageIndex ~/ _spreadStep);
       return;
     }
-    final delta = details.focalPointDelta.dx;
-    if (delta != 0) _lastPageDragDelta = delta;
-    drag.update(
+    _dragPageBy(details.focalPoint, delta);
+  }
+
+  void _dragPageBy(Offset position, double delta) {
+    if (delta != 0) {
+      _lastPageDragDelta = delta;
+    }
+
+    _pageDrag?.update(
       DragUpdateDetails(
-        globalPosition: details.focalPoint,
-        delta: Offset(details.focalPointDelta.dx, 0),
-        primaryDelta: details.focalPointDelta.dx,
+        globalPosition: position,
+        delta: Offset(delta, 0),
+        primaryDelta: delta,
       ),
     );
   }
 
   void _endPageDrag(ScaleEndDetails details) {
-    final instant = _instantMouseDrag;
-    _instantMouseDrag = null;
+    if (_caughtSwipe != null) {
+      return;
+    }
+
+    final instant = _instantPageDrag;
+    _instantPageDrag = null;
+    _zoomedTouch = null;
     if (instant != null &&
         instant.dx.abs() > 70 &&
         instant.dx.abs() > instant.dy.abs()) {
-      unawaited(_turnSpread(instant.dx < 0 ? 1 : -1));
+      unawaited(_turnSpread(instant.dx < 0 ? 1 : -1, turn: _edgeTurn));
     }
     final drag = _pageDrag;
     _pageDrag = null;
@@ -1240,6 +1646,19 @@ final class _PdfrxFacade extends PdfReaderTools
     // to the final movement. Do not let that fling the page backwards.
     final estimate = details.velocity.pixelsPerSecond.dx;
     final velocity = estimate * _lastPageDragDelta < 0 ? 0.0 : estimate;
+    final pages = _pagesController;
+
+    // A pinch can interrupt a short fling before the first scroll update.
+    // Use the same velocity threshold and direction as PageScrollPhysics.
+    if (drag != null && pages != null && pages.hasClients) {
+      final position = pages.position;
+      final page = pages.page!;
+
+      if (velocity.abs() > position.physics.toleranceFor(position).velocity) {
+        _landingSpread = velocity < 0 ? page.ceil() : page.floor();
+      }
+    }
+
     drag?.end(
       DragEndDetails(
         velocity: Velocity(pixelsPerSecond: Offset(velocity, 0)),
@@ -1262,9 +1681,14 @@ final class _PdfrxFacade extends PdfReaderTools
     // A new touch ends the ballistic activity before its next drag starts.
     // That pause is not a completed turn and must never snap the held page.
     if ((page - page.round()).abs() > .000001) return;
+    _landingSpread = null;
     final target = page.round() * _spreadStep;
-    if (target == (_pageIndex ~/ _spreadStep) * _spreadStep) return;
-    unawaited(showPage(target, 0));
+    if (target == _spreadIndex * _spreadStep) {
+      _edgeTurn = null;
+      return;
+    }
+
+    unawaited(_showPage(target, 0, turn: _edgeTurn));
   }
 
   int _centerPageIndex() {
@@ -1386,6 +1810,99 @@ ReaderHighlightTarget? pdfHighlightAt(
     }
   }
   return null;
+}
+
+// Keep the two adjoining edges at the same height from the first exposed
+// pixel until the destination becomes the active viewer.
+final class _PdfEdgeTurn {
+  const _PdfEdgeTurn({
+    required this.targetPage,
+    required this.forward,
+    required this.sourceCenter,
+    required this.top,
+    required this.zoom,
+  });
+
+  final int targetPage;
+  final bool forward;
+  final Offset sourceCenter;
+  final double top;
+  final double zoom;
+
+  Future<void> position(PdfViewerController controller, Rect bounds) async {
+    final halfWidth = controller.viewSize.width / (2 * zoom);
+    final halfHeight = controller.viewSize.height / (2 * zoom);
+    final center = Offset(
+      forward ? bounds.left + halfWidth : bounds.right - halfWidth,
+      bounds.top + top + halfHeight,
+    );
+    final matrix = controller.calcMatrixFor(center, zoom: zoom);
+
+    if (controller.value != matrix) {
+      await controller.goTo(matrix, duration: Duration.zero);
+    }
+  }
+}
+
+final class _CaughtPdfSwipe {
+  _CaughtPdfSwipe(PointerDownEvent event)
+    : position = event.position,
+      velocity = VelocityTracker.withKind(event.kind)
+        ..addPosition(event.timeStamp, event.position);
+
+  final VelocityTracker velocity;
+  Offset position;
+  double dx = 0;
+  bool activating = false;
+  Velocity? release;
+}
+
+final class _PdfTouchPan {
+  _PdfTouchPan(this.origin, this.centerX);
+
+  final Offset origin;
+  final double centerX;
+  double turn = 0;
+}
+
+final class _IncomingPinch {
+  _IncomingPinch(Offset first, Offset second)
+    : _distance = (first - second).distance,
+      _center = (first + second) / 2;
+
+  final double _distance;
+  final Offset _center;
+  PdfViewerController? _viewer;
+  late final double _zoom;
+  late final Offset _anchor;
+
+  void attach(PdfViewerController controller) {
+    _viewer = controller;
+    _zoom = controller.currentZoom;
+    final center = controller.viewSize.center(Offset.zero);
+    _anchor = controller.visibleRect.center + (_center - center) / _zoom;
+  }
+
+  void update(PdfViewerController controller, Offset first, Offset second) {
+    if (controller != _viewer || _distance == 0) {
+      return;
+    }
+
+    final scale = (_zoom * (first - second).distance / _distance).clamp(
+      .1,
+      8.0,
+    );
+
+    final focal =
+        (first + second) / 2 - controller.viewSize.center(Offset.zero);
+
+    final matrix = controller.calcMatrixFor(
+      _anchor - focal / scale,
+      zoom: scale,
+    );
+
+    unawaited(controller.goTo(matrix, duration: Duration.zero));
+  }
 }
 
 final class _PdfSpread {
@@ -1530,7 +2047,8 @@ PdfViewerParams buildPdfViewerParams(
   ValueChanged<PdfLink>? onLink,
   PdfViewerOverlaysBuilder? viewerOverlayBuilder,
   PdfViewerGeneralTapHandler? onGeneralTap,
-  double? Function()? panX,
+  bool touchSelection = false,
+  Offset Function(Offset center)? panCenter,
   GestureScaleStartCallback? onInteractionStart,
   GestureScaleUpdateCallback? onInteractionUpdate,
   GestureScaleEndCallback? onInteractionEnd,
@@ -1612,6 +2130,9 @@ PdfViewerParams buildPdfViewerParams(
       },
     ],
     textSelectionParams: PdfTextSelectionParams(
+      // Each spread has its own viewer. Carry touch selection across turns
+      // so a first swipe over text pans instead of starting mouse selection.
+      enableSelectionHandles: touchSelection ? true : null,
       buildSelectionHandle: handles.build,
       calcSelectionHandleOffset: handles.offset,
       onTextSelectionChange: onTextSelectionChange,
@@ -1658,6 +2179,7 @@ PdfViewerParams buildPdfViewerParams(
             );
             final zoom = matrix.zoom.clamp(.1, 8.0).toDouble();
             final visible = matrix.calcVisibleRect(viewSize);
+            final center = panCenter?.call(visible.center) ?? visible.center;
             double clampCenter(
               double center,
               double minEdge,
@@ -1669,13 +2191,13 @@ PdfViewerParams buildPdfViewerParams(
             return controller.calcMatrixFor(
               Offset(
                 clampCenter(
-                  panX?.call() ?? visible.center.dx,
+                  center.dx,
                   rect.left,
                   rect.right,
                   viewSize.width / (2 * zoom),
                 ),
                 clampCenter(
-                  visible.center.dy,
+                  center.dy,
                   rect.top,
                   rect.bottom,
                   viewSize.height / (2 * zoom),
