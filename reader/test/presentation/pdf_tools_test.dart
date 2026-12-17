@@ -438,8 +438,282 @@ void main() {
     );
   }
 
+  for (final (animated, facing) in [
+    (true, false),
+    (true, true),
+    (false, true),
+  ]) {
+    testWidgets(
+      'zoomed PDF touch pans into a page turn, animated $animated, facing $facing',
+      (tester) async {
+        final facade = await tester.runAsync(() async {
+          await initializePdfiumForTest();
+          return createPdfrxFacade(
+            await _document(pageCount: 4),
+            sourceName: 'touch-edge-$animated',
+          );
+        });
+
+        final tools = facade! as PdfReaderTools;
+        addTearDown(tools.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: facade.buildViewport(
+              PdfViewportConfiguration(
+                pageIndex: 0,
+                facingPages: facing,
+                backgroundColor: Colors.white,
+                brightness: Brightness.light,
+                layoutMode: ReaderLayoutMode.paginated,
+                pageTurnAnimation: animated,
+                onPageChanged: (_) {},
+              ),
+            ),
+          ),
+        );
+
+        await _ready(tester, tools);
+        await tester.pumpAndSettle();
+        final viewport = find.byType(PageView);
+        final pages = tester.widget<PageView>(viewport).controller!;
+        final width = tester.getSize(viewport).width;
+        final center = tester.getCenter(viewport);
+        final step = facing ? 2 : 1;
+
+        PdfViewerController viewer(int page) => tester
+            .widgetList<PdfViewer>(find.byType(PdfViewer))
+            .firstWhere((view) => view.initialPageNumber == page)
+            .controller!;
+
+        await tools.fitWidth();
+        await tester.pumpAndSettle();
+        await tools.setZoom(tools.zoom * 1.4);
+        await tester.pumpAndSettle();
+        final initialZoom = tools.zoom;
+        await tools.scrollVertically(40);
+        await tester.pumpAndSettle();
+
+        for (final direction in [1, -1]) {
+          final current = viewer(tools.pageNumber);
+          final spread = pdfSpreadRect(
+            current.layout,
+            tools.pageNumber - 1,
+            facing,
+          );
+          final origin = pages.page!;
+          final right = direction > 0;
+          final target = right ? step + 1 : 1;
+          final top = current.visibleRect.top - spread.top;
+
+          void checkIncoming() {
+            final incoming = viewer(target);
+            final bounds = pdfSpreadRect(incoming.layout, target - 1, facing);
+            final visible = incoming.visibleRect;
+
+            expect(
+              right ? visible.left : visible.right,
+              closeTo(right ? bounds.left : bounds.right, .01),
+              reason: 'The incoming spread must start at its adjoining edge',
+            );
+            expect(visible.top - bounds.top, closeTo(top, .01));
+            expect(incoming.currentZoom, closeTo(initialZoom, .001));
+          }
+
+          final room =
+              (right
+                  ? spread.right - current.visibleRect.right
+                  : current.visibleRect.left - spread.left) *
+              initialZoom;
+
+          // Start the return swipe on the new page's centered text.
+          final text = current.layout.pageLayouts[tools.pageNumber - 1].center;
+          final drag = await tester.startGesture(
+            right
+                ? center + Offset(width * .4, 0)
+                : center + (text - current.visibleRect.center) * initialZoom,
+          );
+
+          Future<void> move(double fraction) async {
+            await drag.moveBy(Offset(-direction * width * fraction, 0));
+            await tester.pump(const Duration(milliseconds: 32));
+          }
+
+          await move(.08);
+          if (room > .01) {
+            await move(room / width / 2);
+            expect(
+              pages.page,
+              closeTo(origin, .001),
+              reason: 'Pan inside the page',
+            );
+            await move(room / width / 2);
+          }
+
+          await move(.2);
+          expect(
+            right ? current.visibleRect.right : current.visibleRect.left,
+            closeTo(right ? spread.right : spread.left, .01),
+          );
+          expect(
+            pages.page,
+            closeTo(origin + (animated ? direction * .2 : 0), .02),
+          );
+
+          // Reversing past the seam should pan back into the same page.
+          await move(-.25);
+          expect(pages.page, closeTo(origin, .001));
+          expect(
+            right ? current.visibleRect.right : current.visibleRect.left,
+            closeTo(
+              (right ? spread.right : spread.left) -
+                  direction * width * .05 / initialZoom,
+              .1,
+            ),
+          );
+          await move(.25);
+          await tester.pump();
+
+          if (animated) {
+            checkIncoming();
+          }
+
+          await drag.moveBy(const Offset(0, -55));
+          await tester.pump(const Duration(milliseconds: 32));
+          expect(current.visibleRect.top - spread.top, closeTo(top, .01));
+          await move(.4);
+
+          if (animated) {
+            checkIncoming();
+          }
+
+          await drag.up();
+          await tester.pumpAndSettle();
+          await _ready(tester, tools);
+          expect(tools.pageNumber, target);
+          checkIncoming();
+          expect(tools.zoom, closeTo(initialZoom, .001));
+        }
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  for (final (direction, delay, shortFling) in [
+    (1, 60, false),
+    (-1, 0, false),
+    (1, 16, true),
+    (1, 0, true),
+  ]) {
+    testWidgets(
+      'a pinch catches and zooms the incoming PDF page, direction $direction, short fling $shortFling, delay $delay',
+      (tester) async {
+        final facade = await tester.runAsync(() async {
+          await initializePdfiumForTest();
+          return createPdfrxFacade(
+            await _document(),
+            sourceName: 'pinch-turn-$direction',
+          );
+        });
+
+        final tools = facade! as PdfReaderTools;
+        addTearDown(tools.dispose);
+        final startPage = direction > 0 ? 0 : 2;
+        await facade.showPage(startPage, 0);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: facade.buildViewport(
+              PdfViewportConfiguration(
+                pageIndex: startPage,
+                facingPages: false,
+                backgroundColor: Colors.white,
+                brightness: Brightness.light,
+                layoutMode: ReaderLayoutMode.paginated,
+                onPageChanged: (_) {},
+              ),
+            ),
+          ),
+        );
+
+        await _ready(tester, tools);
+        await tester.pumpAndSettle();
+        final pages = tester
+            .widget<PageView>(find.byType(PageView))
+            .controller!;
+
+        if (shortFling) {
+          await tools.fitWidth();
+          await tester.pumpAndSettle();
+        }
+
+        final zoom = tools.zoom;
+        const center = Offset(400, 300);
+        final turn = await tester.startGesture(center);
+        await turn.moveBy(Offset(-30.0 * direction, 0));
+        await tester.pump();
+
+        if (shortFling) {
+          for (var sample = 1; sample <= 4; sample++) {
+            await turn.moveBy(
+              const Offset(-40, 0),
+              timeStamp: Duration(milliseconds: sample * 16),
+            );
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+
+          await turn.up(timeStamp: const Duration(milliseconds: 65));
+        } else {
+          await turn.moveBy(Offset(-480.0 * direction, 0));
+          await tester.pump(const Duration(milliseconds: 80));
+          await turn.up();
+        }
+
+        await tester.pump();
+
+        if (delay > 0) {
+          await tester.pump(Duration(milliseconds: delay));
+        }
+
+        expect(pages.position.isScrollingNotifier.value, isTrue);
+        if (shortFling && delay == 0) {
+          expect(pages.page, closeTo(.2, .001));
+        } else if (shortFling) {
+          expect(pages.page, inExclusiveRange(.2, .5));
+        } else {
+          expect((pages.page! - 1).abs(), inExclusiveRange(0, .5));
+        }
+
+        final left = await tester.startGesture(center - const Offset(50, 0));
+
+        if (shortFling) {
+          await left.moveBy(const Offset(1, 3));
+        }
+
+        final right = await tester.startGesture(center + const Offset(50, 0));
+        await tester.pump();
+        expect(pages.page, closeTo(1, .001));
+
+        for (final radius in [65.0, 80.0, 100.0]) {
+          await left.moveTo(center - Offset(radius, 0));
+          await right.moveTo(center + Offset(radius, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+
+        expect(tools.zoom, greaterThan(zoom * 1.2));
+        await left.up();
+        await right.up();
+        await tester.pumpAndSettle();
+        expect(tools.pageNumber, 2);
+        expect(tools.zoom, greaterThan(zoom * 1.2));
+        expect(pages.page, closeTo(1, .001));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   for (final (kind, zoomed) in [
     (PointerDeviceKind.touch, false),
+    (PointerDeviceKind.touch, true),
     (PointerDeviceKind.mouse, false),
     (PointerDeviceKind.mouse, true),
   ]) {
@@ -475,7 +749,14 @@ void main() {
           );
           await _ready(tester, tools);
           await tester.pumpAndSettle();
-          if (zoomed) {
+          final zoomedTouch = zoomed && kind == PointerDeviceKind.touch;
+
+          if (zoomedTouch) {
+            await tools.fitWidth();
+            await tester.pumpAndSettle();
+            await tools.setZoom(tools.zoom * 1.1);
+            await tester.pumpAndSettle();
+          } else if (zoomed) {
             await tools.setZoom(tools.zoom * 3);
             await tester.pumpAndSettle();
           }
@@ -508,7 +789,7 @@ void main() {
             0,
             reason: 'Speculative viewers must not initialize during a swipe',
           );
-          if (zoomed) {
+          if (zoomed && !zoomedTouch) {
             expect(
               original.visibleRect.center.dx,
               closeTo(originalCenter.dx, .01),
@@ -528,7 +809,17 @@ void main() {
             closeTo(beforeCatch, 1),
             reason: 'Touching a moving page must not snap it to an endpoint',
           );
-          await second.moveBy(Offset(-30.0 * direction, 0));
+          if (zoomedTouch) {
+            await second.moveBy(Offset(30.0 * direction, 0));
+            await tester.pump();
+            expect(
+              pages.position.pixels,
+              closeTo(beforeCatch - 30 * direction, 1),
+            );
+          } else {
+            await second.moveBy(Offset(-30.0 * direction, 0));
+          }
+
           await tester.pump();
           final beforeDrag = pages.position.pixels;
           await second.moveBy(Offset(-120.0 * direction, 0));
@@ -537,6 +828,29 @@ void main() {
             pages.position.pixels,
             closeTo(beforeDrag + 120 * direction, 1),
           );
+          if (zoomedTouch) {
+            // Complete the interrupted turn, then pan halfway across the
+            // extra 10% of page width without lifting the finger.
+            final remaining = (initialPage + direction - pages.page!).abs();
+            await second.moveBy(
+              Offset(-width * (remaining + .05) * direction, 0),
+            );
+            await tester.pump();
+            await tester.pump();
+            expect(tools.pageNumber, initialPage + direction + 1);
+            final incoming = tester
+                .widgetList<PdfViewer>(find.byType(PdfViewer))
+                .firstWhere(
+                  (view) => view.initialPageNumber == tools.pageNumber,
+                )
+                .controller!;
+            final bounds = incoming.layout.pageLayouts[tools.pageNumber - 1];
+            expect(
+              incoming.visibleRect.center.dx,
+              closeTo(bounds.center.dx, .01),
+            );
+          }
+
           await second.moveBy(Offset(-width * .82 * direction, 0));
           await tester.pump(const Duration(milliseconds: 80));
           await second.up();
@@ -546,7 +860,10 @@ void main() {
           expect(tools.canReturn, isTrue);
           await _navigate(tester, tools.returnToPrevious());
           await tester.pumpAndSettle();
-          expect(tools.pageNumber, initialPage + 1);
+          expect(
+            tools.pageNumber,
+            initialPage + 1 + (zoomedTouch ? direction : 0),
+          );
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
         },

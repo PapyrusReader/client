@@ -1,8 +1,4 @@
-- Save and reuse filtered views of your books.
-- Preview reading settings for books, documents and comics.
-- Turn EPUB pages more smoothly across chapters.
-- Look up words offline in English, French and Polish.
-- Open saved passages even when a book needs downloading.
-- Reset reading statistics without losing your place.
-- Free up storage by clearing downloaded books and covers.
-- See what’s new before updating Papyrus.
+- EPUB pages follow your finger more quickly and reliably, even during rapid swipes.
+- The last line of text stays fully visible on more EPUB pages.
+- Swipe between zoomed PDF pages without losing alignment or waiting for the previous turn to finish.
+- Pinch to zoom during a PDF page turn without jumping back to the previous page.

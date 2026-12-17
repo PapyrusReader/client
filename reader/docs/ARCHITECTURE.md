@@ -25,7 +25,9 @@ remote resource requests. Cache limits bound retained chapters, not total archiv
 or renderer memory.
 
 Flutter measures semantic runs using the actual viewport, typography and text
-scale. Layout yields in batches and prepares nearby pages without replacing the
+scale. When a paragraph spans pages, the paginator measures each fragment
+independently and moves the cut back if the rendered text exceeds the page.
+Layout yields in batches and prepares nearby pages without replacing the
 committed viewport. Foreground navigation and prefetch share pending work. A
 failed or stale preparation cannot overwrite the visible page or saved locator.
 Geometry changes invalidate layout and page totals; appearance-only changes do not.
@@ -35,13 +37,20 @@ While idle it prepares text layout and warms images for five spreads ahead
 and three behind. Near chapter boundaries, it retains the last spread of the
 previous chapter and the first spread of the next chapter as they become ready.
 The pager can mount each one as soon as the reader reaches that boundary.
-Each spread keeps its rich text and images as it moves between slots. Only the
-committed spread participates in selection and accessibility traversal. Touch,
-mouse and navigation commands share the same turn queue. When the destination
-is still loading, the source stays readable and a reverse swipe cancels the turn.
-On settlement the engine promotes the prepared chapter and publishes the new
-position together. A seek or geometry change invalidates pending turns. Counting
-and speculative measurement yield while pages are moving.
+One Flutter `Flow` translates the retained spreads during paint. Only the
+committed spread participates in selection and accessibility traversal.
+
+Touch, mouse and navigation commands share the same turn queue. The pager
+follows horizontal touch movement from the initial contact and uses the
+stroke's distance, duration and reversal to decide whether to turn. A second
+swipe can bring the previous destination fully into view. At that edge the
+pager commits the previous turn and carries any extra movement to the next spread.
+
+If a destination is still loading, the source stays readable. The requested
+spread can finish preparation during a drag and appear at the current finger
+position. A reverse swipe can cancel a pending turn. A seek or geometry change
+invalidates pending turns. Counting and speculative measurement yield while
+pages are moving.
 
 Reading coverage is published only for committed viewports. EPUB page keys contain
 the spine index, page start and chapter content length. The end offset is excluded
@@ -94,8 +103,19 @@ screen, up to the renderer's one-pass limit. Holding an in-flight turn does not
 commit or snap its location. Horizontal mouse drags turn pages at custom zoom,
 while vertical drags pan and text drags select. During a mouse turn the PDF keeps
 its horizontal position inside the moving spread; the viewer does not also pan.
-Zoomed touch gestures retain document panning and pinch zoom. With animation disabled
-or reduced motion enabled, mouse turns commit instantly on release.
+At custom zoom, a horizontal touch drag pans across the spread. Motion past
+its left or right edge moves the neighboring spread into view from its
+adjoining edge. During the turn, the pager holds both views at the same
+zoom and vertical offset within their page bounds. The destination keeps
+this position when the turn completes. A new touch on either visible spread
+holds the turn under the finger. Continuing the swipe uses the remaining
+distance to finish the turn, then pans across the destination and can begin
+the next turn. Reversing past the edge resumes panning in the original
+spread. A pinch during a settling turn completes the turn and zooms the
+destination around the fingers.
+The pager handles that pinch because the incoming viewer missed the initial
+touches. With animation disabled or reduced motion enabled, turns commit
+instantly on release.
 
 The host persists the synchronized locator separately from `PdfViewState`, which
 is device-local view configuration. `ReaderDocument.initialPdfView` and

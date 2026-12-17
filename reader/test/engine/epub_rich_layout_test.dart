@@ -119,6 +119,54 @@ void main() {
     }
   });
 
+  test('split hard breaks fit the page at the rendered line height', () async {
+    final content = collectEpubContent(
+      '<p>Before</p><p>${List.filled(18, 'Glyphs').join('<br/>')}</p>',
+    );
+
+    final blocks = EpubContentBlocks(content['blocks'] as List);
+    const size = Size(280, 150);
+    const preferences = ReaderPreferences();
+    final pages = await layoutEpubChapter(
+      blocks,
+      contentSize: size,
+      preferences: preferences,
+      textScaler: TextScaler.noScaling,
+      direction: TextDirection.ltr,
+      cancelled: () => false,
+    );
+
+    final rendered = StringBuffer();
+
+    for (final page in pages) {
+      var used = 0.0;
+
+      for (final fragment in page.fragments) {
+        final span = fragment.block.span(
+          preferences,
+          start: fragment.start,
+          end: fragment.end,
+        );
+
+        final painter = TextPainter(
+          text: span,
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: size.width);
+
+        used += painter.height + fragment.spacing(preferences);
+        rendered.write(span.toPlainText());
+        painter.dispose();
+      }
+
+      expect(used, lessThanOrEqualTo(size.height));
+    }
+
+    expect(
+      rendered.toString(),
+      blocks.map((block) => block.span(preferences).toPlainText()).join(),
+    );
+  });
+
   test(
     'long rich paragraphs preserve every character across page boundaries',
     () async {
