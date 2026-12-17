@@ -97,6 +97,7 @@ void main() {
     expect(repository.patches, isEmpty);
     expect(repository.records.values.any((item) => item.kind == 'completion'), isFalse);
     final continued = PdfReaderLocator(pageIndex: 2, pageOffset: 0, totalProgression: .2);
+    session.confirmNavigation();
     session.updateLocator(continued);
     session.onActivity(
       ReaderActivityEvent(

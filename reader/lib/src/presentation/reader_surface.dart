@@ -12,6 +12,8 @@ final class ReaderSurface extends StatefulWidget {
     required this.enabled,
     required this.onToggle,
     required this.onTurn,
+    this.confirmNavigation,
+    this.guardedScroll,
     required this.child,
     this.onSelectionStarted,
     this.onAnnotate,
@@ -27,6 +29,8 @@ final class ReaderSurface extends StatefulWidget {
   final bool enabled;
   final VoidCallback onToggle;
   final ValueChanged<int> onTurn;
+  final Future<bool> Function()? confirmNavigation;
+  final ValueChanged<Future<void> Function()>? guardedScroll;
   final Widget child;
   final VoidCallback? onSelectionStarted;
   final ValueChanged<ReaderSelection>? onAnnotate;
@@ -62,6 +66,8 @@ final class _ReaderSurfaceState extends State<ReaderSurface> {
   @override
   Widget build(BuildContext context) => ReaderInteractionScope(
     onTurn: widget.onTurn,
+    confirmNavigation: widget.confirmNavigation,
+    guardedScroll: widget.guardedScroll,
     onAnnotate: widget.onAnnotate,
     onDefine: widget.onDefine,
     onTranslate: widget.onTranslate,

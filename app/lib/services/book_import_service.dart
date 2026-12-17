@@ -347,11 +347,9 @@ class BookImportService {
     final worker = _getWorker();
     _pending['storeFile:$bookId'] = completer;
 
-    final actualBytes = bytes.offsetInBytes == 0 && bytes.lengthInBytes == bytes.buffer.lengthInBytes
-        ? bytes
-        : Uint8List.fromList(bytes);
-
-    final jsBuffer = actualBytes.buffer.toJS;
+    // The reader opens the downloaded bytes immediately after caching them.
+    // Only transfer ownership of a copy to the worker.
+    final jsBuffer = Uint8List.fromList(bytes).buffer.toJS;
     final message = JSObject();
     message['type'] = 'storeFile'.toJS;
     message['format'] = normalizedExtension.toJS;

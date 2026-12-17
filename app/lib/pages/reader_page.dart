@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:papyrus/themes/app_accessibility.dart';
+import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/app_page_bar.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
@@ -17,6 +18,7 @@ import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/media/media_cache_service.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/providers/auth_provider.dart';
+import 'package:papyrus/providers/book_storage_status_controller.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/reader/reader_book_adapter.dart';
 import 'package:papyrus/reader/reading_defaults.dart';
@@ -59,6 +61,7 @@ class _ReaderPageState extends State<ReaderPage> {
   ReadingActivityTracker? _tracker;
   DataStore? _trackingStore;
   bool _closing = false;
+  bool _confirmingNavigation = false;
   bool _foreground = true;
   String? _trackingError;
   late final AppLifecycleListener _lifecycle;
@@ -174,6 +177,7 @@ class _ReaderPageState extends State<ReaderPage> {
         return;
       }
 
+      context.read<BookStorageStatusController?>()?.markAvailable(book.id);
       ReadingActivityTracker? tracker;
 
       if (trackingRepository != null) {
@@ -400,7 +404,7 @@ class _ReaderPageState extends State<ReaderPage> {
             tableOfContents: (context, panel) => ReaderLibraryPanel(
               library: _library!,
               panel: panel,
-              onLocationVisit: _session!.beginLocationVisit,
+              onLocationVisit: () => setState(_session!.beginLocationVisit),
             ),
             toolbarActions: (context, state) => [
               ReaderBookmarkButton(
@@ -425,6 +429,7 @@ class _ReaderPageState extends State<ReaderPage> {
             compactPanelRoute: (_, panel) =>
                 buildReaderPanelRoute(context, panel, bookTitle: book.title, showTitle: false),
           ),
+          confirmNavigation: _session!.needsConfirmation ? _confirmNavigation : null,
           onLocatorChanged: _session!.updateLocator,
           onActivity: _session!.onActivity,
           onPreferencesChanged: (updated) {
@@ -450,6 +455,42 @@ class _ReaderPageState extends State<ReaderPage> {
       },
       child: readerPage,
     );
+  }
+
+  Future<bool> _confirmNavigation() async {
+    if (_confirmingNavigation || _closing || !_library!.isCurrent) {
+      return false;
+    }
+
+    if (!_session!.needsConfirmation) {
+      return true;
+    }
+
+    _confirmingNavigation = true;
+
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        animationStyle: AppMotion.animationStyle(context),
+        builder: (context) => AlertDialog(
+          title: const Text('Update reading position?'),
+          content: const Text('Continuing from here will replace your saved reading position.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Continue reading')),
+          ],
+        ),
+      );
+
+      if (!mounted || confirmed != true || _closing || !_library!.isCurrent) {
+        return false;
+      }
+
+      setState(_session!.confirmNavigation);
+      return true;
+    } finally {
+      _confirmingNavigation = false;
+    }
   }
 
   Future<void> _prepareDictionary() async {

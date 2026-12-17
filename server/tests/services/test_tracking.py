@@ -352,9 +352,19 @@ async def test_completion_target_is_bounded_by_distinct_selected_books(test_sess
         assert await session.get(SyncReadingGoal, goal.id) is None
 
 
-async def test_offline_resets_advance_only_the_owner_and_clip_late_sessions(test_session_maker):
+async def test_offline_resets_advance_only_the_owner_and_clip_late_sessions(test_session_maker, monkeypatch):
+    """Keep the reset and its remaining four minutes within the same recurring goal day."""
+    evaluation_time = datetime(2026, 1, 1, 12, tzinfo=UTC)
+
+    class GoalTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return evaluation_time.astimezone(tz)
+
+    monkeypatch.setattr(goals, "datetime", GoalTime)
+
     async with test_session_maker() as session:
-        owner, _, goal, activity = await setup(session)
+        owner, _, goal, activity = await setup(session, now=evaluation_time - timedelta(minutes=30))
         cutoff = activity.start_time + timedelta(minutes=6)
         latest = StatisticsReset(id=owner, reset_at=cutoff)
         earlier = StatisticsReset(id=owner, reset_at=activity.start_time)

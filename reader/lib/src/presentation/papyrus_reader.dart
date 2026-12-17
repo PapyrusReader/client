@@ -41,6 +41,7 @@ final class PapyrusReader extends StatefulWidget {
     this.controller,
     this.registry,
     this.onActivity,
+    this.confirmNavigation,
     this.onLocatorChanged,
     this.onPreferencesChanged,
     this.onBack,
@@ -67,6 +68,10 @@ final class PapyrusReader extends StatefulWidget {
   final ReaderController? controller;
   final ReaderEngineRegistry? registry;
   final ValueChanged<ReaderActivityEvent>? onActivity;
+
+  /// When present, ask before leaving the current passage. Loading, reflow
+  /// and explicit saved-location visits do not require confirmation.
+  final Future<bool> Function()? confirmNavigation;
   final ReaderLocatorChanged? onLocatorChanged;
   final ReaderPreferencesChanged? onPreferencesChanged;
   final VoidCallback? onBack;
@@ -238,9 +243,13 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
 
   void _scrollPdf(double distance) {
     if (_panel != _ReaderPanel.none || _compactPanelRoute != null) return;
-    _enqueueCommand((controller) async {
-      await controller.pdfTools?.scrollVertically(distance);
-    }, context: 'while scrolling the PDF');
+    _enqueueCommand(
+      (controller) async {
+        await controller.pdfTools?.scrollVertically(distance);
+      },
+      context: 'while scrolling the PDF',
+      navigation: _controller.preferences.layoutMode == ReaderLayoutMode.scroll,
+    );
   }
 
   Map<ShortcutActivator, VoidCallback> get _keyBindings => {
@@ -1002,6 +1011,8 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
         highlights: widget.highlights,
         onToggle: _toggleControls,
         onTurn: (direction) => direction > 0 ? _goNext() : _goPrevious(),
+        confirmNavigation: widget.confirmNavigation,
+        guardedScroll: widget.confirmNavigation == null ? null : _guardScroll,
         child: Theme(
           data: buildReaderMaterialTheme(
             Theme.of(context),
@@ -1278,6 +1289,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
           _enqueueCommand(
             (controller) => controller.goTo(locator),
             context: 'while navigating from contents',
+            navigation: true,
           );
         },
       ),
@@ -1298,6 +1310,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
                 _enqueueCommand(
                   (controller) => controller.goTo(locator),
                   context: 'while navigating from the table of contents',
+                  navigation: true,
                 );
               },
             ),
@@ -1320,6 +1333,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
             ),
       _ReaderPanel.search => ReaderPdfSearchPanel(
         tools: _controller.pdfTools!,
+        confirmNavigation: widget.confirmNavigation,
         focusNode: _pdfSearchFocusNode,
         emptyBuilder: widget.builders.searchEmpty,
         close: close,
@@ -1353,6 +1367,11 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
         _activeSeekRevision = revision;
         _pendingSeekRevision = revision;
         try {
+          final confirm = widget.confirmNavigation;
+          if (confirm != null &&
+              (!await confirm() || !mounted || revision != _seekRevision)) {
+            return;
+          }
           await controller.goToProgress(progress);
         } finally {
           if (_activeSeekRevision == revision) _activeSeekRevision = null;
@@ -1371,9 +1390,19 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
     );
   }
 
+  void _guardScroll(Future<void> Function() scroll) {
+    _enqueueCommand(
+      (_) => scroll(),
+      navigation: true,
+      expectedBoundary: true,
+      context: 'while scrolling from a saved passage',
+    );
+  }
+
   void _goPrevious() {
     _enqueueCommand(
       (controller) => controller.goPrevious(),
+      navigation: true,
       expectedBoundary: true,
       context: 'while moving to the previous section',
     );
@@ -1382,6 +1411,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
   void _goNext() {
     _enqueueCommand(
       (controller) => controller.goNext(),
+      navigation: true,
       expectedBoundary: true,
       context: 'while moving to the next section',
     );
@@ -1390,10 +1420,12 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
   void _enqueueCommand(
     Future<void> Function(ReaderController controller) operation, {
     required String context,
+    bool navigation = false,
     bool expectedBoundary = false,
     bool Function()? isCurrent,
   }) {
-    if (!mounted) {
+    if (!mounted ||
+        (navigation && widget.confirmNavigation != null && _isCommandBusy)) {
       return;
     }
 
@@ -1424,6 +1456,14 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
       }
 
       try {
+        final confirm = widget.confirmNavigation;
+        if (navigation && confirm != null) {
+          if (!await confirm() ||
+              !mounted ||
+              generation != _commandGeneration) {
+            return;
+          }
+        }
         await operation(controller);
       } catch (error, stackTrace) {
         if (!mounted ||
@@ -1440,6 +1480,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
         _retryCommand = () => _enqueueCommand(
           operation,
           context: context,
+          navigation: navigation,
           expectedBoundary: expectedBoundary,
           isCurrent: isCurrent,
         );

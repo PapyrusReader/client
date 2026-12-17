@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:papyrus/models/book.dart';
+import 'package:papyrus/models/note.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
 
@@ -74,6 +75,20 @@ final class ReaderBookAdapter {
     }
 
     return locator;
+  }
+
+  static ReaderLocator? noteLocator(Book? book, Note note) {
+    final location = note.location;
+
+    if (location == null || book == null || book.isPhysical) {
+      return null;
+    }
+
+    try {
+      return savedLocator(book, anchor: location.readerLocator, pageNumber: location.pageNumber);
+    } on FormatException {
+      return null;
+    }
   }
 
   static ReaderLocator decodeLocation(Book book, String location) {

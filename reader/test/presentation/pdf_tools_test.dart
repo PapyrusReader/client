@@ -95,6 +95,84 @@ Future<void> _navigate(WidgetTester tester, Future<void> operation) async {
 
 void main() {
   testWidgets(
+    'confirmed scrolling preserves distance on a zoomed final PDF page',
+    (tester) async {
+      final bytes = await tester.runAsync(_document);
+      final facade = await tester.runAsync(() async {
+        await initializePdfiumForTest();
+        return createPdfrxFacade(bytes!, sourceName: 'confirmed-scroll');
+      });
+      final tools = facade! as PdfReaderTools;
+      var requests = 0;
+      var allow = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PapyrusReader(
+            registry: ReaderEngineRegistry([
+              ReaderEngineRegistration(
+                formats: const {ReaderFormat.pdf},
+                factory: () =>
+                    PdfReaderEngine(facadeFactory: (_) async => facade),
+              ),
+            ]),
+            document: ReaderDocument(
+              id: 'confirmed-scroll',
+              format: ReaderFormat.pdf,
+              loadBytes: () async => bytes!,
+            ),
+            initialPreferences: const ReaderPreferences(
+              layoutMode: ReaderLayoutMode.scroll,
+            ),
+            initialLocator: PdfReaderLocator(
+              totalProgression: .8,
+              pageIndex: 2,
+              pageOffset: .15,
+            ),
+            confirmNavigation: () async {
+              requests++;
+              return allow;
+            },
+          ),
+        ),
+      );
+      await _ready(tester, tools);
+      await tester.pumpAndSettle();
+      await tools.setZoom(2);
+      await tester.pumpAndSettle();
+      final viewer = tester
+          .widget<PdfViewer>(find.byType(PdfViewer))
+          .controller!;
+      final start = viewer.visibleRect.top;
+      expect(tools.pageNumber, 3);
+
+      Future<void> wheel() async {
+        await tester.sendEventToBinding(
+          const PointerScrollEvent(
+            position: Offset(400, 300),
+            scrollDelta: Offset(0, 60),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await wheel();
+      expect(requests, 1);
+      expect(viewer.visibleRect.top, closeTo(start, .01));
+      allow = true;
+      await wheel();
+      expect(requests, 2);
+      expect(viewer.visibleRect.top, closeTo(start + 30, .01));
+
+      await tester.dragFrom(const Offset(400, 400), const Offset(0, -100));
+      await tester.pumpAndSettle();
+      expect(requests, 3);
+      expect(viewer.visibleRect.top, closeTo(start + 80, .01));
+      expect(tools.pageNumber, 3);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'PDF wheel turns require deliberate scrolling and preserve zoomed panning',
     (tester) async {
       final bytes = await tester.runAsync(() => _document());

@@ -33,7 +33,7 @@ final class ReaderSession {
   bool _disposed = false;
   bool _locationVisit;
   ReaderLocator? _observedLocator;
-  bool _scrollPending = false;
+  bool _confirmed = false;
   ReaderLocator? _navigationOrigin;
   ReaderLocator? _visibleLocator;
   Future<void>? _fallbackWrite;
@@ -50,18 +50,23 @@ final class ReaderSession {
   /// Saved-location visits do not replace resume data until reading continues.
   bool get isLocationVisit => _locationVisit;
 
+  bool get needsConfirmation => _locationVisit && !_confirmed;
+
+  void confirmNavigation() {
+    _confirmed = true;
+  }
+
   void beginLocationVisit() {
+    _confirmed = false;
     _locationVisit = true;
     clearScrollIntent();
   }
 
   void recordScrollIntent() {
-    _scrollPending = true;
     _navigationOrigin ??= _visibleLocator;
   }
 
   void clearScrollIntent() {
-    _scrollPending = false;
     _navigationOrigin = null;
   }
 
@@ -72,20 +77,14 @@ final class ReaderSession {
 
     final locator = event.locator;
 
-    final continuedReading =
-        event.cause == ReaderNavigationCause.turn || event.cause == ReaderNavigationCause.viewport && _scrollPending;
-
     if (_locationVisit &&
-        continuedReading &&
+        _confirmed &&
+        event.cause != ReaderNavigationCause.restore &&
+        event.cause != ReaderNavigationCause.reflow &&
         locator != null &&
-        _observedLocator != null &&
         locator != _observedLocator) {
       _locationVisit = false;
       updateLocator(locator);
-    }
-
-    if (locator != null && locator != _observedLocator || event.cause != ReaderNavigationCause.viewport) {
-      _scrollPending = false;
     }
 
     if (locator != null) {

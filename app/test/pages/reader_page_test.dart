@@ -118,6 +118,28 @@ void main() {
       expect(store.notes.single.bookId, book.id);
       expect(store.notes.single.content, 'Independent of the reading position');
       expect(store.notes.single.location, isNull);
+      Navigator.of(readerContext).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      final cancelled = reader.confirmNavigation!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Update reading position?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(await cancelled, isFalse);
+      expect(store.getBook(book.id)!.customMetadata!['reader_locator'], resume.toJson());
+
+      final confirmed = reader.confirmNavigation!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Continue reading'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(await confirmed, isTrue);
+      expect(tester.widget<PapyrusReader>(find.byType(PapyrusReader)).confirmNavigation, isNull);
+
       final ReaderLocator continued = target is EpubReaderLocator
           ? EpubReaderLocator(spineIndex: 3, textOffset: 600, localProgression: .5, totalProgression: .5)
           : PdfReaderLocator(pageIndex: 8, pageOffset: 0, totalProgression: .5);

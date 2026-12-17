@@ -7,12 +7,14 @@ import 'package:flutter/services.dart';
 
 import '../domain/reader_exception.dart';
 import 'reader_chrome_insets.dart';
+import 'reader_interaction_scope.dart';
 
 /// Claims page-turn wheel signals before nested scrolling or PDF panning.
 final class ReaderPageWheel extends StatefulWidget {
   const ReaderPageWheel({
     required this.canTurn,
     required this.onTurn,
+    this.onScroll,
     required this.child,
     this.resistance = false,
     this.showResistance = true,
@@ -21,6 +23,9 @@ final class ReaderPageWheel extends StatefulWidget {
 
   final bool Function(Offset delta) canTurn;
   final Future<void> Function(int direction) onTurn;
+
+  /// Replays the requested distance after confirmation in continuous mode.
+  final Future<void> Function(double distance)? onScroll;
   final Widget child;
   final bool resistance;
   final bool showResistance;
@@ -30,6 +35,7 @@ final class ReaderPageWheel extends StatefulWidget {
 }
 
 final class _ReaderPageWheelState extends State<ReaderPageWheel> {
+  double _dragStart = 0;
   Timer? _cooldown;
   int? _direction;
   Future<void> _pending = Future.value();
@@ -182,6 +188,13 @@ final class _ReaderPageWheelState extends State<ReaderPageWheel> {
     _pending = _pending
         .then((_) async {
           if (mounted && widget.canTurn(delta)) {
+            final guardedTurn = ReaderInteractionScope.maybeOf(
+              context,
+            )?.guardedTurn;
+            if (guardedTurn != null) {
+              guardedTurn(direction);
+              return;
+            }
             await widget.onTurn(direction);
           }
         })
@@ -208,13 +221,20 @@ final class _ReaderPageWheelState extends State<ReaderPageWheel> {
         });
   }
 
-  void _signal(PointerSignalEvent event) {
+  void _signal(PointerSignalEvent event, ValueChanged<double>? scroll) {
     if (event is! PointerScrollEvent) return;
 
     if (HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed) {
       _clearTail();
       _resetResistance();
+      return;
+    }
+
+    if (scroll != null && event.scrollDelta.dy != 0) {
+      GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+        scroll(event.scrollDelta.dy);
+      });
       return;
     }
 
@@ -284,6 +304,13 @@ final class _ReaderPageWheelState extends State<ReaderPageWheel> {
 
   @override
   Widget build(BuildContext context) {
+    final guard = ReaderInteractionScope.maybeOf(context)?.guardedScroll;
+    final onScroll = widget.onScroll;
+    final scroll = guard == null || onScroll == null
+        ? null
+        : (double distance) => guard(() async {
+            if (mounted) await onScroll(distance);
+          });
     final colors = Theme.of(context).colorScheme;
     final dark = colors.brightness == Brightness.dark;
     final background = dark ? colors.inverseSurface : colors.surface;
@@ -296,9 +323,25 @@ final class _ReaderPageWheelState extends State<ReaderPageWheel> {
         Positioned.fill(
           child: Listener(
             behavior: HitTestBehavior.translucent,
-            onPointerSignal: _signal,
+            onPointerSignal: (event) => _signal(event, scroll),
           ),
         ),
+        if (scroll != null)
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              excludeFromSemantics: true,
+              onVerticalDragStart: (details) =>
+                  _dragStart = details.globalPosition.dy,
+              onVerticalDragEnd: (details) {
+                final delta = _dragStart - details.globalPosition.dy;
+                if (delta.abs() > kTouchSlop) {
+                  scroll(delta);
+                }
+              },
+              dragStartBehavior: DragStartBehavior.down,
+            ),
+          ),
         if (widget.resistance && widget.showResistance)
           Positioned.fill(
             child: IgnorePointer(
