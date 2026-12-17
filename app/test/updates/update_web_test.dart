@@ -20,6 +20,7 @@ void main() {
       appInfo: () async => PackageInfo(appName: 'Papyrus', packageName: 'papyrus', version: '0.6.0', buildNumber: '10'),
       backgroundEnabled: true,
       manifest: () async => {'tag': 'v0.7.0+11', 'version': '0.7.0', 'build_number': 11},
+      fetchNotes: (tag) async => 'New in $tag',
       installer: (asset, _) async {
         expect(asset, isNull);
         reloads++;
@@ -57,6 +58,7 @@ void main() {
     await tester.tap(find.text('View update'));
     await tester.pumpAndSettle();
     expect(find.text('Version 0.7.0 (11) is available'), findsOneWidget);
+    expect(find.text('New in v0.7.0+11'), findsOneWidget);
     await tester.tap(find.text('Reload'));
     await tester.pumpAndSettle();
     expect(reloads, 1);
