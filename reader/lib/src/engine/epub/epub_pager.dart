@@ -30,10 +30,11 @@ final class _PreparedSpread {
 }
 
 final class _Turn {
-  _Turn(this.direction, this.animate);
+  _Turn(this.direction, this.animate, this.touch);
 
   final int direction;
   final bool animate;
+  final bool touch;
   final result = Completer<bool>();
 }
 
@@ -60,6 +61,9 @@ final class _EpubPager {
   double _distance = 0;
   double _lastDelta = 0;
   double _origin = 0;
+  int _firstSlot = 0;
+  int _lastSlot = 0;
+  int _requestedSlot = 0;
   bool _multiple = false;
   ValueChanged<int>? _guardedTurn;
 
@@ -70,7 +74,8 @@ final class _EpubPager {
   Future<void> yieldLayout(EpubPageLayout cursor) async {
     await cursor.yieldWork();
 
-    while (_phase == _TurnPhase.dragging || _phase == _TurnPhase.settling) {
+    while ((_phase == _TurnPhase.dragging && _requestedSlot == 0) ||
+        _phase == _TurnPhase.settling) {
       await (_layoutBarrier ??= Completer<void>()).future;
     }
   }
@@ -86,6 +91,7 @@ final class _EpubPager {
     _resumeLayout();
     _position.value = 0;
     _resetPending();
+    _requestedSlot = 0;
     _pointers.clear();
     _rendered.clear();
     _highlights = null;
@@ -96,8 +102,12 @@ final class _EpubPager {
     _position.dispose();
   }
 
-  Future<bool> turn(int direction, {required bool animate}) {
-    final request = _Turn(direction, animate);
+  Future<bool> turn(
+    int direction, {
+    required bool animate,
+    bool touch = false,
+  }) {
+    final request = _Turn(direction, animate, touch);
     _pending.add(request);
     if (idle) _advance();
     return request.result.future;
@@ -111,11 +121,12 @@ final class _EpubPager {
       return;
     }
 
-    host._pausePrefetch();
     unawaited(_settle(_pending.first));
   }
 
   Future<void> _settle(_Turn? request) async {
+    host._pausePrefetch();
+    _requestedSlot = 0;
     final revision = ++_revision;
     bool cancelled() => revision != _revision;
     final direction = request?.direction ?? 0;
@@ -143,12 +154,17 @@ final class _EpubPager {
       final remaining = (end - _position.value).abs();
 
       if ((request?.animate ?? true) && host._animateTurns && remaining > 0) {
+        final duration = request?.touch == true
+            ? (180 * math.sqrt(remaining)).round().clamp(
+                32,
+                _pending.length > 1 ? 64 : 180,
+              )
+            : (120 + 120 * remaining).round().clamp(120, 240);
+
         await _position
             .animateTo(
               end,
-              duration: Duration(
-                milliseconds: (120 + 120 * remaining).round().clamp(120, 240),
-              ),
+              duration: Duration(milliseconds: duration),
               curve: Curves.easeOutCubic,
             )
             .orCancel;
@@ -181,6 +197,7 @@ final class _EpubPager {
     _position.stop();
     host._pausePrefetch();
     _phase = _TurnPhase.dragging;
+    _requestedSlot = 0;
     _origin = _position.value;
     _distance = 0;
     _lastDelta = 0;
@@ -189,36 +206,123 @@ final class _EpubPager {
   void _update(DragUpdateDetails details) {
     if (_multiple || _phase != _TurnPhase.dragging) return;
     final delta = -details.primaryDelta!;
-    if (delta != 0) _lastDelta = delta;
+
+    if (delta != 0) {
+      _lastDelta = delta;
+    }
+
     _distance += delta;
+
     if (!host._animateTurns || _guardedTurn != null) {
       return;
     }
 
-    final value = (_origin + _distance / _width).clamp(-1.0, 1.0);
-    final direction = value.sign.toInt();
-    final target = direction == 0 ? null : host._neighbor(direction);
-    _position.value = target != null && _rendered.containsKey(target.key)
-        ? value
-        : 0;
+    final pending = _pending.firstOrNull;
+
+    if (pending != null &&
+        pending.touch &&
+        _origin.sign == pending.direction &&
+        _dragPosition == pending.direction) {
+      _crossEdge(pending);
+
+      if (_phase != _TurnPhase.dragging) {
+        return;
+      }
+    }
+
+    final value = _dragPosition;
+    final slot = value.sign.toInt();
+
+    if (_requestedSlot != 0 && _requestedSlot != slot) {
+      host._pausePrefetch();
+      _requestedSlot = 0;
+    }
+
+    if (slot >= _firstSlot && slot <= _lastSlot) {
+      _position.value = value;
+      return;
+    }
+
+    _position.value = 0;
+
+    if (_requestedSlot != slot) {
+      unawaited(_prepareDrag(slot));
+    }
   }
 
-  void _release(DragEndDetails details) {
+  double get _dragPosition => (_origin + _distance / _width).clamp(-1.0, 1.0);
+
+  // The next drag has brought the previous destination fully on screen.
+  // Rebase the window under the finger and carry the excess distance forward.
+  void _crossEdge(_Turn request) {
+    final direction = request.direction;
+    final target = host._neighbor(direction);
+
+    if (target == null) {
+      return;
+    }
+
+    final revision = _revision;
+    host._commitSpread(target, direction);
+
+    if (_revision != revision) {
+      return;
+    }
+
+    _pending.removeAt(0);
+    request.result.complete(true);
+    _origin -= direction;
+    _firstSlot = host._neighbor(-1) == null ? 0 : -1;
+    _lastSlot = host._neighbor(1) == null ? 0 : 1;
+  }
+
+  // Keep the source in place until the requested spread can paint. The user
+  // can keep moving, reverse or lift while the shared cursor is preparing it.
+  Future<void> _prepareDrag(int slot) async {
+    final generation = host._prefetchGeneration;
+    _requestedSlot = slot;
+    _resumeLayout();
+    await host._prime(slot, generation);
+
+    if (host._prefetchCancelled(generation) ||
+        _requestedSlot != slot ||
+        host._neighbor(slot) == null) {
+      return;
+    }
+
+    _requestedSlot = 0;
+    final value = _dragPosition;
+
+    if (value.sign == slot) {
+      _position.value = value;
+    }
+  }
+
+  void _release(DragEndDetails details, _TouchStroke? stroke) {
     if (_phase != _TurnPhase.dragging) return;
     if (_multiple) return _cancel();
+
     final velocity = details.primaryVelocity ?? 0;
-    final fling = velocity.abs() >= 500 && velocity * _lastDelta < 0;
+    final fling =
+        stroke == null && velocity.abs() >= 500 && velocity * _lastDelta < 0;
     final threshold = host._animateTurns ? _width / 2 : 70;
     final direction = _distance.sign.toInt();
+
     final valid =
-        _distance.abs() >= threshold || (fling && _distance * _lastDelta > 0);
+        stroke?.commits(_distance, _width) ??
+        (_distance.abs() >= threshold || (fling && _distance * _lastDelta > 0));
+
     final interrupted = _pending.firstOrNull;
 
     if (interrupted != null) {
       if (direction == interrupted.direction && valid) {
-        _swipe(direction);
+        _swipe(direction, touch: stroke != null);
       } else if (direction == -interrupted.direction &&
-          (valid || fling || (_origin != 0 && _position.value.abs() < .5))) {
+          (valid ||
+              fling ||
+              (_origin != 0 &&
+                  _distance.abs() >= kTouchSlop &&
+                  _position.value.abs() < .5))) {
         _resetPending();
       }
 
@@ -229,7 +333,7 @@ final class _EpubPager {
     } else if (valid &&
         direction != 0 &&
         !(fling && _distance * _lastDelta < 0)) {
-      _swipe(direction);
+      _swipe(direction, touch: stroke != null);
       _advance();
       return;
     }
@@ -253,7 +357,7 @@ final class _EpubPager {
     }
   }
 
-  void _swipe(int direction) {
+  void _swipe(int direction, {required bool touch}) {
     final guardedTurn = _guardedTurn;
     if (guardedTurn != null) {
       guardedTurn(direction);
@@ -261,7 +365,7 @@ final class _EpubPager {
     }
 
     unawaited(
-      turn(direction, animate: host._animateTurns).then<void>(
+      turn(direction, animate: host._animateTurns, touch: touch).then<void>(
         (_) {},
         onError: (Object error, StackTrace stack) {
           if (!host.mounted) return;
@@ -283,20 +387,12 @@ final class _EpubPager {
 
   Widget _layer(_PreparedSpread spread, int slot, Widget child) {
     final active = slot == 0;
-    return SlideTransition(
+    return IgnorePointer(
       key: ValueKey(spread.key),
-      position: _position.drive(
-        Tween(begin: Offset(slot.toDouble(), 0), end: Offset(slot - 1.0, 0)),
-      ),
-      child: IgnorePointer(
-        ignoring: !active,
-        child: ExcludeSemantics(
-          excluding: !active,
-          child: EpubSpreadSelection(
-            active: active,
-            child: RepaintBoundary(child: child),
-          ),
-        ),
+      ignoring: !active,
+      child: ExcludeSemantics(
+        excluding: !active,
+        child: EpubSpreadSelection(active: active, child: child),
       ),
     );
   }
@@ -318,6 +414,8 @@ final class _EpubPager {
     final previous = _rendered;
     _rendered = {};
     final children = <Widget>[];
+    _firstSlot = 0;
+    _lastSlot = 0;
 
     for (final slot in [-1, 0, 1]) {
       final spread = slot == 0 ? host._current : host._neighbor(slot);
@@ -332,6 +430,8 @@ final class _EpubPager {
             spine: spread.spine,
           );
       _rendered[spread.key] = child;
+      _firstSlot = math.min(_firstSlot, slot);
+      _lastSlot = math.max(_lastSlot, slot);
       children.add(_layer(spread, slot, child));
     }
 
@@ -356,21 +456,22 @@ final class _EpubPager {
               ..dragStartBehavior = DragStartBehavior.down
               ..onDown = _down
               ..onUpdate = _update
-              ..onEnd = _release
-              ..onCancel = _cancel,
+              ..onlyAcceptDragOnThreshold = true
+              ..onCancel = _cancel
+              ..onStart = (_) {
+                interactions?.suppressTap();
+              }
+              ..onEnd = (details) => _release(details, recognizer.stroke),
           ),
         },
         child: Center(
           child: SizedBox(
             key: host._pageViewportKey,
             width: width,
-            child: ClipRect(
+            child: Flow(
               key: const ValueKey('epub-pager'),
-              child: Stack(
-                fit: StackFit.expand,
-                clipBehavior: Clip.none,
-                children: children,
-              ),
+              delegate: _SpreadFlow(_position, _firstSlot),
+              children: children,
             ),
           ),
         ),
@@ -379,9 +480,66 @@ final class _EpubPager {
   }
 }
 
+/// Move the retained spreads in one paint pass. Pointer events and animation
+/// ticks neither rebuild the page widgets nor lay out the text.
+final class _SpreadFlow extends FlowDelegate {
+  _SpreadFlow(this.position, this.firstSlot) : super(repaint: position);
+
+  final Animation<double> position;
+  final int firstSlot;
+
+  @override
+  BoxConstraints getConstraintsForChild(
+    int index,
+    BoxConstraints constraints,
+  ) => BoxConstraints.tight(constraints.biggest);
+
+  @override
+  void paintChildren(FlowPaintingContext context) {
+    final width = context.size.width;
+    final left = (firstSlot - position.value) * width;
+
+    for (var index = 0; index < context.childCount; index++) {
+      context.paintChild(
+        index,
+        transform: Matrix4.translationValues(left + index * width, 0, 0),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SpreadFlow oldDelegate) =>
+      firstSlot != oldDelegate.firstSlot || position != oldDelegate.position;
+}
+
 final class _PageDrag extends HorizontalDragGestureRecognizer {
   _PageDrag(this.host);
   final _EpubViewportState host;
+  _TouchStroke? stroke;
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerPanZoomStartEvent) {
+      stroke = null;
+    } else if (event is PointerDownEvent) {
+      stroke = event.kind == PointerDeviceKind.touch
+          ? _TouchStroke(event)
+          : null;
+    } else if (event is PointerMoveEvent || event is PointerUpEvent) {
+      stroke?.track(event);
+    }
+
+    super.handleEvent(event);
+  }
+
+  @override
+  bool hasSufficientGlobalDistanceToAccept(
+    PointerDeviceKind kind,
+    double? deviceTouchSlop,
+  ) {
+    return stroke?.horizontal ??
+        super.hasSufficientGlobalDistanceToAccept(kind, deviceTouchSlop);
+  }
 
   @override
   bool isPointerAllowed(PointerEvent event) =>
@@ -389,4 +547,63 @@ final class _PageDrag extends HorizontalDragGestureRecognizer {
       (event.kind != PointerDeviceKind.mouse ||
           host._canStartMouseDrag(event.position)) &&
       super.isPointerAllowed(event);
+}
+
+/// Touch intent comes from the whole stroke. A sparse event stream may have no
+/// velocity estimate, and the final sample can jitter back as the finger lifts.
+final class _TouchStroke {
+  _TouchStroke(this.start);
+
+  final PointerDownEvent start;
+  static const _startDistance = 5.0;
+  static const _minimumSwipe = 24.0;
+  static const _projection = Duration(milliseconds: 150);
+  Duration _elapsed = Duration.zero;
+  double _peak = 0;
+  Axis? _axis;
+
+  bool get horizontal => _axis == Axis.horizontal;
+
+  void track(PointerEvent event) {
+    final delta = event.position - start.position;
+    _elapsed = event.timeStamp - start.timeStamp;
+    final dx = delta.dx.abs();
+    final dy = delta.dy.abs();
+
+    if (_axis == null) {
+      if (dx >= _startDistance && dx > dy) {
+        _axis = Axis.horizontal;
+      } else if (dy >= kTouchSlop) {
+        _axis = Axis.vertical;
+      }
+    }
+
+    if (_peak.sign != delta.dx.sign || dx > _peak.abs()) {
+      _peak = delta.dx;
+    }
+  }
+
+  bool commits(double distance, double width) {
+    final travel = distance.abs();
+
+    if (!horizontal || travel < _minimumSwipe) {
+      return false;
+    }
+
+    // Let a deliberate pull back undo the drag, keeping small lift-off
+    // movements from overriding the distance already covered.
+    if (_peak.abs() - travel >= kTouchSlop) {
+      return travel >= width / 2;
+    }
+
+    // Project the net movement using the stroke's average speed. Cap the
+    // distance required for a slow drag on wide screens.
+    final threshold = math.min(72.0, width * .18);
+
+    final projected = _elapsed > Duration.zero
+        ? travel * _projection.inMicroseconds / _elapsed.inMicroseconds
+        : 0.0;
+
+    return travel + projected >= threshold;
+  }
 }
