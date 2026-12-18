@@ -25,11 +25,11 @@ class DashboardProvider extends ChangeNotifier {
   List<DailyActivity> _weeklyActivity = [];
 
   /// Attach to a DataStore instance.
-  void attach(DataStore dataStore) {
+  void attach(DataStore? dataStore) {
     if (_dataStore != dataStore) {
       _dataStore?.removeListener(_onDataStoreChanged);
       _dataStore = dataStore;
-      _dataStore!.addListener(_onDataStoreChanged);
+      _dataStore?.addListener(_onDataStoreChanged);
       _loadActivityData();
       notifyListeners();
     }

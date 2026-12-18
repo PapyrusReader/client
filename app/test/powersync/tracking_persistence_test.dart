@@ -73,6 +73,28 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test('reader saves reuse unchanged history and reflect replacements and removals', () async {
+    final database = PowerSyncDatabase(path: '${directory.path}/history.db', schema: papyrusAccountSchema);
+    await database.initialize();
+    addTearDown(database.close);
+    final library = LibraryDatabase(database, () async {});
+    await library.commitTracking(activities: [activity]);
+    final staged = (await library.snapshot()).activities.single;
+    await library.enableTracking();
+    expect((await library.snapshot()).activities.single, same(staged));
+
+    final corrected = {...activity.toJson(), 'book_title': 'Revised title'};
+
+    await database.execute('UPDATE reading_activities SET payload = ? WHERE id = ?', [
+      jsonEncode(corrected),
+      activity.id,
+    ]);
+
+    expect((await library.snapshot()).activities.single.bookTitle, 'Revised title');
+    await database.execute('DELETE FROM reading_activities WHERE id = ?', [activity.id]);
+    expect((await library.snapshot()).activities, isEmpty);
+  });
+
   test('session metadata survives SQLite and queued upload serialization', () async {
     final db = PowerSyncDatabase(path: '${directory.path}/metadata.db', schema: papyrusAccountSchema);
     await db.initialize();
