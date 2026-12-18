@@ -72,14 +72,16 @@ class ReadingActivityTracker {
       updateLocator(event.locator!);
     }
 
-    if (changed || wasActive != _active) {
-      unawaited(_drain());
+    // Capture every page boundary, but let the session save the batch when
+    // navigation settles. The periodic checkpoint still bounds continuous use.
+    if (wasActive && !_active) {
+      unawaited(commitPending());
     }
   }
 
   void resumeReading() {
     _pendingPatch = {...?_pendingPatch, 'reading_status': 'inProgress'};
-    unawaited(_drain());
+    unawaited(commitPending());
   }
 
   void completeBook(DateTime at) {
@@ -97,7 +99,7 @@ class ReadingActivityTracker {
       shelfIds: List.of(shelfIds),
     );
 
-    unawaited(_drain());
+    unawaited(commitPending());
   }
 
   String _exposureKey(ReaderContentCoverage extent) =>
@@ -119,7 +121,7 @@ class ReadingActivityTracker {
 
     _capture(_now().toUtc());
     shelfIds = List.of(ids);
-    unawaited(_drain());
+    unawaited(commitPending());
   }
 
   void setForeground(bool foreground) {
@@ -136,7 +138,7 @@ class ReadingActivityTracker {
       _updateExposures(_started!);
     }
 
-    unawaited(_drain());
+    unawaited(commitPending());
   }
 
   void updateLocator(ReaderLocator locator) {
@@ -216,10 +218,10 @@ class ReadingActivityTracker {
 
   Future<void> flush() {
     _capture(_now().toUtc());
-    return _drain();
+    return commitPending();
   }
 
-  Future<void> _drain() {
+  Future<void> commitPending() {
     final operation = _writes.then((_) async {
       if (!repository.isCurrent || _pending.isEmpty && _pendingPatch == null && _pendingCompletion == null) {
         return;
@@ -259,7 +261,7 @@ class ReadingActivityTracker {
     _timer?.cancel();
     _capture(_now().toUtc());
     _disposed = true;
-    await _drain();
+    await commitPending();
 
     if (repository.isCurrent && (_pending.isNotEmpty || _pendingPatch != null || _pendingCompletion != null)) {
       _disposed = false;

@@ -1,4 +1,2 @@
-- EPUB pages follow your finger more quickly and reliably, even during rapid swipes.
-- The last line of text stays fully visible on more EPUB pages.
-- Swipe between zoomed PDF pages without losing alignment or waiting for the previous turn to finish.
-- Pinch to zoom during a PDF page turn without jumping back to the previous page.
+- EPUB page turns are smoother while Papyrus saves your reading progress and syncs your library.
+- The App updates dialog now shows when release notes are loading.
