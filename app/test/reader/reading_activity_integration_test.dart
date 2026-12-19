@@ -13,9 +13,7 @@ import 'package:papyrus/reader/reader_book_adapter.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/providers/statistics_provider.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
-import 'package:papyrus_reader/src/engine/epub/epub_progress_index.dart';
-import 'package:papyrus_reader/src/engine/epub/worker/epub_processor.dart';
-import 'package:papyrus_reader/src/engine/epub/worker/epub_worker.dart';
+import 'package:papyrus_reader/testing.dart';
 
 import 'reading_activity_tracker_test.dart' show RecordingRepository;
 
@@ -43,7 +41,7 @@ void main() {
         deviceId: 'one',
         onError: (error) => fail('$error'),
         now: () => now,
-      )..pages = EpubProgressIndex([1600], pageCount: count);
+      )..pages = testEpubPageMap([1600], pageCount: count);
 
       tracker.onActivity(
         ReaderActivityEvent(
@@ -82,7 +80,7 @@ void main() {
       deviceId: 'one',
       onError: (error) => fail('$error'),
       now: () => now,
-    )..pages = EpubProgressIndex([1000000], pageCount: 200000);
+    )..pages = testEpubPageMap([1000000], pageCount: 200000);
 
     tracker.onActivity(
       ReaderActivityEvent(
@@ -115,7 +113,7 @@ void main() {
         checkpointInterval: const Duration(days: 1),
       );
       final session = ReaderSession(book: tracker.book, tracker: tracker, saveBook: (_) => fail('Unexpected save'));
-      final engine = EpubReaderEngine(workerFactory: () async => _InProcessWorker());
+      final engine = EpubReaderEngine(workerFactory: () async => InProcessEpubWorker());
       addTearDown(engine.dispose);
       await engine.load(
         ReaderDocument(
@@ -230,22 +228,4 @@ Uint8List _book(bool marked) {
   }
 
   return Uint8List.fromList(ZipEncoder().encode(archive));
-}
-
-class _InProcessWorker implements EpubWorker {
-  final _processor = EpubProcessor();
-
-  @override
-  Future<Map<String, Object?>> request(String command, Object? argument) async {
-    final response = await processEpubMessage(_processor, {'id': 1, 'command': command, 'argument': argument});
-
-    if (response['error'] != null) {
-      throw StateError('${response['error']}: ${response['message']}');
-    }
-
-    return Map<String, Object?>.from(response['result'] as Map);
-  }
-
-  @override
-  void dispose() {}
 }
