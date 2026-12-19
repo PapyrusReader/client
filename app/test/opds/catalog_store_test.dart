@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/opds/opds_catalog_store.dart';
-import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 // The platform fake exercises the real SharedPreferences cache and write path.
