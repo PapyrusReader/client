@@ -140,6 +140,9 @@ final class EpubProcessor {
     _spine = spine;
     _chapters.clear();
     final lengths = <int>[];
+    final targets = await _pageTargets(book);
+    final pages = <List<int>>[];
+    var start = 0;
 
     for (final chapter in spine) {
       try {
@@ -150,15 +153,122 @@ final class EpubProcessor {
           book,
           embedImages: false,
         );
-        lengths.add(collectEpubContent(sanitized)['length'] as int);
+        final breaks = <int, int>{};
+        final content = collectEpubContent(sanitized, pageBreaks: breaks);
+        final length = content['length'] as int;
+        final anchors = content['anchors'] as Map<String, int>;
+        final chapterTargets = targets[chapter.contentFileName];
+
+        if (chapterTargets != null) {
+          for (final entry in chapterTargets.entries) {
+            final offset = entry.key.isEmpty ? 0 : anchors[entry.key];
+
+            if (offset != null) breaks[offset] = entry.value;
+          }
+        }
+
+        for (final offset in breaks.keys.toList()..sort()) {
+          if (offset < length) pages.add([start + offset, breaks[offset]!]);
+        }
+
+        lengths.add(length);
       } catch (_) {
         // Keep broken resources in the spine; visiting them still reports the
         // original chapter error instead of shifting durable locator indices.
         lengths.add(0);
       }
+
+      start += lengths.last > 0 ? lengths.last : 1;
     }
 
-    return {'count': spine.length, 'toc': tableOfContents, 'lengths': lengths};
+    return {
+      'count': spine.length,
+      'toc': tableOfContents,
+      'lengths': lengths,
+      'pages': pages,
+    };
+  }
+
+  Future<Map<String, Map<String, int>>> _pageTargets(EpubBookRef book) async {
+    final targets = <String, Map<String, int>>{};
+
+    void add(String base, String? href, int? number) {
+      if (number == null || href == null || href.isEmpty) return;
+      final uri = Uri.tryParse(href);
+
+      if (uri == null || uri.hasScheme || uri.hasAuthority) {
+        return;
+      }
+
+      try {
+        final path = uri.path.isEmpty
+            ? base
+            : _resolvePath(base, Uri.decodeComponent(uri.path));
+        final anchor = Uri.decodeComponent(uri.fragment);
+        (targets[path] ??= {})[anchor] = number;
+      } on FormatException {
+        // Ignore an invalid link without losing the rest of the page list.
+      }
+    }
+
+    for (final item
+        in book.schema?.package?.manifest?.items ?? <EpubManifestItem>[]) {
+      final path = item.href;
+      final ncx = item.mediaType == 'application/x-dtbncx+xml';
+      final navDocument =
+          item.properties?.split(RegExp(r'\s+')).contains('nav') == true;
+
+      if (path == null || (!ncx && !navDocument)) continue;
+
+      try {
+        final source = await book.content?.allFiles[path]?.readContentAsText();
+
+        if (source == null || (ncx && !source.contains('pageList'))) continue;
+        final document = html_parser.parse(source);
+
+        if (ncx) {
+          // Read the original links. Some decoded NCX targets retain only labels.
+          for (final target in document.querySelectorAll(
+            'pagelist pagetarget',
+          )) {
+            // Front matter can have Roman labels and a separate numeric sequence.
+            if (target.attributes['type'] == 'front') continue;
+            add(
+              path,
+              target.querySelector('content')?.attributes['src'],
+              parsePageNumber(target.querySelector('navlabel text')?.text) ??
+                  parsePageNumber(target.attributes['value']),
+            );
+          }
+
+          continue;
+        }
+
+        for (final nav in document.querySelectorAll('nav')) {
+          if (nav.attributes['epub:type']
+                      ?.split(RegExp(r'\s+'))
+                      .contains('page-list') !=
+                  true &&
+              nav.attributes['role'] != 'doc-pagelist') {
+            continue;
+          }
+
+          for (final link in nav.querySelectorAll('a[href]')) {
+            add(
+              path,
+              link.attributes['href'],
+              parsePageNumber(link.text) ??
+                  parsePageNumber(link.attributes['aria-label']) ??
+                  parsePageNumber(link.attributes['title']),
+            );
+          }
+        }
+      } catch (_) {
+        // Optional navigation resources may be missing in otherwise readable books.
+      }
+    }
+
+    return targets;
   }
 
   Future<Map<String, Object?>> _chapter(int index) async {

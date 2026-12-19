@@ -6,64 +6,131 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/reader/reading_activity_tracker.dart';
+import 'package:papyrus/reader/reader_session.dart';
+import 'package:papyrus/reader/reader_book_adapter.dart';
+import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/providers/statistics_provider.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
+import 'package:papyrus_reader/src/engine/epub/epub_progress_index.dart';
 import 'package:papyrus_reader/src/engine/epub/worker/epub_processor.dart';
 import 'package:papyrus_reader/src/engine/epub/worker/epub_worker.dart';
 
 import 'reading_activity_tracker_test.dart' show RecordingRepository;
 
 void main() {
-  testWidgets('pinned reader records two distinct rendered EPUB pages', (tester) async {
+  test('large page counts keep coverage within sync limits across a unit boundary', () async {
     var now = DateTime.utc(2026, 11, 2, 12);
     final repository = RecordingRepository();
     final tracker = ReadingActivityTracker(
       repository: repository,
-      book: Book(id: 'book', title: 'Book', author: '', addedAt: now, pageCount: 200),
+      book: Book(id: 'book', title: 'Book', author: '', addedAt: now, pageCount: 200000),
       shelfIds: [],
       deviceId: 'one',
-      onError: (_) {},
+      onError: (error) => fail('$error'),
       now: () => now,
-      checkpointInterval: const Duration(days: 1),
+    )..pages = EpubProgressIndex([1000000], pageCount: 200000);
+
+    tracker.onActivity(
+      ReaderActivityEvent(
+        ready: true,
+        visible: true,
+        cause: ReaderNavigationCause.viewport,
+        locator: EpubReaderLocator(spineIndex: 0, localProgression: .499995, totalProgression: .499995),
+        coverage: const [ReaderContentCoverage(key: 'epub:0', start: .499995, end: .500005)],
+      ),
     );
-    final engine = EpubReaderEngine(workerFactory: () async => _InProcessWorker());
-    addTearDown(engine.dispose);
-    await engine.load(
-      ReaderDocument(id: 'book', format: ReaderFormat.epub, loadBytes: () async => _book()),
-      preferences: const ReaderPreferences(columnMode: ReaderColumnMode.single, pageTurnAnimation: false),
-    );
-    await tester.pumpWidget(MaterialApp(home: Builder(builder: engine.buildViewport)));
-    await tester.pumpAndSettle();
-
-    final first = engine.snapshot.coverage.single;
-    tracker.onActivity(_event(engine));
-    now = now.add(const Duration(seconds: 10));
-    await tracker.flush();
-    final firstPages = repository.records.values.single.coverage.single;
-    expect(first.chapterCount, isNull);
-    expect(firstPages.estimated, isFalse);
-    expect((firstPages.end - firstPages.start) * firstPages.pagesPerUnit, 1);
-    var turned = false;
-    final turn = engine.goNext().then((_) => turned = true);
-
-    for (var frame = 0; !turned && frame < 100; frame++) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-
-    expect(turned, isTrue);
-    await turn;
-    await tester.pumpAndSettle();
-    final second = engine.snapshot.coverage.single;
-    expect(second.start, greaterThan(first.start));
-    tracker.onActivity(_event(engine));
     now = now.add(const Duration(seconds: 10));
     await tracker.close();
-    final coverage = repository.records.values.expand((activity) => activity.coverage).toList();
-    expect(coverage, hasLength(2));
-
-    expect(coverage.map((extent) => extent.key).toSet(), hasLength(2));
-    expect(coverage.every((extent) => !extent.estimated && extent.end - extent.start == 1), isTrue);
-    expect(coverage.fold<double>(0, (sum, extent) => sum + extent.pagesPerUnit), 2);
+    final ranges = repository.records.values.single.coverage;
+    expect(ranges.map((range) => range.key).toSet(), hasLength(2));
+    expect(ranges.every((range) => range.pagesPerUnit <= 100000 && range.start >= 0 && range.end <= 1), isTrue);
+    expect(ranges.fold(0.0, (sum, range) => sum + (range.end - range.start) * range.pagesPerUnit), closeTo(2, 1e-9));
   });
+
+  for (final marked in [true, false]) {
+    testWidgets('page positions and credit survive turns and reflow, publisher markers $marked', (tester) async {
+      var now = DateTime.utc(2026, 11, 2, 12);
+      final repository = RecordingRepository();
+      final tracker = ReadingActivityTracker(
+        repository: repository,
+        book: Book(id: 'book', title: 'Book', author: '', addedAt: now, fileFormat: BookFormat.epub, pageCount: 4),
+        shelfIds: [],
+        deviceId: 'one',
+        onError: (_) {},
+        now: () => now,
+        checkpointInterval: const Duration(days: 1),
+      );
+      final session = ReaderSession(book: tracker.book, tracker: tracker, saveBook: (_) => fail('Unexpected save'));
+      final engine = EpubReaderEngine(workerFactory: () async => _InProcessWorker());
+      addTearDown(engine.dispose);
+      await engine.load(
+        ReaderDocument(
+          id: 'book',
+          format: ReaderFormat.epub,
+          loadBytes: () async => _book(marked),
+          pagination: (pageCount: tracker.book.pageCount, onReady: session.setPageMap),
+        ),
+        preferences: const ReaderPreferences(columnMode: ReaderColumnMode.single, pageTurnAnimation: false),
+      );
+      await tester.pumpWidget(MaterialApp(home: Builder(builder: engine.buildViewport)));
+      await tester.pumpAndSettle();
+
+      final label = marked ? 'Page 1 of 2' : 'Page 1 of 4';
+      expect(engine.snapshot.locationLabel, contains(label));
+      final first = engine.snapshot.coverage.single;
+      session.onActivity(_event(engine));
+      now = now.add(const Duration(seconds: 10));
+      await session.flush();
+      final firstPages = repository.records.values.single.coverage.single;
+      expect(firstPages.estimated, !marked);
+      expect(firstPages.pagesPerUnit, marked ? 2 : 4);
+      expect(firstPages.end * firstPages.pagesPerUnit, inExclusiveRange(0, 1));
+      var turned = false;
+      final turn = engine.goNext().then((_) => turned = true);
+
+      for (var frame = 0; !turned && frame < 100; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      expect(turned, isTrue);
+      await turn;
+      await tester.pumpAndSettle();
+      final second = engine.snapshot.coverage.single;
+      expect(second.start, greaterThan(first.start));
+      expect(engine.snapshot.locationLabel, contains(label));
+      session.onActivity(_event(engine));
+      now = now.add(const Duration(seconds: 10));
+      await session.flush();
+      final before = repository.records.values.last.coverage.single;
+      expect(before.start, firstPages.end);
+      expect(before.key, firstPages.key);
+
+      await engine.updatePreferences(engine.preferences.copyWith(fontSize: 28));
+      await tester.pumpAndSettle();
+      expect(engine.snapshot.locationLabel, contains(label));
+      session.onActivity(_event(engine));
+      now = now.add(const Duration(seconds: 10));
+      await tracker.close();
+      final after = repository.records.values.last.coverage.single;
+      expect(after.key, firstPages.key);
+      final store = DataStore()..loadData();
+      addTearDown(store.dispose);
+      await store.commitTracking(activities: repository.records.values.toList());
+      final statistics = StatisticsProvider(now: () => now)..attach(store);
+      addTearDown(statistics.dispose);
+      final end = after.end > before.end ? after.end : before.end;
+      expect(
+        statistics.readingTimeData.fold<double>(0, (sum, day) => sum + day.pages),
+        closeTo(end * firstPages.pagesPerUnit, .000001),
+      );
+      expect(statistics.hasEstimatedPages, !marked);
+      final saved = tracker.book.copyWith(
+        currentPosition: engine.locator.totalProgression,
+        customMetadata: {'reader_pages': repository.patches.last['reader_pages']},
+      );
+      expect(ReaderBookAdapter.displayPages(saved), (number: 1, count: marked ? 2 : 4, estimated: !marked));
+    });
+  }
 }
 
 ReaderActivityEvent _event(EpubReaderEngine engine) => ReaderActivityEvent(
@@ -71,9 +138,16 @@ ReaderActivityEvent _event(EpubReaderEngine engine) => ReaderActivityEvent(
   visible: true,
   cause: ReaderNavigationCause.viewport,
   coverage: engine.snapshot.coverage,
+  locator: engine.locator,
 );
 
-Uint8List _book() {
+Uint8List _book(bool marked) {
+  final passage = List.filled(
+    100,
+    '<p>Reading across pages must preserve the amount of content actually viewed.</p>',
+  ).join();
+  String marker(int number) => marked ? '<span epub:type="pagebreak" title="$number"></span>' : '';
+
   final files = {
     'mimetype': 'application/epub+zip',
     'META-INF/container.xml':
@@ -91,7 +165,7 @@ Uint8List _book() {
         '<head><meta name="dtb:uid" content="book"/></head><docTitle><text>Book</text></docTitle><navMap/></ncx>',
     'chapter.xhtml':
         '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
-        '${List.filled(200, '<p>Reading across pages must preserve the amount of content actually viewed.</p>').join()}'
+        '${marker(1)}$passage${marker(2)}$passage'
         '</body></html>',
   };
   final archive = Archive();

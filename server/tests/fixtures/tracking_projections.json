@@ -150,11 +150,11 @@
     }
   },
   {
-    "name": "coverage union uses stable calibration",
+    "name": "coverage union uses stable calibration at a whole page boundary",
     "goal": {
       "id": "00000000-0000-0000-0000-000000000001",
       "goal_type": "pages_count",
-      "target_value": 30,
+      "target_value": 1,
       "time_period": "custom",
       "start_date": "2026-10-05T00:00:00Z",
       "end_date": "2026-10-06T00:00:00Z",
@@ -183,8 +183,8 @@
         "coverage": [
           {
             "key": "epub:0:500",
-            "start": 0.25,
-            "end": 0.75,
+            "start": 0.22,
+            "end": 0.3,
             "pages_per_unit": 40,
             "estimated": true
           }
@@ -205,9 +205,9 @@
         "coverage": [
           {
             "key": "epub:0:500",
-            "start": 0,
-            "end": 0.5,
-            "pages_per_unit": 20,
+            "start": 0.2,
+            "end": 0.25,
+            "pages_per_unit": 10,
             "estimated": true
           }
         ]
@@ -227,9 +227,9 @@
         "coverage": [
           {
             "key": "epub:0:500",
-            "start": 0,
-            "end": 0.5,
-            "pages_per_unit": 20,
+            "start": 0.2,
+            "end": 0.25,
+            "pages_per_unit": 10,
             "estimated": true
           }
         ]
@@ -238,10 +238,10 @@
     "now": "2026-10-06T00:00:00Z",
     "expected": {
       "seconds": 1200,
-      "pages": 15,
+      "pages": 1,
       "finished_books": 0,
       "days": 1,
-      "current_value": 15
+      "current_value": 1
     }
   },
   {

@@ -38,8 +38,6 @@ class _ComicInfoData {
 /// Supports EPUB, PDF, MOBI/AZW3, CBZ, CBR, and TXT formats.
 /// Never throws — returns partial results with warnings on failure.
 class FileMetadataService {
-  static const _charsPerPage = 1500;
-
   static const _imageExtensions = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'};
 
   /// Extract metadata from file bytes.
@@ -62,7 +60,7 @@ class FileMetadataService {
         case '.cbr':
           return await _extractCbr(bytes, filename);
         case '.txt':
-          return _extractTxt(bytes, filename);
+          return _extractTxt(filename);
         default:
           return FileMetadataResult(warnings: ['Unsupported file format: $ext']);
       }
@@ -358,7 +356,7 @@ class FileMetadataService {
     }
   }
 
-  FileMetadataResult _extractTxt(Uint8List bytes, String filename) {
+  FileMetadataResult _extractTxt(String filename) {
     final warnings = <String>[];
     final basename = p.basenameWithoutExtension(filename);
     String? title;
@@ -375,20 +373,8 @@ class FileMetadataService {
       warnings.add('Could not detect author from filename');
     }
 
-    // Estimate page count from byte length
-    int? pageCount;
-
-    try {
-      pageCount = (bytes.length / _charsPerPage).ceil();
-
-      if (pageCount == 0) {
-        pageCount = 1;
-      }
-    } catch (error) {
-      warnings.add('Could not estimate page count: $error');
-    }
-
-    return FileMetadataResult(title: title, authors: authors, pageCount: pageCount, warnings: warnings);
+    // The reader counts normalized text after decoding the file.
+    return FileMetadataResult(title: title, authors: authors, warnings: warnings);
   }
 
   /// Try reading a metadata field; on failure, add a warning and return null.

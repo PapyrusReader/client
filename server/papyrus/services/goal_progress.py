@@ -160,6 +160,11 @@ def project_goal(goal: GoalDefinition, ledger: list[Activity], now: datetime) ->
     daily_seconds = {day: union_length(intervals) for day, intervals in times.items()}
     qualified = {day for day, seconds in daily_seconds.items() if seconds >= goal.minimum_minutes * 60}
     pages = manual_pages + sum(union_length(intervals) * scales[key] for key, intervals in coverage.items())
+    # Match the client when scaling a normalized range leaves a whole page just below an integer.
+    whole_pages = round(pages)
+    if abs(pages - whole_pages) < 1e-9:
+        pages = float(whole_pages)
+
     seconds = int(sum(daily_seconds.values()))
     rule = rule_at(goal, end - timedelta(microseconds=1) if end <= now else now)
 

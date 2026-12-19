@@ -335,13 +335,10 @@ async function processEpub(bookId, fileData) {
   const hashBuffer = await crypto.subtle.digest('SHA-256', fileData);
   const fileHash = bufferToHex(hashBuffer);
 
-  // 7. Estimate page count
-  const pageCount = estimatePageCount(opfXml, opfDir, zip);
-
-  // 8. Store original EPUB blob in OPFS
+  // 7. Store the EPUB. The reader counts pages from markers or normalized text.
   await opfsWrite(bookId, 'epub', new Uint8Array(fileData));
 
-  // 9. Return result
+  // 8. Return result
   const transferables = [];
   if (coverData) transferables.push(coverData);
 
@@ -350,7 +347,7 @@ async function processEpub(bookId, fileData) {
       type: 'success',
       action: 'process',
       bookId,
-      metadata: { ...metadata, pageCount },
+      metadata,
       coverData,
       coverMimeType: resolvedCoverMimeType,
       fileSize: bytes.byteLength,
@@ -641,29 +638,6 @@ function findCoverPath(opfXml) {
   }
 
   return { coverPath: null, coverMimeType: null };
-}
-
-/**
- * Estimates page count by summing uncompressed sizes of all application/xhtml+xml
- * items in the manifest and dividing by 2000.
- */
-function estimatePageCount(opfXml, opfDir, zip) {
-  const items = xmlGetAllItems(opfXml);
-  let totalBytes = 0;
-
-  for (const tag of items) {
-    const mediaType = xmlGetAttr(tag, 'media-type');
-    if (mediaType !== 'application/xhtml+xml') continue;
-    const href = xmlGetAttr(tag, 'href');
-    if (!href) continue;
-    const fullPath = resolvePath(opfDir, href);
-    const entry = zip.get(fullPath);
-    if (entry) {
-      totalBytes += entry.uncompressedSize;
-    }
-  }
-
-  return Math.max(1, Math.round(totalBytes / 2000));
 }
 
 /**

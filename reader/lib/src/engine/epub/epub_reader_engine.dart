@@ -92,6 +92,7 @@ final class EpubReaderEngine extends ReaderEngine {
   int get contentRevision => _contentRevision;
   int get contentLength => _contentLength;
   int get chapterCount => _chapterCount;
+  bool get pageCountEstimated => _pageCountEstimated;
   int get documentRevision => _documentRevision;
   EpubReaderLocator get locator => _locator!;
   ReaderPreferences get preferences => _preferences;
@@ -160,6 +161,11 @@ final class EpubReaderEngine extends ReaderEngine {
       _documentRevision++;
       _progressIndex = EpubProgressIndex(
         (metadata['lengths'] as List?)?.cast<int>() ?? List.filled(count, 1),
+        pageCount: document.pagination?.pageCount,
+        pages: [
+          for (final page in metadata['pages'] as List? ?? const [])
+            (page as List).cast<int>(),
+        ],
       );
       _chapterCache.clear();
       _chapterRequests.clear();
@@ -172,6 +178,7 @@ final class EpubReaderEngine extends ReaderEngine {
           _tocEntry(Map<String, Object?>.from(entry as Map), count),
       ];
       _setChapter(chapter, target);
+      document.pagination?.onReady(_progressIndex!);
       _publish();
     } on ReaderException {
       if (!identical(candidate, _worker)) candidate?.dispose();
@@ -626,6 +633,20 @@ final class EpubReaderEngine extends ReaderEngine {
     _publish();
   }
 
+  String get _locationLabel {
+    final locator = _locator!;
+    final chapter = 'Chapter ${locator.spineIndex + 1} of $_chapterCount';
+    final pages = _progressIndex!;
+
+    if (_document!.pagination != null) {
+      final number = pages.pageNumber(locator);
+      return '$chapter · Page $number of ${pages.pageCount}';
+    }
+
+    if (_pageCount <= 0) return chapter;
+    return '$chapter · Page $_visiblePage of $_pageCount';
+  }
+
   void _publish() {
     if (_disposed || _batchingViewport) return;
     snapshot = ReaderReadySnapshot(
@@ -641,8 +662,7 @@ final class EpubReaderEngine extends ReaderEngine {
       toc: _toc,
       locationLabel: !_viewportReady && _displayed != null
           ? _displayed!.locationLabel
-          : 'Chapter ${_locator!.spineIndex + 1} of $_chapterCount'
-                '${_pageCount > 0 ? ' · Page $_visiblePage of ${_pageCountEstimated ? '≈' : ''}$_pageCount' : ''}',
+          : _locationLabel,
     );
     if (_viewportReady) {
       _displayed = snapshot as ReaderReadySnapshot;

@@ -7,6 +7,7 @@ Uint8List syntheticEpub({
   bool longChapter = false,
   bool singleSpine = false,
   String? firstChapterBody,
+  String? pageList,
   String? secondChapterBody,
   bool reversedToc = false,
   bool corruptSecondChapter = false,
@@ -71,6 +72,7 @@ Uint8List syntheticEpub({
   $layoutMeta
  </metadata>
  <manifest>
+  ${pageList == null ? '' : '<item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>'}
   <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
   <item id="chapter1" href="text/chapter1.xhtml"
    media-type="application/xhtml+xml"/>
@@ -85,6 +87,8 @@ Uint8List syntheticEpub({
   ${singleSpine ? '' : '<itemref idref="chapter2"/><itemref idref="chapter3"/>'}
  </spine>
 </package>'''),
+    if (pageList != null)
+      'OEBPS/nav.xhtml': utf8.encode('<html><body>$pageList</body></html>'),
     'OEBPS/toc.ncx': utf8.encode('''
 <?xml version="1.0" encoding="UTF-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">

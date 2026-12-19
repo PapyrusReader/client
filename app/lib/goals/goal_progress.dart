@@ -139,6 +139,12 @@ double unionLength(List<(double, double)> ranges) {
   return total + end - start;
 }
 
+/// Normalized ranges can put a whole page just below an integer after scaling.
+double normalizePageCount(double pages) {
+  final whole = pages.roundToDouble();
+  return (pages - whole).abs() < 1e-9 ? whole : pages;
+}
+
 /// Merge a page extent into the sorted, disjoint ranges for one book, day and page key.
 double _addCoverage(List<(double, double)> ranges, double start, double end) {
   if (end <= start) {
@@ -292,8 +298,8 @@ GoalProgress projectGoal(
         }
 
         if (goal.type == GoalType.pages && addedPages > 0 && remainingPages > 0) {
-          final credit = min(addedPages, remainingPages);
-          remainingPages -= credit;
+          final credit = min(normalizePageCount(addedPages), remainingPages);
+          remainingPages = normalizePageCount(remainingPages - credit);
 
           if (collectContributions) {
             pageCredits[activity.id] = credit;
@@ -416,7 +422,7 @@ GoalProgress projectGoal(
     goal: goal,
     range: range,
     seconds: totalSeconds.floor(),
-    pages: pageCount,
+    pages: normalizePageCount(pageCount),
     finishedBooks: books.length,
     days: qualified.length,
     activities: counted,

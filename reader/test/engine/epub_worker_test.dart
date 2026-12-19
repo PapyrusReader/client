@@ -10,6 +10,30 @@ import '../support/synthetic_epub.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'indexes inline page markers and page list links in normalized spine order',
+    () async {
+      final worker = await createEpubWorker();
+      addTearDown(worker.dispose);
+      final book = await worker.open(
+        syntheticEpub(
+          firstChapterBody:
+              '<p><span epub:type="pagebreak" title="1"></span>Start'
+              '<span role="doc-pagebreak" title="Chapter" aria-label="2"></span>end.</p>',
+          secondChapterBody: '<p id="next">Next chapter.</p>',
+          pageList:
+              '<nav epub:type="page-list"><a href="text/chapter2.xhtml#next" aria-label="Page 3"></a></nav>',
+        ),
+      );
+
+      expect(book['pages'], [
+        [0, 1],
+        [5, 2],
+        [10, 3],
+      ]);
+    },
+  );
+
   test('named XHTML anchors do not underline the surrounding book text', () {
     final content = collectEpubContent('<a id="chapter"/><p>Book text</p>');
     final block = (content['blocks'] as List).single as Map;

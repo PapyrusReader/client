@@ -208,8 +208,6 @@ class GoalCard extends StatelessWidget {
                   ),
                 ],
               ),
-              if (progress?.estimated == true && goal.type == GoalType.pages)
-                Text('Estimated pages included', style: texts.bodySmall),
               if (showReadingDays && goal.type == GoalType.days) ...[
                 const SizedBox(height: Spacing.md),
                 if (goal.period == GoalPeriod.weekly && progress != null)

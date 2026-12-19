@@ -169,11 +169,10 @@ void main() {
         expect(result.warnings, contains('Could not detect author from filename'));
       });
 
-      test('estimates page count from content length', () async {
-        // 3000 bytes should yield 2 pages at ~1500 chars/page
-        final bytes = Uint8List(3000);
+      test('leaves pagination to the reader for multibyte text', () async {
+        final bytes = utf8.encode('書' * 1000);
         final result = await service.extractMetadata(bytes, 'book.txt');
-        expect(result.pageCount, 2);
+        expect(result.pageCount, isNull);
       });
     });
 

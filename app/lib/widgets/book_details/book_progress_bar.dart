@@ -1,22 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/models/book.dart';
+import 'package:papyrus/reader/reader_book_adapter.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 
 /// Progress bar widget for book reading progress.
 /// Shows a linear progress bar with an optional label.
 class BookProgressBar extends StatelessWidget {
-  final double progress;
-  final int? currentPage;
-  final int? totalPages;
+  final Book book;
   final bool showLabel;
   final double? height;
   final VoidCallback? onTap;
 
   const BookProgressBar({
     super.key,
-    required this.progress,
-    this.currentPage,
-    this.totalPages,
+    required this.book,
     this.showLabel = true,
     this.height,
     this.onTap,
@@ -25,6 +23,7 @@ class BookProgressBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final progress = book.displayProgress ?? 0;
     final barHeight = height ?? 4.0;
 
     Widget content = Column(
@@ -47,7 +46,7 @@ class BookProgressBar extends StatelessWidget {
             if (showLabel) ...[
               const SizedBox(width: Spacing.sm),
               Text(
-                _getProgressLabel(),
+                _getProgressLabel(progress),
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant),
               ),
             ],
@@ -63,11 +62,12 @@ class BookProgressBar extends StatelessWidget {
     return content;
   }
 
-  String _getProgressLabel() {
+  String _getProgressLabel(double progress) {
     final percentage = (progress * 100).round();
+    final pages = ReaderBookAdapter.displayPages(book);
 
-    if (currentPage != null && totalPages != null) {
-      return '$currentPage / $totalPages ($percentage%)';
+    if (pages != null) {
+      return '${pages.number} / ${pages.count} ($percentage%)';
     }
 
     return '$percentage%';

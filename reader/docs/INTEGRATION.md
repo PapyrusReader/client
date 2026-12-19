@@ -55,6 +55,21 @@ Content Security Policy must allow `worker-src blob:`; do not fall back silently
 to main-thread parsing if worker initialization fails. Offline deployment must
 cache the packaged worker alongside other Flutter assets.
 
+## Book-wide pages
+
+Set `ReaderDocument.pagination` to `(pageCount: knownCount, onReady: receivePageMap)`
+to show book-wide page numbers for reflowable formats. The reader uses increasing
+numeric EPUB page markers when available. Otherwise it estimates pages from the
+supplied count or uses 1,500 normalized UTF-16 units per page. The page label uses
+plain numbers in both cases. Hosts can check `ReaderPageMap.estimated` for the
+source. A host that omits `pagination` gets chapter layout counts.
+
+The callback receives a session-local `ReaderPageMap`. Use `pageNumber` for the
+visible location. For reading activity, map both ends of each exposed chapter
+range through `pageProgress` and merge overlapping ranges before multiplying by
+`pageCount`. This counts partial pages and excludes gaps in publisher numbering.
+Keep saving the locator to resume at the same text after layout changes.
+
 ## Optional activity observations
 
 `PapyrusReader(onActivity: ...)` reports `ReaderActivityEvent` readiness, visibility,
