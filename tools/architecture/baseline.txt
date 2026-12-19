@@ -1,5 +1,3 @@
-cycle app/lib/opds/opds_http_client.dart -> app/lib/opds/opds_resource_cache.dart
-cycle app/lib/opds/opds_resource_cache.dart -> app/lib/opds/opds_http_client.dart
 cycle reader/lib/src/engine/epub/worker/epub_worker.dart -> reader/lib/src/engine/epub/worker/epub_worker_native.dart
 cycle reader/lib/src/engine/epub/worker/epub_worker.dart -> reader/lib/src/engine/epub/worker/epub_worker_web.dart
 cycle reader/lib/src/engine/epub/worker/epub_worker_native.dart -> reader/lib/src/engine/epub/worker/epub_worker.dart

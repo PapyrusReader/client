@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:papyrus/opds/opds_browser.dart';
 import 'package:papyrus/opds/opds_catalogs.dart';
 import 'package:papyrus/opds/opds_downloads.dart';
-import 'package:papyrus/opds/opds_http_client.dart';
+import 'package:papyrus/opds/opds_models.dart';
 import 'package:provider/provider.dart';
 
 /// A retry may use corrected credentials, but never a different catalog URL or

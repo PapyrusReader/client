@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -88,7 +87,7 @@ class OpdsCatalogStore {
   /// Omitted credentials preserve the existing secret unless the origin changes.
   Future<void> save(String scope, OpdsCatalog catalog, {OpdsCredentials? credentials, bool clearCredentials = false}) =>
       _serialize(() async {
-        OpdsHttpClient.validateUri(catalog.uri);
+        validateOpdsUri(catalog.uri);
 
         if (catalog.name.trim().isEmpty || catalog.id.isEmpty) {
           throw const OpdsException('Enter a catalog name.');
