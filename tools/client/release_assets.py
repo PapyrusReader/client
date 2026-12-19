@@ -122,7 +122,7 @@ def tag_commit(tag: str) -> str:
     subprocess.run(["git", "fetch", "origin", f"refs/tags/{tag}:refs/tags/{tag}"], check=True)
     revision = subprocess.check_output(["git", "rev-parse", f"{tag}^{{commit}}"], text=True).strip()
     source = subprocess.check_output(["git", "show", f"{revision}:app/pubspec.yaml"], text=True)
-    version, number = parse(source, "client")
+    version, number = parse(source)
 
     if tag != f"v{version}+{number}":
         raise ValueError("Release tag does not match its committed app version")

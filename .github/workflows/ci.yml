@@ -2,8 +2,6 @@ name: CI
 on:
   pull_request:
     branches: [development, master]
-  push:
-    branches: [development, master]
   workflow_dispatch:
 
 permissions:
@@ -23,17 +21,26 @@ jobs:
           fetch-depth: 0
       - id: diff
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
+          if [[ -z "$BASE" ]]; then
             lanes=$(python3 .github/scripts/affected.py --all)
           else
             lanes=$(git diff --no-renames --name-only -z "$BASE...$HEAD" | python3 .github/scripts/affected.py)
           fi
           echo "lanes=$lanes" >> "$GITHUB_OUTPUT"
           echo "Selected jobs: $lanes" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check architecture boundaries
+        if: >-
+          contains(fromJSON(steps.diff.outputs.lanes), 'app') ||
+          contains(fromJSON(steps.diff.outputs.lanes), 'reader') ||
+          contains(fromJSON(steps.diff.outputs.lanes), 'server') ||
+          contains(fromJSON(steps.diff.outputs.lanes), 'tooling')
+        run: |
+          npm ci --prefix tools/architecture --no-audit --no-fund
+          tools/papyrus check architecture
 
   app:
     needs: select

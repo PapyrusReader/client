@@ -1,4 +1,4 @@
-"""Production proxy trust must be explicit and limited to the edge proxy."""
+"""Validate production settings against the deployment template and API startup."""
 
 import runpy
 from pathlib import Path
@@ -26,6 +26,22 @@ def _production_values() -> dict[str, str]:
 
 def test_production_accepts_explicit_private_proxy_address() -> None:
     validate(_production_values())
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("API_DOMAIN", "api.example.com"),
+        ("SECRET_KEY", ""),
+        ("POSTGRES_PASSWORD", "password"),
+        ("APP_PUBLIC_BASE_URL", "http://localhost"),
+        ("SMTP_USE_TLS", "false"),
+        ("POSTGRES_DB", "name/with/slashes"),
+    ],
+)
+def test_production_rejects_unsafe_settings(key: str, value: str) -> None:
+    with pytest.raises(ValueError):
+        validate({**_production_values(), key: value})
 
 
 @pytest.mark.parametrize("address", ["", "*", "172.20.0.0/16", "127.0.0.1", "0.0.0.0", "8.8.8.8"])

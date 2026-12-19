@@ -1,6 +1,6 @@
 import unittest
 
-from affected import CONTRACT, FLUTTER, LANES, select
+from affected import CONTRACT, FLUTTER, LANES, review_notes, select
 
 
 class AffectedTests(unittest.TestCase):
@@ -11,6 +11,13 @@ class AffectedTests(unittest.TestCase):
             ("reader/lib/engine.dart", {"reader", "app", "linux", "windows"}),
             ("reader/test/reader_test.dart", {"reader"}),
             ("tools/papyrus", {"tooling", "server"}),
+            ("tools/architecture/baseline.txt", {"tooling"}),
+            (".github/workflows/resilience.yml", {"tooling"}),
+            ("app/test/fixtures/update_installer.dart", {"app", "windows"}),
+            ("tools/client/tests/test_android_apk.py", {"tooling"}),
+            ("tools/client/tests/test_appimage.py", {"tooling"}),
+            ("tools/client/check_android_distribution.py", {"tooling", "android"}),
+            ("tools/client/run_packaged_smoke.py", {"tooling", "linux", "windows"}),
             ("docs/manual/reader.rst", {"docs"}),
             ("server/papyrus/services/library_sync.py", CONTRACT),
             ("app/lib/acquisition/acquisition_api_client.dart", CONTRACT),
@@ -22,6 +29,7 @@ class AffectedTests(unittest.TestCase):
             ("new-component/input.json", LANES),
             ("CONTRIBUTING.md", set()),
             ("reader/AGENTS.md", set()),
+            ("reader/docs/VALIDATION.md", set()),
             ("server/README.md", {"server"}),
             (".vscode/tasks.json", set()),
             ("docs/INSTALL.md", {"docs", "linux", "windows"}),
@@ -35,6 +43,11 @@ class AffectedTests(unittest.TestCase):
     def test_sandbox_and_backend_changes_run_both_jobs(self):
         paths = ["server/frontend/dev-pages/package.json", "reader/AGENTS.md", "server/papyrus/config.py"]
         self.assertEqual(select(paths), ["dev_pages", "server"])
+
+    def test_review_notes_combine_sensitive_areas_without_flagging_ordinary_docs(self):
+        self.assertEqual(review_notes(["docs/manual/reader.rst"]), [])
+        paths = ["server/alembic/versions/change.py", "app/lib/powersync/papyrus_schema.dart", "reader/lib/engine.dart"]
+        self.assertEqual(len(review_notes(paths)), 3)
 
     def test_multiple_changes_include_removed_source_and_new_destination(self):
         paths = ["app/lib/widgets/original.dart", "docs/manual/new.rst"]

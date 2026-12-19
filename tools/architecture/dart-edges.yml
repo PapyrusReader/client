@@ -1,0 +1,7 @@
+id: dart-dependency
+language: Dart
+rule:
+  kind: uri
+  not:
+    inside:
+      kind: part_of_directive

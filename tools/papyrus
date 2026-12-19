@@ -2,7 +2,9 @@
 """Workspace commands using the project's pinned Flutter SDK and uv lock."""
 
 import argparse
+import contextlib
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -38,6 +40,8 @@ def uv(*args):
 
 
 def checks(component):
+    if component == "architecture":
+        return [([sys.executable, "-m", "tools.architecture.graph"], ROOT)]
     if component == "client":
         return [
             (
@@ -108,7 +112,7 @@ def checks(component):
 
 def check(component):
     components = (
-        ["tooling", "client", "reader", "server"]
+        ["tooling", "architecture", "client", "reader", "server"]
         if component == "all"
         else [component]
     )
@@ -239,10 +243,14 @@ def main(argv=None):
     )
     quality.add_argument(
         "component",
-        choices=["client", "server", "reader", "tooling", "all"],
+        choices=["client", "server", "reader", "tooling", "architecture", "all"],
         default="all",
         nargs="?",
     )
+    explorer = commands.add_parser("architecture", help="Build the offline architecture explorer in .local")
+    explorer.add_argument("--stress-results", type=os.path.abspath, help="Reader browser results or saved timings")
+    explorer.add_argument("--compare-stress", type=os.path.abspath, help="Previous reader results or saved timings")
+
     tests = commands.add_parser("test", help="Run tests; forward options after --")
     tests.add_argument("component", choices=["client", "server", "reader"])
     tests.add_argument("args", nargs=argparse.REMAINDER)
@@ -258,6 +266,14 @@ def main(argv=None):
             fvm = shutil.which("fvm") or str(Path.home() / ".pub-cache/bin/fvm")
             pin = json.loads((ROOT / ".fvmrc").read_text())["flutter"]
             return run([fvm, "use", pin, "--force", "--skip-pub-get"])
+        if options.command == "architecture":
+            from architecture.report import main as architecture
+
+            if options.compare_stress and not options.stress_results:
+                parser.error("--compare-stress requires --stress-results")
+
+            with contextlib.chdir(ROOT):
+                return architecture(options)
         if options.command == "check":
             return check(options.component)
         if options.command == "test":
