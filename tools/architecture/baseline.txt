@@ -1,3 +1,0 @@
-reader-public-api app/test/reader/reading_activity_integration_test.dart -> reader/lib/src/engine/epub/epub_progress_index.dart
-reader-public-api app/test/reader/reading_activity_integration_test.dart -> reader/lib/src/engine/epub/worker/epub_processor.dart
-reader-public-api app/test/reader/reading_activity_integration_test.dart -> reader/lib/src/engine/epub/worker/epub_worker.dart
