@@ -24,6 +24,13 @@ void main() {
         expect(lengths.length, metadata['count']);
         expect(lengths.first, greaterThan(0));
         expect(lengths.first / lengths.reduce((a, b) => a + b), lessThan(.01));
+        if (name == 'pride-and-prejudice') {
+          final pages = metadata['pages'] as List;
+          expect(pages, hasLength(435));
+          expect(pages.first[1], 1);
+          expect(pages.last[1], 476);
+        }
+
         final cover = await processor.dispatch('chapter', 0);
         final blocks = cover['blocks'] as List;
         expect(blocks.single['kind'], 'image');
@@ -45,8 +52,10 @@ void main() {
       final bytes = File(
         'test/fixtures/gutenberg/$name.epub',
       ).readAsBytesSync();
+      late ReaderPageMap pages;
       final document = ReaderDocument(
         id: name,
+        pagination: (pageCount: null, onReady: (value) => pages = value),
         format: ReaderFormat.epub,
         loadBytes: () async => bytes,
       );
@@ -55,6 +64,13 @@ void main() {
       await engine.goToProgress(.55);
       final position = engine.locator;
       expect(position.totalProgression, closeTo(.55, .0001));
+      final page = pages.pageNumber(position);
+      expect(pages.estimated, name == 'alice');
+      if (name == 'pride-and-prejudice') {
+        expect(pages.pageCount, 476);
+        expect(page, inInclusiveRange(200, 320));
+      }
+
       engine.dispose();
       final reopened = EpubReaderEngine();
       await reopened.load(
@@ -64,6 +80,7 @@ void main() {
       );
       expect(reopened.locator.textOffset, position.textOffset);
       expect(reopened.locator.totalProgression, position.totalProgression);
+      expect(pages.pageNumber(reopened.locator), page);
       reopened.dispose();
     }
   });

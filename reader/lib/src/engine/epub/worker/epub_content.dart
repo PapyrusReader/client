@@ -4,9 +4,23 @@ import 'package:characters/characters.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as parser;
 
+final _pageLabel = RegExp(
+  r'^(?:page\s*)?[{\[]?(\d+)[}\]]?$',
+  caseSensitive: false,
+);
+
+int? parsePageNumber(String? label) {
+  final digits = _pageLabel.firstMatch(label?.trim() ?? '')?.group(1);
+  final number = digits == null ? null : int.tryParse(digits);
+  return number != null && number > 0 ? number : null;
+}
+
 /// Serializable semantic runs. Offsets refer to this normalized content stream,
 /// not screen pages; publisher layout and typography never enter the worker.
-Map<String, Object?> collectEpubContent(String html) {
+Map<String, Object?> collectEpubContent(
+  String html, {
+  Map<int, int>? pageBreaks,
+}) {
   final body = parser.parse(html).body;
   final blocks = <Map<String, Object?>>[];
   final anchors = <String, int>{};
@@ -123,10 +137,29 @@ Map<String, Object?> collectEpubContent(String html) {
       preformatted = tag == 'pre';
     }
     final id = node.id.isEmpty ? node.attributes['name'] : node.id;
-    if (id != null && id.isNotEmpty) {
-      anchors[id] =
+    final pageBreak =
+        pageBreaks != null &&
+        (node.attributes['epub:type']
+                    ?.split(RegExp(r'\s+'))
+                    .contains('pagebreak') ==
+                true ||
+            node.attributes['role'] == 'doc-pagebreak');
+
+    if (id != null && id.isNotEmpty || pageBreak) {
+      final position =
           offset +
           runs.fold<int>(0, (sum, run) => sum + (run['text'] as String).length);
+
+      if (id != null && id.isNotEmpty) anchors[id] = position;
+
+      if (pageBreak) {
+        final number =
+            parsePageNumber(node.attributes['title']) ??
+            parsePageNumber(node.attributes['aria-label']) ??
+            parsePageNumber(node.text);
+
+        if (number != null) pageBreaks[position] = number;
+      }
     }
     final style = <String, Object?>{...inherited};
     if (const {'strong', 'b', 'th'}.contains(tag)) style['bold'] = true;

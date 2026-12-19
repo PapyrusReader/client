@@ -588,6 +588,7 @@ final class _EpubViewportState extends State<_EpubViewport>
       within -= fragment.height + fragment.spacing(widget.engine.preferences);
     }
     final max = _scrollController.position.maxScrollExtent;
+    final atEnd = pixels >= max - 1;
     final bottom = pixels + _scrollController.position.viewportDimension;
     var lastOffset = offset;
     for (var i = index; i < _pages.length && _scrollOffsets[i] < bottom; i++) {
@@ -604,7 +605,10 @@ final class _EpubViewportState extends State<_EpubViewport>
       pageNumber: index + 1,
       pageCount: _pages.length,
       coverageStart: offset,
-      coverageEnd: lastOffset.clamp(0, widget.engine.contentLength),
+      // Include the normalized separator after the final fragment.
+      coverageEnd: atEnd
+          ? widget.engine.contentLength
+          : lastOffset.clamp(0, widget.engine.contentLength),
       pageRanges: [
         for (
           var page = index;
@@ -618,7 +622,7 @@ final class _EpubViewportState extends State<_EpubViewport>
                 : widget.engine.contentLength,
           ),
       ],
-      atEnd: pixels >= max - 1,
+      atEnd: atEnd,
     );
   }
 

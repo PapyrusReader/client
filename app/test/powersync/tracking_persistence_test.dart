@@ -396,6 +396,7 @@ void main() {
         'current_position': .4,
         'last_read_at': now.toIso8601String(),
         'reader_locator': {'version': 1},
+        'reader_pages': {'number': 3, 'count': 8, 'estimated': false},
       },
     );
 
@@ -403,6 +404,7 @@ void main() {
     expect(updated.title, 'Edited title');
     expect(updated.customMetadata?['keep'], 'value');
     expect(updated.customMetadata?['reader_locator'], {'version': 1});
+    expect(updated.customMetadata?['reader_pages'], {'number': 3, 'count': 8, 'estimated': false});
     expect(updated.currentPosition, .4);
 
     await db.trackingRepository.commitTracking(readerBookId: book.id, readerPatch: {'current_position': .5});

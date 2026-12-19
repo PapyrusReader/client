@@ -223,10 +223,6 @@ class _GoalDetailsSheetState extends State<GoalDetailsSheet> {
           '${DateFormat.yMMMd().format(start)} – ${DateFormat.yMMMd().format(end)}',
           style: texts.bodySmall?.copyWith(color: colors.onSurfaceVariant),
         ),
-        if (progress.estimated && goal.type == GoalType.pages) ...[
-          const SizedBox(height: Spacing.xs),
-          Text('Estimated pages included', style: texts.bodySmall),
-        ],
         if (goal.type == GoalType.days) ...[
           const SizedBox(height: Spacing.md),
           if (goal.period == GoalPeriod.weekly)

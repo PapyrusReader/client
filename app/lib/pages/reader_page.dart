@@ -246,6 +246,7 @@ class _ReaderPageState extends State<ReaderPage> {
           title: book.title,
           author: book.author,
           loadBytes: () async => bytes,
+          pagination: (pageCount: book.pageCount, onReady: session.setPageMap),
           initialPdfView: savedView,
           onPdfViewChanged: (view) {
             if (!session.isLocationVisit && dataStore.isBookRepositoryCurrent(repository)) {

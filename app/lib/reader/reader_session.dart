@@ -28,6 +28,8 @@ final class ReaderSession {
   final Duration debounceDuration;
 
   Book _book;
+  ReaderPageMap? _pages;
+
   ReaderLocator? _pendingLocator;
   Timer? _timer;
   bool _disposed = false;
@@ -40,6 +42,11 @@ final class ReaderSession {
   bool _fallbackDirty = false;
   bool _foreground = true;
   ReaderActivityEvent? _lastActivity;
+
+  void setPageMap(ReaderPageMap pages) {
+    _pages = pages;
+    tracker?.pages = pages;
+  }
 
   void setForeground(bool foreground) {
     _foreground = foreground;
@@ -168,7 +175,7 @@ final class ReaderSession {
     }
 
     if (locator != null) {
-      _book = ReaderBookAdapter.applyLocator(_book, locator, now: _now());
+      _book = ReaderBookAdapter.applyLocator(_book, locator, now: _now(), pages: _pages);
       _fallbackDirty = true;
     }
 

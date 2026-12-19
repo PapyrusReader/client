@@ -77,7 +77,7 @@ void main() {
         expect(destination, isNot(initial));
 
         if (book == 'alice' || book == 'pride') {
-          expect(destination, matches(RegExp(r'^Chapter 2 of \d+ · Page 1 of')));
+          expect(destination, matches(RegExp(r'^Chapter 2 of \d+ · Page \d+ of')));
         }
 
         timings['${book}_turn_and_observation_ms'] = started.elapsedMilliseconds;
