@@ -15,7 +15,7 @@ SCHEMA = Path("docs/_static/openapi.json")
 
 
 def check():
-    version, build = parse(APP.read_text(), "client")
+    version, build = parse(APP.read_text())
     project = tomllib.loads(SERVER.read_text())["project"]
     packages = tomllib.loads(LOCK.read_text())["package"]
     locked = [p["version"] for p in packages if p["name"] == project["name"]]

@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Papyrus · Architecture explorer</title>
+  <style>
+    :root{
+      color-scheme:light;
+      --paper:#f5f5f0;--background:#fff;--foreground:#192f34;--muted-foreground:#516669;
+      --line:#dce4e1;--viz-series-1:#097669;--viz-series-2:#8057be;--wash:#edf6f2;
+      --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+    }
+    @media(prefers-color-scheme:dark){
+      :root{
+        color-scheme:dark;
+        --paper:#111918;--background:#192322;--foreground:#e8f4ef;--muted-foreground:#adbfbc;
+        --line:#344443;--viz-series-1:#70d9bf;--viz-series-2:#c2a2ff;--wash:#203632;
+      }
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--paper);color:var(--foreground);font:15px/1.5 system-ui,sans-serif}
+    main{max-width:1060px;margin:auto;padding:32px 28px 48px}
+    header{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:20px}
+    header span{font:13px var(--mono);color:var(--muted-foreground)}
+    h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.025em;line-height:1.3}
+    h1{font-size:clamp(23px,3vw,30px)}
+    h1 b{font:600 1.1em Georgia,serif;color:var(--viz-series-1);margin-right:.45em}
+    h2{font-size:20px}
+    h3{font-size:15px;margin-bottom:8px}
+    section{background:var(--background);border:1px solid var(--line);border-radius:16px;padding:24px 28px;margin-bottom:18px}
+    .text-small{font-size:13px}
+    .text-muted,#pm-facts{color:var(--muted-foreground)}
+    .pm-title{display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap}
+    .form-label{display:grid;gap:6px;font-size:13px;font-weight:600}
+    select{display:block;min-width:0;width:100%;height:44px;background:var(--background);color:var(--foreground);font:400 14px system-ui;border:1px solid var(--ink);border-radius:8px;padding:0 10px;text-overflow:ellipsis}
+    select,summary{cursor:pointer}
+    :focus-visible{outline:2px solid var(--viz-series-1);outline-offset:3px}
+    .selection{padding:14px 16px;border-radius:10px;background:var(--wash);margin:18px 0}
+    #pm-name{font:600 15px/1.5 var(--mono);margin-bottom:4px}
+    .pm-calls>div{min-width:0}
+    .pm-calls a{display:block;text-decoration:none;border-top:1px solid var(--line);color:var(--viz-series-1)}
+    .pm-calls a:hover,.pm-calls a:focus-visible{text-decoration:underline;background:var(--wash)}
+    summary{font-weight:500;font-size:13px;color:var(--muted-foreground);padding:10px 0}
+    footer{border-top:1px solid var(--line);padding-top:14px}
+    table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;margin:12px 0}
+    td,th{padding:9px 5px;text-align:right;border-bottom:1px solid var(--line)}
+    th{font-weight:500;color:var(--muted-foreground)}
+    td:first-child,th:first-child{text-align:left;overflow-wrap:anywhere}
+    a{color:var(--viz-series-1);text-underline-offset:3px}
+    ul{padding-left:20px;font:13px/1.6 var(--mono)}
+    li{margin:8px 0}
+    @media(max-width:560px){
+      table,tbody{display:block}
+      thead{position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+      tr{display:flex;flex-wrap:wrap;gap:6px 12px;border-top:1px solid var(--line);padding:10px 0}
+      td{font-size:12px;padding:0;border:none;text-align:left}
+      td:first-child{width:100%;font-size:13px;font-weight:500}
+      td:not(:first-child)::before{content:attr(data-label)' ';color:var(--muted-foreground)}
+    }
+    #papyrus-map {--ink:color-mix(in srgb,var(--foreground) 58%,var(--background));--shade:color-mix(in srgb,var(--foreground) 7%,var(--background));overflow-wrap:anywhere}
+    #papyrus-map svg{display:block;width:100%;margin:16px 0 0}
+    #papyrus-map svg text{font:500 13px system-ui;fill:var(--foreground);text-anchor:middle}
+    #papyrus-map svg .link {font:400 11px system-ui;fill:var(--muted-foreground)}
+    #papyrus-map .pm-fields{display:grid;grid-template-columns: minmax(112px,1fr) minmax(0,3fr);gap:10px;margin:12px 0}
+    #papyrus-map .pm-fields label{min-width:0}
+    #papyrus-map .pm-calls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:14px;margin:14px 0}
+    #papyrus-map .pm-item{padding:8px 0;font:13px/1.45 var(--mono)}
+    @media(max-width:600px){
+      main{padding:18px 10px}
+      section{padding:16px 12px}
+      #papyrus-map .pm-fields{grid-template-columns:minmax(0,1fr)}
+      #papyrus-map svg text{font-size:12px}
+      #pm-name{font-size:13px}
+      select{font-size:16px}
+    }
+  </style>
+</head>
+<body>
+<main id="papyrus-map">
+  <header>
+    <h1><b>Papyrus</b> Architecture explorer</h1>
+    <span id="pm-version"></span>
+  </header>
+  <section>
+  <div class="pm-title">
+    <h2>Reading and sync</h2>
+    <div class="text-small text-muted">Runtime flow</div>
+  </div>
+  <svg role="img" aria-label="The Flutter app opens books in the reader, stores data and media locally and uploads changes to FastAPI. PostgreSQL changes replicate back through PowerSync.">
+    <defs>
+      <marker id="pm-arrow" orient="auto-start-reverse" markerWidth="10" markerHeight="10" refX="8" refY="5" markerUnits="userSpaceOnUse"><path d="M1 1L8 5L1 9" stroke="var(--viz-series-1)" stroke-width="1.5" fill="none"/></marker>
+      <marker id="pm-arrow-sync" orient="auto-start-reverse" markerWidth="10" markerHeight="10" refX="8" refY="5" markerUnits="userSpaceOnUse"><path d="M1 1L8 5L1 9" stroke="var(--viz-series-2)" stroke-width="1.5" fill="none"/></marker>
+      <g id="pm-db" fill="var(--background)" stroke="var(--ink)">
+        <path d="M-25 -14v28a25 7 0 0 0 50 0v-28" fill="var(--shade)"/>
+        <path d="M-25 -5a25 7 0 0 0 50 0M-25 4a25 7 0 0 0 50 0"/>
+        <ellipse rx="25" ry="7" cy="-14" fill="var(--background)"/>
+        <path d="M-17 1v3m5 -2v3m5 -2v3" stroke="currentColor" stroke-width="2"/>
+      </g>
+    </defs>
+    <g id="pm-links"></g>
+    <g id="pm-objects" stroke="var(--ink)" stroke-linejoin="round" fill="var(--background)">
+      <g><path d="M-31 -16Q-15 -22 0 -15Q15 -22 31 -16V19Q14 14 0 20Q-14 14 -31 19Z" fill="var(--shade)"/><path d="M-28 -19Q-13 -23 0 -16Q13 -23 28 -19V14Q12 10 0 17Q-12 10 -28 14ZM0 -16V17"/><path d="M-22 -10l16 2m-16 5l16 2m-16 5l10 1M6 -8l16 -2M6 -1l16 -2M6 6l12 -2" stroke="var(--viz-series-1)" stroke-width="1.6"/></g>
+      <g><rect x="-18" y="-25" width="36" height="50" rx="5" fill="var(--shade)"/><rect x="-15" y="-19" width="30" height="36" rx="1"/><path d="M-5 21h10"/><path d="M-11 -15h22M-11 -1h22M-11 13h22"/><path d="M-9 -12v8m5 -8v8m5 -8l4 8M-9 2v8m5 -8v8m6 -8v8m5 -8v8" stroke="var(--viz-series-1)" stroke-width="3"/></g>
+      <g><path d="M-28 -12l9 -9h46v33l-9 9h-46Z" fill="var(--shade)"/><path d="M-28 -12h46v33h-46ZM18 -12l9 -9M-28 -1h46M-28 10h46"/><path d="M-21 -6h12m-12 11h12m-12 11h12M7 -6h5M7 5h5M7 16h5" stroke="var(--viz-series-1)" stroke-width="2"/></g>
+      <g><use href="#pm-db" color="var(--viz-series-1)"/></g>
+      <g fill="none" stroke="var(--viz-series-2)" stroke-width="2"><path d="M-19 0a19 19 0 0 1 36 -8l-1 -9m1 9l-9 -2M19 0a19 19 0 0 1 -36 8l1 9m-1 -9l9 2"/><path d="M-10 0h20M-6 -5H6M-6 5H6" stroke="var(--ink)"/></g>
+      <g><use href="#pm-db" color="var(--viz-series-2)"/></g>
+    </g>
+    <g id="pm-labels"></g>
+  </svg>
+  </section>
+  <section id="pm-dependencies">
+  <div class="pm-title">
+    <h2>Source dependencies</h2>
+    <div class="text-small text-muted" id="pm-counts"></div>
+  </div>
+  <div class="pm-fields">
+    <label class="form-label">Component<select class="form-select" id="pm-scope"></select></label>
+    <label class="form-label">File<select class="form-select" id="pm-file"></select></label>
+  </div>
+  <div aria-live="polite">
+    <div class="selection">
+    <div id="pm-name"></div>
+    <div id="pm-facts" class="text-small tabular-nums"></div>
+    </div>
+    <div class="pm-calls" id="pm-calls"></div>
+  </div>
+  <footer class="text-small text-muted">Direct imports, exports and Dart parts across platform branches. Tests are excluded from the graph.</footer>
+  </section>
+  <section>
+    <div class="pm-title">
+      <h2>Architecture checks</h2>
+      <a class="text-small" href="https://codescene.io/projects/89497" target="_blank" rel="noopener">View code health and hotspots in CodeScene ↗</a>
+    </div>
+    <div id="pm-findings"></div>
+  </section>
+  <section>
+    <h2>Reader performance</h2>
+    <div id="pm-stress"></div>
+    <div class="text-small text-muted">Browser stress data comes from <code>reader/tool/browser/stress.mjs</code>. Compare runs on the same hardware and books.</div>
+  </section>
+</main>
+<script>
+(()=>{
+  const root=document.getElementById('papyrus-map'), get=id=>root.querySelector('#pm-'+id)
+  const svg=root.querySelector('svg'), ns='http://www.w3.org/2000/svg'
+  function draw(){
+    const w=svg.clientWidth
+    if(!w)return
+    const mid=w/2, edge=Math.max(41,Math.min(w*.16,140)), last=w-edge
+    svg.setAttribute('height',235)
+    const top=39, low=185, points=[[edge,top],[mid,top],[last,top],[edge,low],[mid,low],[last,low]]
+    const labels=get('labels'), links=get('links')
+    labels.replaceChildren()
+    links.replaceChildren()
+    function label(x,y,t,cls=''){
+      const el=document.createElementNS(ns,'text')
+      el.setAttribute('x',x)
+      el.setAttribute('y',y)
+      el.setAttribute('class',cls)
+      el.textContent=t
+      labels.append(el)
+    }
+    ;['Reader','Flutter app','FastAPI','SQLite + files','PowerSync','PostgreSQL'].forEach((t,i)=>{
+      const [x,y]=points[i]
+      get('objects').children[i].setAttribute('transform','translate('+x+' '+y+')')
+      label(x,y+43,t)
+    })
+    function line(d,series=1,both=false){
+      const el=document.createElementNS(ns,'path')
+      el.setAttribute('d',d)
+      el.setAttribute('stroke','var(--viz-series-'+series+')')
+      el.setAttribute('fill','none')
+      el.setAttribute('stroke-width',1.5)
+      el.setAttribute('marker-end',series===2?'url(#pm-arrow-sync)':'url(#pm-arrow)')
+      if(both)el.setAttribute('marker-start','url(#pm-arrow)')
+      links.append(el)
+    }
+    line('M'+(mid-25)+' 39H'+(edge+37))
+    line('M'+(mid+25)+' 39H'+(last-35))
+    line('M'+last+' 93V155')
+    line('M'+(last-33)+' 185H'+(mid+29),2)
+    line('M'+mid+' 155V93',2)
+    line('M'+(mid-23)+' 61L'+edge+' 123V155',1,true)
+    label((edge+mid)/2,25,w<440?'Open':'Open book','link')
+    label((last+mid)/2,25,w<440?'API':'API + uploads','link')
+    label(mid+21,128,'Sync','link')
+    label(last-22,128,'Write','link')
+    label((mid+last)/2,170,w<440?'Data':'Replicate','link')
+    label(edge+25,142,'Local','link')
+  }
+  new ResizeObserver(draw).observe(svg)
+  draw()
+  const report=__SNAPSHOT__
+  const paths=Object.keys(report.files)
+  const dependencies=paths.reduce((sum,path)=>sum+report.files[path].dependencies.length,0)
+  get('version').textContent=[report.branch,report.revision,report.modified?'local source edits':''].filter(Boolean).join(' · ')
+  get('counts').textContent=paths.length+' files · '+dependencies.toLocaleString()+' dependencies'
+
+  function table(parent,columns,rows){
+    const grid=document.createElement('table')
+    const header=grid.createTHead().insertRow()
+    for (const title of columns){
+      const th=document.createElement('th')
+      th.textContent=title
+      header.append(th)
+    }
+    const body=grid.createTBody()
+    for (const row of rows){
+      const tr=body.insertRow()
+      row.forEach((value,index)=>{
+        const cell=tr.insertCell()
+        cell.dataset.label=columns[index]
+        cell.append(value??'–')
+      })
+    }
+    parent.append(grid)
+  }
+  for (const [label,items] of [['New',report.new],['Known',report.existing],['Resolved',report.removed]]){
+    const details=document.createElement('details'), summary=document.createElement('summary')
+    summary.textContent=label+' · '+items.length
+    details.open=items===report.new&&items.length>0
+    const list=document.createElement('ul')
+    for(const text of items){
+      const li=document.createElement('li')
+      li.textContent=text
+      list.append(li)
+    }
+    details.append(summary,list)
+    get('findings').append(details)
+  }
+  if(report.stress.length){
+    const rows=[]
+    for(const [run,results] of [['Current',report.stress],['Previous',report.previous]]){
+      for(const row of results){
+        rows.push([run+' '+row.format+' · '+row.bytes.toLocaleString()+' B', row.passed?'Pass':'Fail',
+          ...[row.open,row.navigation,row.cancel,row.rss].map(value=>value==null?'–':Math.round(value))])
+      }
+    }
+    table(get('stress'),['Run','Read','Open ms','P99 gap ms','Cancel ms','Peak MiB'],rows)
+  }else{
+    get('stress').textContent='No samples supplied. Rebuild with --stress-results PATH/RESULTS.json to include timings.'
+  }
+  const scope=get('scope'), file=get('file')
+  const groups=[
+    ['App','app/lib/','main.dart'],
+    ['Reader','reader/lib/','papyrus_reader.dart'],
+    ['Server','server/papyrus/','main.py']
+  ]
+  const defaults=groups.map(([name,prefix,entry],i)=>{
+    const files=paths.filter(path=>path.startsWith(prefix))
+    scope.add(new Option(name+' · '+files.length,i))
+    return files.includes(prefix+entry)?prefix+entry:files[0]
+  })
+  function showFile(){
+    let path
+    try {path=decodeURIComponent(location.hash.slice(1))}catch{path=defaults[0]}
+    if(!paths.includes(path))path=defaults[0]
+    const group=groups.findIndex(([,prefix])=>path.startsWith(prefix))
+    const prefix=groups[group][1]
+    scope.value=String(group)
+    file.replaceChildren()
+    for(const source of paths){
+      if(source.startsWith(prefix))file.add(new Option(source.slice(prefix.length),source))
+    }
+    file.value=path
+    const {lines,dependencies}=report.files[path]
+    get('name').textContent=path
+    get('facts').textContent=lines.toLocaleString()+' lines'
+    const calls=get('calls')
+    calls.replaceChildren()
+    function list(title,files){
+      const box=document.createElement('div'), head=document.createElement('h3')
+      head.textContent=title+' · '+files.length
+      box.append(head)
+      const more=document.createElement('details'), summary=document.createElement('summary')
+      summary.textContent='Show '+(files.length-5)+' more'
+      more.append(summary)
+      files.forEach((source,index)=>{
+        const link=document.createElement('a')
+        link.href='#'+encodeURIComponent(source)
+        link.className='pm-item'
+        link.textContent=source.startsWith(prefix)?source.slice(prefix.length):source
+        ;(index<5?box:more).append(link)
+      })
+      if(files.length>5)box.append(more)
+      calls.append(box)
+    }
+    list('Depends on',dependencies)
+    list('Referenced by',paths.filter(source=>report.files[source].dependencies.includes(path)))
+  }
+  scope.onchange=()=>{location.hash=encodeURIComponent(defaults[scope.value])}
+  file.onchange=()=>{location.hash=encodeURIComponent(file.value)}
+  window.addEventListener('hashchange',showFile)
+  showFile()
+})()
+</script>
+</body>
+</html>

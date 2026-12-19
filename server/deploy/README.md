@@ -102,10 +102,9 @@ is required.
 
 Configure a real SMTP provider with TLS, verified sender, and its credentials;
 Mailpit is for local development. Add Google OAuth credentials if testing Google
-sign-in. Extract the matching client's `web-release` artifact into `web/`, so
-`web/index.html` exists, then run `python3 migrate_web_layout.py` to initialize
-`web/current/index.html`. This preserves the flat files and snapshots the initial
-release. Subsequent client releases activate versioned directories atomically. The mobile app does not require visiting the web app for
+sign-in. [Initialize the web directory](#web-delivery-layout) before starting
+the services. Subsequent client releases activate versioned directories atomically.
+The mobile app does not require visiting the web app for
 ordinary reading, but registration verification/reset emails use its routes.
 
 If the GHCR package is private, authenticate Docker on the VM with a restricted
@@ -213,22 +212,40 @@ References:
 - [Docker Compose deployment](https://docs.docker.com/compose/how-tos/production/)
 - [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https)
 
-## Updating the web delivery layout
+## Web delivery layout
 
-For an existing deployment, run `python3 migrate_web_layout.py` from `deploy/`
-before installing the updated Caddyfile. It leaves the running flat directory
-intact. Copy the new Caddyfile into the existing bind-mounted file (preserve its
-inode), then validate and reload only the web process:
+For the first installation, download the matching published `papyrus-<tag>-web.zip`
+and verify it against the release checksums. Set `WEB_ZIP` to its absolute path.
+From `server/deploy` in the matching checkout, initialize the directory once.
+The receiver's archive checks run before the link is created.
+
+```sh
+PYTHONPATH=../../tools/client python3 - "${WEB_ZIP:?Set WEB_ZIP}" <<'PY'
+import hashlib
+import sys
+from pathlib import Path
+from install_web import extract
+
+archive = Path(sys.argv[1])
+initial = Path("web/releases/initial")
+initial.mkdir(parents=True)
+extract(archive, initial)
+(initial / ".artifact-sha256").write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + "\n")
+Path("web/current").symlink_to("releases/initial")
+PY
+```
+
+Keep the parent `web` directory mounted at `/srv/web`. Leave an existing
+`web/current` link in place. If updating a running Caddyfile, preserve its
+bind-mounted inode and validate and reload only the web process.
 
 ```sh
 docker compose --env-file production.env -f compose.yml exec -T web caddy validate --config /etc/caddy/Caddyfile
 docker compose --env-file production.env -f compose.yml exec -T web caddy reload --config /etc/caddy/Caddyfile
 ```
 
-Keep the parent `web` directory mounted at `/srv/web`. Check `/` and `/login` after
-migration. Client delivery credentials and the restricted receiver are documented
-in the client's `docs/RELEASING.md`. This migration needs no database changes and
-must not run the full server deployment script or restart API/PowerSync services.
+Check `/` and `/login` after startup. See the [web deployment account](../../docs/RELEASING.md#web-deployment-account)
+for credentials and the restricted receiver.
 
 ## Observability
 

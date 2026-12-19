@@ -20,10 +20,17 @@ worker processing. Browser checks require the built example and its
 packaged worker. `PAPYRUS_CHROME_EXECUTABLE` selects an installed Chrome;
 `PAPYRUS_SCREENSHOT_DIR` saves review images outside source control.
 
-When changing the worker build or its dependencies, run
-`python3 tool/check_worker_build.py --flutter ../tools/flutter` from `reader/`.
-It rebuilds disposable consumers to verify source and license invalidation,
-dependency resolution, compile failures, native exclusion and Git package consumption.
+For worker build changes, use the example as the consuming app. Rebuild the web
+example after a worker source or license change and check the generated worker
+under `example/build/web/assets/packages/papyrus_reader/assets/`. The browser
+suite must open an EPUB with the rebuilt worker. Check native exclusion
+in a fresh directory so an old web build cannot leave a stale worker.
+
+```sh
+bundle=$(mktemp -d)
+(cd example && ../../tools/flutter build bundle --no-pub --asset-dir="$bundle")
+test -f "$bundle/AssetManifest.bin" && test ! -e "$bundle/packages/papyrus_reader/assets/epub_worker"
+```
 
 Record tested revisions, platforms and remaining checks in the PR. Synthetic
 fixtures and CI builds do not establish real-device or arbitrary publisher-book

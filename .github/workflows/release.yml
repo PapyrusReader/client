@@ -36,10 +36,10 @@ jobs:
           REHEARSAL: ${{ inputs.rehearsal }}
         run: |
           if [[ "$EVENT" == push ]]; then
-            python3 tools/release/version.py client --production --base "$BEFORE"
+            python3 tools/release/version.py --production --base "$BEFORE"
           else
             test "$REHEARSAL" = true
-            python3 tools/release/version.py client --manual --rehearsal
+            python3 tools/release/version.py --manual --rehearsal
           fi
           python3 tools/release/prepare.py check
   build-android:
@@ -73,7 +73,7 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          python ../tools/release/version.py client --endpoints
+          python ../tools/release/version.py --endpoints
           test -n "$KEYSTORE_BASE64" && test -n "$ANDROID_KEYSTORE_PASSWORD" && test -n "$ANDROID_KEY_ALIAS" && test -n "$ANDROID_KEY_PASSWORD" || { echo "Configure the Android upload-key secrets in the release environment"; exit 1; }
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
           chmod 600 "$ANDROID_KEYSTORE_PATH"
@@ -144,7 +144,7 @@ jobs:
         uses: ./.github/actions/setup-flutter
 
       - name: Validate release configuration
-        run: python ../tools/release/version.py client --endpoints
+        run: python ../tools/release/version.py --endpoints
 
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
@@ -197,7 +197,7 @@ jobs:
         uses: ./.github/actions/setup-flutter
 
       - name: Validate release configuration
-        run: python ../tools/release/version.py client --endpoints
+        run: python ../tools/release/version.py --endpoints
 
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
@@ -250,7 +250,7 @@ jobs:
         uses: ./.github/actions/setup-flutter
 
       - name: Validate release configuration
-        run: python ../tools/release/version.py client --endpoints
+        run: python ../tools/release/version.py --endpoints
 
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
