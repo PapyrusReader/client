@@ -3,7 +3,6 @@
 from typing import Any
 
 from papyrus.core.exceptions import ValidationError
-from papyrus.services.library_validation import finite_number
 
 
 def _index(value: Any) -> bool:
@@ -11,7 +10,10 @@ def _index(value: Any) -> bool:
 
 
 def _fraction(value: Any) -> bool:
-    return finite_number(value) and 0 <= value <= 1
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return False
+
+    return 0 <= value <= 1
 
 
 def _valid_pdf_rectangle(rectangle: Any, start_page: int, end_page: int) -> bool:

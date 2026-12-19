@@ -28,6 +28,7 @@ import 'epub_paginator.dart';
 import 'epub_progress_index.dart';
 import 'epub_rich_layout.dart';
 import 'worker/epub_worker.dart';
+import 'worker/epub_worker_factory.dart';
 
 part 'epub_viewport.dart';
 part 'epub_pager.dart';
