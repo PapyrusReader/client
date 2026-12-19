@@ -108,6 +108,43 @@ final class EpubProgressIndex implements ReaderPageMap {
     return (page + ((offset - start) / (end - start)).clamp(0, 1)) / pageCount;
   }
 
+  @override
+  Iterable<({double start, double end, double pagesPerUnit})> coverage(
+    int chapter,
+    double from,
+    double to,
+  ) sync* {
+    if (!estimated || _breaks.isEmpty) {
+      yield (
+        start: pageProgress(chapter, from),
+        end: pageProgress(chapter, to),
+        pagesPerUnit: pageCount.toDouble(),
+      );
+      return;
+    }
+
+    // Keep the same text coordinates as a book with an editable page count.
+    // The last text page can be shorter, but still carries one page of credit.
+    final total = starts.last;
+    final start = starts[chapter] + (lengths[chapter] * from).round();
+    final end = starts[chapter] + (lengths[chapter] * to).round();
+    final last = _breaks.last;
+    if (start < last) {
+      yield (
+        start: start / total,
+        end: math.min(end, last) / total,
+        pagesPerUnit: total / ReaderPageMap.charactersPerPage,
+      );
+    }
+    if (end > last) {
+      yield (
+        start: math.max(start, last) / total,
+        end: end / total,
+        pagesPerUnit: total / (total - last),
+      );
+    }
+  }
+
   final List<int> lengths;
   final List<int> starts;
 

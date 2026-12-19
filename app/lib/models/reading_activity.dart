@@ -16,6 +16,32 @@ class PageCoverage {
   final double pagesPerUnit;
   final bool estimated;
 
+  static String bookKey(String bookId) => '$bookId:epub:book';
+
+  /// Restore the same book coordinates even when a count edit changes the
+  /// number of partitions needed to fit the sync limit.
+  PageCoverage? bookRange(String bookId) {
+    final base = bookKey(bookId);
+    if (key == base) return this;
+    if (!key.startsWith('$base:')) return null;
+
+    final parts = key.substring(base.length + 1).split(':');
+    if (parts.length != 2) return null;
+    final units = int.tryParse(parts.first);
+    final unit = int.tryParse(parts.last);
+    if (units == null || unit == null || units < 2 || units > 9007199254740991 || unit < 0 || unit >= units) {
+      return null;
+    }
+
+    return PageCoverage(
+      key: base,
+      start: (unit + start) / units,
+      end: (unit + end) / units,
+      pagesPerUnit: pagesPerUnit * units,
+      estimated: estimated,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
     'key': key,
     'start': start,

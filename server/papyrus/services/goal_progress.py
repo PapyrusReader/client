@@ -1,11 +1,12 @@
 """Deterministic goal projections over owned activity; no shared counters."""
 
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule
+from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule, PageCoverage
 
 
 def calendar_period(goal: GoalDefinition, at: datetime) -> tuple[datetime, datetime]:
@@ -76,6 +77,50 @@ def union_length(ranges: list[tuple[float, float]]) -> float:
     return total + end - start
 
 
+def _book_range(extent: PageCoverage, book_key: str) -> tuple[float, float, float] | None:
+    """Undo sync partitions so page count edits cannot shift previously read ranges."""
+    if extent.key == book_key:
+        return extent.start, extent.end, extent.pages_per_unit
+
+    if not extent.key.startswith(f"{book_key}:"):
+        return None
+
+    parts = extent.key[len(book_key) + 1 :].split(":")
+    if len(parts) != 2 or not all(part.isdecimal() for part in parts):
+        return None
+
+    units, unit = map(int, parts)
+    if not 2 <= units <= 2**53 - 1 or unit >= units:
+        return None
+
+    return (unit + extent.start) / units, (unit + extent.end) / units, extent.pages_per_unit * units
+
+
+def _add_coverage(ranges: list[tuple[float, float]], start: float, end: float) -> float:
+    """Merge a range into a sorted union and return only the newly exposed fraction."""
+    first = bisect_left(ranges, (start, end))
+
+    if first and ranges[first - 1][1] >= start:
+        first -= 1
+
+    last = first
+    previous = 0.0
+
+    while last < len(ranges) and ranges[last][0] <= end:
+        left, right = ranges[last]
+
+        if left <= start and right >= end:
+            return 0.0
+
+        previous += right - left
+        start = min(start, left)
+        end = max(end, right)
+        last += 1
+
+    ranges[first:last] = [(start, end)]
+    return end - start - previous
+
+
 def effective_activities(ledger: list[Activity]) -> list[Activity]:
     unique = {activity.id: activity for activity in ledger}
     reversed_ids = {activity.correction_of for activity in unique.values() if activity.kind == "reversal"}
@@ -94,7 +139,7 @@ def project_goal(goal: GoalDefinition, ledger: list[Activity], now: datetime) ->
     coverage: dict[tuple[object, ...], list[tuple[float, float]]] = defaultdict(list)
     scales: dict[tuple[object, ...], float] = {}
     finished = set()
-    manual_pages = 0
+    pages = 0.0
     estimated = False
     counted = []
 
@@ -120,14 +165,24 @@ def project_goal(goal: GoalDefinition, ledger: list[Activity], now: datetime) ->
                 finished.add(activity.book_id)
                 contributed = True
             elif activity.kind == "reading":
-                manual_pages += activity.pages
+                pages += activity.pages
                 contributed = bool(activity.pages or activity.coverage)
                 day = point.astimezone(zone).date()
 
+                book_key = f"{activity.book_id}:epub:book"
+
                 for extent in activity.coverage:
-                    key = (day, activity.book_id, extent.key)
-                    coverage[key].append((extent.start, extent.end))
-                    scales.setdefault(key, extent.pages_per_unit)
+                    book_range = _book_range(extent, book_key)
+
+                    if book_range is None:
+                        key = (day, activity.book_id, extent.key)
+                        start_at, end_at = extent.start, extent.end
+                        scale = scales.setdefault(key, extent.pages_per_unit)
+                    else:
+                        key = (day, activity.book_id, book_key)
+                        start_at, end_at, scale = book_range
+
+                    pages += _add_coverage(coverage[key], start_at, end_at) * scale
                     estimated |= extent.estimated
 
         if activity.kind == "reading":
@@ -159,7 +214,7 @@ def project_goal(goal: GoalDefinition, ledger: list[Activity], now: datetime) ->
 
     daily_seconds = {day: union_length(intervals) for day, intervals in times.items()}
     qualified = {day for day, seconds in daily_seconds.items() if seconds >= goal.minimum_minutes * 60}
-    pages = manual_pages + sum(union_length(intervals) * scales[key] for key, intervals in coverage.items())
+
     # Match the client when scaling a normalized range leaves a whole page just below an integer.
     whole_pages = round(pages)
     if abs(pages - whole_pages) < 1e-9:

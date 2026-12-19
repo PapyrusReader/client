@@ -180,7 +180,7 @@ class ReadingActivityTracker {
     for (var unit = start.floor(); unit < end && coverage.length < 1000; unit++) {
       coverage.add(
         PageCoverage(
-          key: units == 1 ? key : '$key:$unit',
+          key: units == 1 ? key : '$key:$units:$unit',
           start: (start - unit).clamp(0, 1),
           end: (end - unit).clamp(0, 1),
           pagesPerUnit: pages / units,
@@ -210,10 +210,17 @@ class ReadingActivityTracker {
       final locator = _event!.locator;
 
       if (pageMap != null && locator is EpubReaderLocator) {
-        final from = pageMap.pageProgress(locator.spineIndex, extent.start);
-        final to = pageMap.pageProgress(locator.spineIndex, extent.end);
+        for (final range in pageMap.coverage(locator.spineIndex, extent.start, extent.end)) {
+          _addPageCoverage(
+            coverage,
+            PageCoverage.bookKey(book.id),
+            range.start,
+            range.end,
+            range.pagesPerUnit,
+            pageMap.estimated,
+          );
+        }
 
-        _addPageCoverage(coverage, '${book.id}:epub:book', from, to, pageMap.pageCount.toDouble(), pageMap.estimated);
         continue;
       }
 

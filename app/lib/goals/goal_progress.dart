@@ -232,7 +232,7 @@ GoalProgress projectGoal(
   var hasCreationCutoff = false;
   final pageCredits = <String, double>{};
   var remainingPages = goal.targetValue.toDouble();
-  var manualPages = 0;
+  var pageCount = 0.0;
   var estimated = false;
 
   final boundaries =
@@ -277,25 +277,26 @@ GoalProgress projectGoal(
       }
 
       if (activity.kind == 'reading') {
-        manualPages += activity.pages;
         contributed |= activity.pages > 0 || activity.coverage.isNotEmpty;
         final day = GoalCalendar.midnight(point, goal.timezone);
         var addedPages = activity.pages.toDouble();
 
         for (final coverage in activity.coverage) {
-          final key = '${day.toIso8601String()}:${activity.bookId}:${coverage.key}';
-          final scale = scales.putIfAbsent(key, () => coverage.pagesPerUnit);
+          final bookRange = coverage.bookRange(activity.bookId);
+          final range = bookRange ?? coverage;
+          final key = '${day.toIso8601String()}:${activity.bookId}:${range.key}';
           final ranges = pages.putIfAbsent(key, () => []);
+          final extended = _addCoverage(ranges, range.start, range.end);
 
-          if (goal.type == GoalType.pages) {
-            final extended = _addCoverage(ranges, coverage.start, coverage.end);
-            estimated |= coverage.estimated && extended > 0 && remainingPages > addedPages;
-            addedPages += extended * scale;
-          } else {
-            ranges.add((coverage.start, coverage.end));
-            estimated |= coverage.estimated;
-          }
+          // Book coordinates survive metadata edits. Older chapter records
+          // retain their original per-day calibration.
+          final scale = bookRange?.pagesPerUnit ?? scales.putIfAbsent(key, () => coverage.pagesPerUnit);
+          estimated |=
+              coverage.estimated && (goal.type != GoalType.pages || extended > 0 && remainingPages > addedPages);
+          addedPages += extended * scale;
         }
+
+        pageCount += addedPages;
 
         if (goal.type == GoalType.pages && addedPages > 0 && remainingPages > 0) {
           final credit = min(normalizePageCount(addedPages), remainingPages);
@@ -411,10 +412,6 @@ GoalProgress projectGoal(
     contributions.removeWhere((day, entries) => entries.isEmpty);
     creditedSeconds = unionLength(activityIntervals.values.expand((intervals) => intervals).toList());
   }
-
-  final pageCount =
-      manualPages +
-      pages.entries.fold<double>(0, (total, entry) => total + unionLength(entry.value) * scales[entry.key]!);
 
   counted.sort((left, right) => right.startTime.compareTo(left.startTime));
 

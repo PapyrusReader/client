@@ -5,6 +5,8 @@ import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/models/book.dart';
+import 'package:papyrus/models/reading_goal.dart';
+import 'package:papyrus/goals/goal_progress.dart';
 import 'package:papyrus/reader/reading_activity_tracker.dart';
 import 'package:papyrus/reader/reader_session.dart';
 import 'package:papyrus/reader/reader_book_adapter.dart';
@@ -18,6 +20,58 @@ import 'package:papyrus_reader/src/engine/epub/worker/epub_worker.dart';
 import 'reading_activity_tracker_test.dart' show RecordingRepository;
 
 void main() {
+  test('page count edits only affect new text, including when switching to text-based pages', () async {
+    final start = DateTime.utc(2026, 11, 2, 12);
+    var now = start;
+    final repository = RecordingRepository();
+    final goal = ReadingGoal(
+      id: 'goal',
+      type: GoalType.pages,
+      targetValue: 200,
+      period: GoalPeriod.custom,
+      startDate: start,
+      createdAt: start,
+      endDate: start.add(const Duration(days: 1)),
+      timezone: 'UTC',
+    );
+
+    Future<void> read(int? count, double from, double to, double expected, double credit) async {
+      final tracker = ReadingActivityTracker(
+        repository: repository,
+        book: Book(id: 'book', title: 'Book', author: '', addedAt: start, pageCount: count),
+        shelfIds: [],
+        deviceId: 'one',
+        onError: (error) => fail('$error'),
+        now: () => now,
+      )..pages = EpubProgressIndex([1600], pageCount: count);
+
+      tracker.onActivity(
+        ReaderActivityEvent(
+          ready: true,
+          visible: true,
+          cause: ReaderNavigationCause.viewport,
+          locator: EpubReaderLocator(spineIndex: 0, localProgression: from, totalProgression: from),
+          coverage: [ReaderContentCoverage(key: 'epub:0', start: from, end: to)],
+        ),
+      );
+      now = now.add(const Duration(seconds: 10));
+      await tracker.close();
+      final ledger = repository.records.values;
+      final progress = projectGoal(goal, ledger, now, collectContributions: true);
+      expect(progress.pages, closeTo(expected, 1e-9));
+      expect(progress.pagesFor(ledger.last), closeTo(credit, 1e-9));
+      expect(projectGoal(goal.copyWith(type: GoalType.minutes), ledger, now).pages, closeTo(expected, 1e-9));
+    }
+
+    await read(100, 0, .1, 10, 10);
+    await read(200, .1, .2, 30, 20);
+    await read(100, .15, .25, 35, 5);
+    await read(100, .5, 1, 85, 50);
+    await read(null, .5, 1, 85, 0);
+    await read(null, .25, .5, 85 + 400 / 1500, 400 / 1500);
+    await read(200000, 0, 1, 85 + 400 / 1500, 0);
+  });
+
   test('large page counts keep coverage within sync limits across a unit boundary', () async {
     var now = DateTime.utc(2026, 11, 2, 12);
     final repository = RecordingRepository();

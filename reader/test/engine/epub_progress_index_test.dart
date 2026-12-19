@@ -61,6 +61,28 @@ void main() {
     expect(text.pageProgress(1, 1), 1);
   });
 
+  test(
+    'a short last page keeps its full credit in stable text coordinates',
+    () {
+      final text = EpubProgressIndex([1000, 600]);
+      final known = EpubProgressIndex([1000, 600], pageCount: 100);
+      final ranges = text.coverage(1, 0, 1).toList();
+      final whole = known.coverage(1, 0, 1).single;
+
+      expect(ranges.first.start, whole.start);
+      expect(ranges.last.end, whole.end);
+      expect(ranges.first.end, ranges.last.start);
+      expect(
+        (ranges.first.end - ranges.first.start) * ranges.first.pagesPerUnit,
+        closeTo(500 / 1500, 1e-9),
+      );
+      expect(
+        (ranges.last.end - ranges.last.start) * ranges.last.pagesPerUnit,
+        1,
+      );
+    },
+  );
+
   test('empty spine items remain addressable without division by zero', () {
     final index = EpubProgressIndex([0, 0]);
     expect(index.progress(0), 0);

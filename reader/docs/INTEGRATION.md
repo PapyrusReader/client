@@ -65,10 +65,15 @@ plain numbers in both cases. Hosts can check `ReaderPageMap.estimated` for the
 source. A host that omits `pagination` gets chapter layout counts.
 
 The callback receives a session-local `ReaderPageMap`. Use `pageNumber` for the
-visible location. For reading activity, map both ends of each exposed chapter
-range through `pageProgress` and merge overlapping ranges before multiplying by
-`pageCount`. This counts partial pages and excludes gaps in publisher numbering.
-Keep saving the locator to resume at the same text after layout changes.
+visible location and keep saving the locator to resume at the same text after
+layout changes.
+
+For reading activity, pass the exposed chapter range to `coverage`. Process the
+returned ranges in reading order. For each range, multiply only the newly covered
+fraction by its own `pagesPerUnit`. A page count edit changes the value of new
+text while earlier credit stays intact. A short final text page can have a
+different rate and still counts as one full page. Publisher numbering gaps do
+not earn credit.
 
 ## Optional activity observations
 

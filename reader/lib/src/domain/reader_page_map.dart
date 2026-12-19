@@ -7,8 +7,15 @@ abstract interface class ReaderPageMap {
   int get pageCount;
   bool get estimated;
 
-  /// Fractional page position normalized to the whole book, for reading coverage.
+  /// Fractional page position normalized to the whole book.
   double pageProgress(int chapter, double chapterFraction);
+
+  /// Stable coverage coordinates and the value of each newly read unit.
+  Iterable<({double start, double end, double pagesPerUnit})> coverage(
+    int chapter,
+    double from,
+    double to,
+  );
 
   int pageNumber(EpubReaderLocator locator);
 
