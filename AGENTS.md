@@ -16,6 +16,10 @@ Check the working tree before editing and keep unrelated changes intact.
 
 - Follow [CODING_STYLE.md](CODING_STYLE.md) for changed client and server code.
   Use the shared `tools/flutter`, `tools/dart` and `tools/papyrus` wrappers.
+- For changes across modules, inspect callers with `tools/papyrus architecture`
+  and run `tools/papyrus check architecture`. Follow the
+  [architecture guide](DEVELOPMENT.md#architecture-and-code-health) for setup
+  and review existing exceptions before changing the baseline.
 - Preserve offline access, profile isolation, user media, queued writes and saved
   reading positions. Use the existing design tokens and e-ink motion preferences.
 - Use the guarded CLI for database tests. Fixtures truncate data and rebuild

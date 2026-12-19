@@ -83,7 +83,7 @@ class WorkspaceCommandsTest(unittest.TestCase):
             self.assertEqual(cli.check("all"), 0)
         self.assertEqual(
             [call.args[0] for call in checks.call_args_list],
-            ["tooling", "client", "reader", "server"],
+            ["tooling", "architecture", "client", "reader", "server"],
         )
 
     def test_all_flutter_dependencies_enforce_locks(self):
