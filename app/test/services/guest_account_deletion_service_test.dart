@@ -9,7 +9,6 @@ import 'package:papyrus/models/bookmark.dart';
 import 'package:papyrus/opds/opds_catalog_store.dart';
 import 'package:papyrus/opds/opds_catalogs.dart';
 import 'package:papyrus/opds/opds_downloads.dart';
-import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_library.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/opds/opds_resource_cache.dart';

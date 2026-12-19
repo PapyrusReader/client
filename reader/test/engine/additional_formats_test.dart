@@ -8,6 +8,7 @@ import 'package:kindle_unpack/kindle_unpack.dart';
 import 'package:archive/archive.dart' show ZLibEncoder;
 import 'package:papyrus_reader/papyrus_reader.dart';
 import 'package:papyrus_reader/src/engine/epub/worker/epub_worker.dart';
+import 'package:papyrus_reader/src/engine/epub/worker/epub_worker_factory.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../support/pdfium_test_setup.dart';

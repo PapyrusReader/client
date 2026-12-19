@@ -12,7 +12,7 @@ from papyrus.models import SyncReadingTimer
 from papyrus.schemas.reading_timer import TimerPayload
 from papyrus.schemas.sync import PowerSyncCrudMutation
 from papyrus.schemas.tracking import Activity
-from papyrus.services.library_sync import tombstoned
+from papyrus.services.library_rows import tombstoned
 from papyrus.services.tracking_validation import check_reference
 
 BOOK_PROGRESS_FIELDS = {

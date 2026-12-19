@@ -14,7 +14,7 @@ from papyrus.schemas.goal import CreateGoalRequest, Goal, UpdateGoalRequest
 from papyrus.schemas.sync import PowerSyncCrudMutation
 from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule, StatisticsReset
 from papyrus.services.goal_progress import calendar_period, project_goal
-from papyrus.services.library_sync import owned_row
+from papyrus.services.library_rows import owned_row
 from papyrus.services.sync import apply_powersync_upload_batch
 
 
