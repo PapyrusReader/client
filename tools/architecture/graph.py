@@ -39,15 +39,19 @@ def python_edges(source, text, modules):
                 yield modules[name]
 
 
-def dart_edges():
-    """Read imports, exports, conditional branches and the library side of part directives."""
+def ast_grep():
     binary = HERE / "node_modules/.bin" / ("ast-grep.cmd" if os.name == "nt" else "ast-grep")
 
     if not binary.exists():
         raise RuntimeError("Run npm ci --prefix tools/architecture to install the pinned ast-grep CLI.")
 
+    return binary
+
+
+def dart_edges():
+    """Read imports, exports, conditional branches and the library side of part directives."""
     matches = subprocess.check_output(
-        [binary, "scan", "--rule", HERE / "dart-edges.yml", "--json=stream", "app/lib", "app/test", "reader/lib"],
+        [ast_grep(), "scan", "--rule", HERE / "dart-edges.yml", "--json=stream", "app/lib", "app/test", "reader/lib"],
         text=True,
     )
 
@@ -83,13 +87,17 @@ def source_files():
     return files
 
 
-def scan():
-    files = source_files()
-    modules = {
+def python_modules(files):
+    return {
         path.removeprefix("server/").removesuffix(".py").replace("/", ".").removesuffix(".__init__"): path
         for path in files
         if path.endswith(".py")
     }
+
+
+def scan():
+    files = source_files()
+    modules = python_modules(files)
     edges = defaultdict(set)
     sizes = {}
 
@@ -132,14 +140,16 @@ BOUNDARIES = [
 ]
 
 
+def forbidden_imports(rule, source, targets, forbidden):
+    for target in targets:
+        if target.startswith(forbidden):
+            yield f"{rule} {source} -> {target}"
+
+
 def boundary_violations(source, targets):
     for rule, origin, forbidden in BOUNDARIES:
-        if not source.startswith(origin):
-            continue
-
-        for target in targets:
-            if target.startswith(forbidden):
-                yield f"{rule} {source} -> {target}"
+        if source.startswith(origin):
+            yield from forbidden_imports(rule, source, targets, forbidden)
 
 
 def violations(graph, edges):
@@ -147,9 +157,7 @@ def violations(graph, edges):
         yield from boundary_violations(source, targets)
 
     for source in reachable(graph, PROCESSOR):
-        for target in edges.get(source, ()):
-            if target.startswith(("package:flutter/", "dart:ui")):
-                yield f"pure-epub-processing {source} -> {target}"
+        yield from forbidden_imports("pure-epub-processing", source, edges.get(source, ()), ("package:flutter/", "dart:ui"))
 
     yield from cycle_edges(graph)
 
