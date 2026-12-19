@@ -1,7 +1,3 @@
-cycle reader/lib/src/engine/epub/worker/epub_worker.dart -> reader/lib/src/engine/epub/worker/epub_worker_native.dart
-cycle reader/lib/src/engine/epub/worker/epub_worker.dart -> reader/lib/src/engine/epub/worker/epub_worker_web.dart
-cycle reader/lib/src/engine/epub/worker/epub_worker_native.dart -> reader/lib/src/engine/epub/worker/epub_worker.dart
-cycle reader/lib/src/engine/epub/worker/epub_worker_web.dart -> reader/lib/src/engine/epub/worker/epub_worker.dart
 cycle server/papyrus/models/auth.py -> server/papyrus/models/user.py
 cycle server/papyrus/models/user.py -> server/papyrus/models/auth.py
 cycle server/papyrus/services/library_sync.py -> server/papyrus/services/tracking_validation.py
