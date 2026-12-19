@@ -50,7 +50,7 @@ Add the narrowest regression for changed behavior. UI changes need a relevant
 widget test and visual verification when a running target is available. Analyze
 and run relevant tests before broadening to full suites. Report warnings and
 unrun platform checks accurately; passing desktop tests alone does not prove web
-or mobile behavior. Live sync and OPDS network tests are opt-in and need services.
+or mobile behavior. Live sync tests are opt-in and need services.
 
 For auth/sync contract changes, inspect the corresponding server schemas, routes,
 services and the [PowerSync rules](../server/powersync/sync-config.yaml), using the workspace sync-contract skill.

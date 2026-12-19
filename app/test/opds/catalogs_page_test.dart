@@ -1242,17 +1242,17 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('open publication details cannot download after catalog or account changes', (tester) async {
-    final harness = await _CatalogPageHarness.mount(tester, (_) => _feedResponse('Books', publications: [_book()]));
+  for (final change in ['catalog', 'account']) {
+    testWidgets('open publication details cannot download after switching the $change', (tester) async {
+      final harness = await _CatalogPageHarness.mount(tester, (_) => _feedResponse('Books', publications: [_book()]));
 
-    for (final changeAccount in [false, true]) {
       await tester.tap(find.text('A book'));
       await _settleNetwork(tester);
       await tester.tap(find.text('Add to library'));
       await tester.pumpAndSettle();
       expect(find.text('Download EPUB'), findsOneWidget);
 
-      if (changeAccount) {
+      if (change == 'account') {
         harness.catalogs.setScope('local--other');
       } else {
         await harness.catalogs.save(
@@ -1267,15 +1267,9 @@ void main() {
       expect(harness.downloads.jobs, isEmpty);
       expect(harness.importAttempts, 0);
       expect(harness.requests.where((uri) => uri.path.endsWith('.epub')), isEmpty);
-      await tester.tap(find.text('Close'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Back to catalog'));
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-    }
-
-    expect(tester.takeException(), isNull);
-  });
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('an editor opened in another account cannot save into the active account', (tester) async {
     final harness = await _CatalogPageHarness.mount(

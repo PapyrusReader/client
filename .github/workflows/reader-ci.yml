@@ -1,6 +1,11 @@
 name: Reader CI
 
-on: workflow_call
+on:
+  workflow_call:
+    inputs:
+      tests_only:
+        type: boolean
+        default: false
 
 defaults:
   run:
@@ -33,6 +38,7 @@ jobs:
         working-directory: reader/tool/browser
 
   desktop-build:
+    if: ${{ !inputs.tests_only }}
     strategy:
       matrix:
         include:

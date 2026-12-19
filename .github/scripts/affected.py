@@ -24,6 +24,7 @@ CONTRACT_PATHS = (
 )
 RULES = [
     (("app/**",), {"app"}),
+    (("app/test/goals/fixtures/projections.json",), {"server"}),
     (("reader/**",), {"reader"}),
     (("reader/lib/**", "reader/bin/**", "reader/assets/**", "reader/third_party/**",
       "reader/pubspec.yaml", "reader/tool/epub_worker.dart", "reader/LICENSE"), {"app", "linux", "windows"}),
@@ -34,7 +35,7 @@ RULES = [
     (("server/deploy/**", "server/powersync/**", "server/docker-compose.yml", "server/tools/**",
       "server/pyproject.toml", "tools/check_deployments.py"), {"layout"}),
     (("app/linux/**", "packaging/linux/**", "tools/client/*linux*", "tools/client/*appimage*",
-      "tools/client/setup_packaging_apparmor.sh", "tools/client/check_packaged_reader.sh", "docs/INSTALL.md"), {"linux"}),
+      "tools/client/setup_packaging_apparmor.sh", "tools/client/check_packaged_reader.sh"), {"linux"}),
     (("app/windows/**", "app/test/fixtures/update_installer.dart", "packaging/windows/**", "tools/client/*.ps1",
       "docs/INSTALL.md", "docs/WINDOWS_TESTING.md"), {"windows"}),
     (("app/lib/reader/**", "app/integration_test/*desktop*", "app/lib/updates/**", "app/pubspec.*",
@@ -42,7 +43,8 @@ RULES = [
     (("app/android/**", "app/lib/updates/**", "app/pubspec.*", "tools/client/check_android_distribution.py"), {"android"}),
     (("tools/papyrus",), {"server", "tooling"}),
     ((".github/scripts/test_affected.py", "tools/dart", "tools/flutter", "tools/dart-mcp",
-      "tools/architecture/**", ".github/workflows/resilience.yml",
+      "tools/architecture/**", ".github/workflows/resilience.yml", ".github/workflows/prepare-release.yml",
+      ".github/workflows/delivery.yml",
       "tools/client/**", "tools/release/**", "tools/backup/**", "tools/tests/**",
       "app/pubspec.yaml", "server/pyproject.toml", "server/uv.lock", "docs/_static/openapi.json"), {"tooling"}),
     ((".fvmrc", ".github/actions/setup-flutter/**"), FLUTTER),
@@ -55,8 +57,7 @@ RULES = [
     ((".github/workflows/release-checks.yml",), {"android"}),
     ((".github/workflows/observability-ci.yml",), {"observability", "layout"}),
     ((".github/workflows/sync-ci.yml",), {"sync"}),
-    ((".github/workflows/release.yml", ".github/workflows/prepare-release.yml", ".github/workflows/delivery.yml"),
-     {"tooling", "layout", "android", "linux", "windows"}),
+    ((".github/workflows/release.yml",), {"tooling", "layout", "android", "linux", "windows"}),
     ((".vscode/**", "public/**", "*.md", ".agents/**", ".codex/**",
       ".github/ISSUE_TEMPLATE/**", ".github/FUNDING.yml", ".gitattributes", "LICENSE"), set()),
 ]
@@ -80,29 +81,32 @@ def review_notes(paths):
     ]
 
 
+def reader_tests_only(paths):
+    tests = ("reader/test/", "reader/example/test/", "reader/tool/browser/")
+    return bool(paths) and all(path.startswith(tests) for path in paths)
+
+
+def documentation_only(path):
+    directories = ("app/", "reader/docs/", "server/deploy/", "observability/")
+    return path.endswith("/AGENTS.md") or (path.endswith(".md") and path.startswith(directories))
+
+
+def jobs_for(path):
+    if documentation_only(path):
+        return set()
+    if path.startswith("tools/client/tests/"):
+        return {"tooling"}
+    if path.startswith("server/frontend/dev-pages/templates/"):
+        return {"dev_pages", "server"}
+    if path.startswith("server/frontend/dev-pages/"):
+        return {"dev_pages"}
+
+    matches = [jobs for patterns, jobs in RULES if any(fnmatchcase(path, pattern) for pattern in patterns)]
+    return set().union(*matches) if matches else LANES
+
+
 def select(paths):
-    selected = set()
-    for path in paths:
-        if path.endswith("/AGENTS.md"):
-            continue
-        if path.endswith(".md") and path.startswith(("app/", "reader/docs/", "server/deploy/", "observability/")):
-            continue
-        if path.startswith("tools/client/tests/"):
-            selected.add("tooling")
-            continue
-        if path.startswith("server/frontend/dev-pages/"):
-            selected.add("dev_pages")
-            if path.startswith("server/frontend/dev-pages/templates/"):
-                selected.add("server")
-            continue
-        matched = False
-        for patterns, lanes in RULES:
-            if any(fnmatchcase(path, pattern) for pattern in patterns):
-                selected.update(lanes)
-                matched = True
-        if not matched:
-            return sorted(LANES)
-    return sorted(selected)
+    return sorted(set().union(*(jobs_for(path) for path in paths)))
 
 
 if __name__ == "__main__":
@@ -115,6 +119,9 @@ if __name__ == "__main__":
         paths = sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0")
         changed = list(filter(None, paths))
         print(json.dumps(select(changed)))
+        if reader_tests_only(changed) and os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                print("reader_tests_only=true", file=output)
         notes = review_notes(changed)
         if notes and os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:

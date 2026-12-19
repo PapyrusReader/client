@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       lanes: ${{ steps.diff.outputs.lanes }}
+      reader_tests_only: ${{ steps.diff.outputs.reader_tests_only }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,6 +76,8 @@ jobs:
     needs: select
     if: contains(fromJSON(needs.select.outputs.lanes), 'reader')
     uses: ./.github/workflows/reader-ci.yml
+    with:
+      tests_only: ${{ needs.select.outputs.reader_tests_only == 'true' }}
 
   docs:
     needs: select

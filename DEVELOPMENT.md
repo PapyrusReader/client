@@ -82,11 +82,16 @@ Provider-backed auth tests require separate credentials and are opt-in.
 
 | When | What runs |
 | --- | --- |
-| PR to `development` or `master` | [CI](.github/workflows/ci.yml) runs [affected checks](.github/scripts/affected.py). Unknown paths select every job. The required **Code quality checks** status fails if any selected job fails, is cancelled or is skipped. |
+| PR to `development` or `master` | [CI](.github/workflows/ci.yml) runs [affected checks](.github/scripts/affected.py). Unknown paths select every job. The required **Code quality checks** status fails if any selected job group fails, is cancelled or is skipped. |
 | Manual **CI** run | All component, platform, packaging and sync checks. |
 | Merge to either branch | [Client CI](.github/workflows/client-ci.yml) refreshes Codecov coverage when client inputs change. |
 | Monday or manual **Reader journeys and recovery** | [Browser history, native journeys](docs/JOURNEY_TESTING.md), architecture explorer and reader measurements. |
 | Production | [Release preparation, publication and retry](RELEASING.md) have separate controls. [Pages](.github/workflows/docs-deploy.yml) publishes documentation changes from `master`. |
+
+Changes confined to reader tests or browser scripts run the reader and web tests
+without building the three desktop examples. Android checks both distributions
+on one runner. The app and server share the [goal projection cases](app/test/goals/fixtures/projections.json).
+Changing those cases selects both suites.
 
 To preview the selected jobs after committing a change, run
 `git diff --no-renames --name-only -z origin/development...HEAD | python3 .github/scripts/affected.py`.
