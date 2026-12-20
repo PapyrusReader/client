@@ -8,14 +8,6 @@ import 'package:papyrus/auth/papyrus_api_config.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/opds/opds_resource_cache.dart';
 
-class OpdsException implements Exception {
-  const OpdsException(this.message);
-  final String message;
-
-  @override
-  String toString() => message;
-}
-
 class OpdsCancelled extends OpdsException {
   const OpdsCancelled() : super('Download cancelled.');
 }
@@ -72,14 +64,6 @@ class OpdsCancellation {
   void removeListener(void Function() listener) => _listeners.remove(listener);
 }
 
-class OpdsResponse {
-  const OpdsResponse({required this.uri, required this.bytes, required this.headers});
-  final Uri uri;
-  final Uint8List bytes;
-  final Map<String, String> headers;
-  String get text => utf8.decode(bytes);
-}
-
 /// Relays every resource through the backend without Papyrus bearer tokens.
 class OpdsHttpClient {
   OpdsHttpClient({http.Client Function()? clientFactory, PapyrusApiConfig Function()? apiConfig, this.cache})
@@ -126,14 +110,6 @@ class OpdsHttpClient {
     }
   }
 
-  static Uri validateUri(Uri uri) {
-    if (!['http', 'https'].contains(uri.scheme) || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
-      throw const OpdsException('Enter an HTTP or HTTPS URL without embedded credentials.');
-    }
-
-    return uri;
-  }
-
   Future<OpdsResponse> get(
     OpdsCatalog catalog,
     Uri uri, {
@@ -142,10 +118,10 @@ class OpdsHttpClient {
     void Function(int received, int? total)? onProgress,
     int maxBytes = 8 * 1024 * 1024,
   }) async {
-    validateUri(catalog.uri);
-    validateUri(uri);
+    validateOpdsUri(catalog.uri);
+    validateOpdsUri(uri);
     cancellation?.check();
-    final relayUri = validateUri(_apiConfig().endpoint('/opds/relay'));
+    final relayUri = validateOpdsUri(_apiConfig().endpoint('/opds/relay'));
     await _acquire(cancellation);
     http.Client? client;
 
@@ -192,7 +168,7 @@ class OpdsHttpClient {
         );
       }
 
-      final finalUri = validateUri(Uri.parse(upstreamUrl));
+      final finalUri = validateOpdsUri(Uri.parse(upstreamUrl));
       final total = response.contentLength;
 
       if (total != null && total > maxBytes) {

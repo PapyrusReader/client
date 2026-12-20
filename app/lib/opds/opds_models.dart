@@ -1,3 +1,32 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+class OpdsException implements Exception {
+  const OpdsException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+Uri validateOpdsUri(Uri uri) {
+  final hasHttpOrigin = const {'http', 'https'}.contains(uri.scheme) && uri.host.isNotEmpty;
+
+  if (!hasHttpOrigin || uri.userInfo.isNotEmpty) {
+    throw const OpdsException('Enter an HTTP or HTTPS URL without embedded credentials.');
+  }
+
+  return uri;
+}
+
+class OpdsResponse {
+  const OpdsResponse({required this.uri, required this.bytes, required this.headers});
+  final Uri uri;
+  final Uint8List bytes;
+  final Map<String, String> headers;
+  String get text => utf8.decode(bytes);
+}
+
 /// A saved catalog contains no authentication secrets.
 class OpdsCatalog {
   OpdsCatalog({required this.id, required this.name, required Uri uri}) : uri = uri.replace(userInfo: '');

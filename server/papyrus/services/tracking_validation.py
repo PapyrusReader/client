@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from papyrus.core.exceptions import ValidationError
 from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule, PeriodRecord, StatisticsReset
-from papyrus.services.library_sync import owned_row, tombstoned
+from papyrus.services.library_rows import owned_row, tombstoned
 
 
 async def validate_tracking_mutation(

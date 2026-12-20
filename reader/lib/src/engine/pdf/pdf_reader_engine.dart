@@ -15,6 +15,7 @@ import '../../domain/pdf_reader_tools.dart';
 import '../reader_engine.dart';
 import 'pdf_facade.dart';
 import '../epub/worker/epub_worker.dart';
+import '../epub/worker/epub_worker_factory.dart';
 
 final class PdfReaderEngine extends ReaderEngine {
   PdfReaderEngine({

@@ -8,76 +8,17 @@ from uuid import UUID
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from papyrus.core.exceptions import ForbiddenError, ValidationError
-from papyrus.models import (
-    SyncAnnotation,
-    SyncBook,
-    SyncBookmark,
-    SyncBookShelf,
-    SyncBookTag,
-    SyncGoalPeriod,
-    SyncNote,
-    SyncReadingActivity,
-    SyncReadingGoal,
-    SyncShelf,
-    SyncStatisticsReset,
-    SyncTag,
-    SyncTombstone,
-)
+from papyrus.core.exceptions import ValidationError
+from papyrus.models import SyncShelf, SyncTombstone
 from papyrus.schemas.sync import PowerSyncCrudMutation
 from papyrus.services import media as media_service
+from papyrus.services.goal_history import preserve_goal_history
+from papyrus.services.library_rows import MODELS, PRIMARY_KEYS, owned_row, tombstoned
 from papyrus.services.library_validation import convert_value, uuid_value
-
-MODELS: dict[str, Any] = {
-    "reading_goals": SyncReadingGoal,
-    "reading_activities": SyncReadingActivity,
-    "goal_periods": SyncGoalPeriod,
-    "statistics_resets": SyncStatisticsReset,
-    "books": SyncBook,
-    "shelves": SyncShelf,
-    "tags": SyncTag,
-    "notes": SyncNote,
-    "annotations": SyncAnnotation,
-    "bookmarks": SyncBookmark,
-    "book_shelves": SyncBookShelf,
-    "book_tags": SyncBookTag,
-}
-
-PRIMARY_KEYS = {
-    "reading_goals": "id",
-    "reading_activities": "id",
-    "goal_periods": "id",
-    "statistics_resets": "id",
-    "books": "book_id",
-    "shelves": "shelf_id",
-    "tags": "tag_id",
-    "notes": "note_id",
-    "annotations": "annotation_id",
-    "bookmarks": "bookmark_id",
-    "book_shelves": "id",
-    "book_tags": "id",
-}
+from papyrus.services.tracking_validation import validate_tracking_mutation
 
 REFERENCES = {"book_id": "books", "shelf_id": "shelves", "tag_id": "tags", "parent_shelf_id": "shelves"}
 MEMBERSHIPS = {"book_shelves", "book_tags"}
-
-
-async def owned_row(session: AsyncSession, user_id: UUID, table: str, row_id: UUID | str) -> Any:
-    row = await session.get(MODELS[table], row_id)
-
-    if row is not None and row.owner_user_id != user_id:
-        raise ForbiddenError(f"Cannot access another user's {table} row")
-
-    return row
-
-
-async def tombstoned(session: AsyncSession, user_id: UUID, table: str, row_id: UUID) -> bool:
-    marker = await session.get(SyncTombstone, (table, row_id))
-
-    if marker is not None and marker.owner_user_id != user_id:
-        raise ForbiddenError("Cannot access another user's deleted entity")
-
-    return marker is not None
 
 
 async def mark_deleted(session: AsyncSession, user_id: UUID, table: str, row_id: UUID) -> None:
@@ -265,8 +206,6 @@ async def apply_library_mutation(
             raise ValidationError("Retain history and append an activity correction instead")
 
         if table == "reading_goals" and row is not None:
-            from papyrus.services.goal_history import preserve_goal_history
-
             await preserve_goal_history(session, user_id, row)
 
         if is_membership:
@@ -296,8 +235,6 @@ async def apply_library_mutation(
         return int(row is not None), paths
 
     if table in {"reading_goals", "reading_activities", "goal_periods", "statistics_resets"}:
-        from papyrus.services.tracking_validation import validate_tracking_mutation
-
         payload = await validate_tracking_mutation(
             session,
             user_id,
