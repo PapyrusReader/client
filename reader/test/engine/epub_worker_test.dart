@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:papyrus_reader/papyrus_reader.dart';
 import 'package:papyrus_reader/src/engine/epub/worker/epub_worker.dart';
+import 'package:papyrus_reader/src/engine/epub/worker/epub_worker_factory.dart';
 import 'package:papyrus_reader/src/engine/epub/worker/epub_content.dart';
 
 import '../support/synthetic_epub.dart';

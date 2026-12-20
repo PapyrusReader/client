@@ -137,7 +137,7 @@ class _CatalogsPageState extends State<CatalogsPage> {
 
   void _navigate(OpdsCatalog catalog, Uri uri, {String query = ''}) {
     try {
-      OpdsHttpClient.validateUri(uri);
+      validateOpdsUri(uri);
 
       context.push(
         Uri(

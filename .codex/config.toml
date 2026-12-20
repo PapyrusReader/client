@@ -6,3 +6,17 @@ command = "bash"
 args = ["-c", 'while [ ! -x tools/dart-mcp ]; do if [ "$PWD" = / ]; then echo "Papyrus workspace not found" >&2; exit 1; fi; cd ..; done; exec ./tools/dart-mcp']
 startup_timeout_sec = 120
 tool_timeout_sec = 120
+
+[mcp_servers.codescene]
+command = "cs-mcp"
+enabled_tools = [
+  "verify_installation", "code_health_score", "code_health_review",
+  "analyze_change_set", "pre_commit_code_health_safeguard",
+  "list_technical_debt_hotspots_for_project", "list_technical_debt_hotspots_for_project_file",
+  "list_technical_debt_goals_for_project", "list_technical_debt_goals_for_project_file",
+  "code_ownership_for_path", "code_health_refactoring_business_case",
+]
+
+[mcp_servers.codescene.env]
+CS_ACCOUNT_ID = "111840"
+CS_DEFAULT_PROJECT_ID = "89497"

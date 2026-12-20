@@ -3,33 +3,9 @@
  *
  * Runs off the main thread so the Flutter UI stays responsive.
  *
- * Message protocol:
- *   Incoming:
- *     { type: 'process', format: 'epub' | 'pdf', bookId, fileData: ArrayBuffer, metadata? }
- *     { type: 'delete',  bookId }
- *     { type: 'getFile', bookId }
- *     { type: 'unpackDictionary', fileData: Uint8Array }
- *     { type: 'hasFile', bookId }
- *     { type: 'localBookFileBytes', requestId, bookIds }
- *     { type: 'clearCachedBookFiles', requestId, bookIds }
- *     { type: 'storeFile', format, bookId, fileData: ArrayBuffer }
- *     { type: 'getCover', requestId, scopeKey, bucket, mediaId }
- *     { type: 'storeCover', requestId, scopeKey, bucket, mediaId, fileData: ArrayBuffer }
- *     { type: 'deleteCover', requestId, scopeKey, bucket, mediaId }
- *     { type: 'promoteCover', requestId, scopeKey, bucket, mediaId, targetMediaId }
- *     { type: 'clearCovers', requestId, scopeKey, bucket }
- *     { type: 'clearCachedCovers', requestId, scopeKey, bucket: 'cached' }
- *
- *   Outgoing:
- *     { type: 'success', action: 'process', bookId, metadata, coverData, coverMimeType, fileSize, fileHash }
- *     { type: 'success', action: 'delete',  bookId }
- *     { type: 'success', action: 'getFile', bookId, fileData }
- *     { type: 'success', action: 'hasFile', bookId, exists }
- *     { type: 'success', action: 'localBookFileBytes', requestId, bytes }
- *     { type: 'success', action: 'clearCachedBookFiles', requestId }
- *     { type: 'success', action: 'storeFile', bookId }
- *     { type: 'success', action: 'promoteCover', requestId, promoted }
- *     { type: 'error',   message }
+ * BookImportService sends a unique requestId with each operation. Echo it on
+ * success and failure, even for overlapping requests for the same bookId.
+ * The dictionary decoder runs in a separate, single-use worker.
  */
 
 'use strict';
@@ -38,56 +14,28 @@
 // Entry point
 // ---------------------------------------------------------------------------
 
-self.onmessage = async (event) => {
-  const msg = event.data;
+const handlers = new Map([
+  ['unpackDictionary', msg => unpackDictionary(msg.fileData)],
+  ['process', handleProcess],
+  ['delete', handleDelete],
+  ['getFile', handleGetFile],
+  ['hasFile', handleHasFile],
+  ['storeFile', handleStoreFile],
+  ['localBookFileBytes', handleLocalBookFileBytes],
+  ['clearCachedBookFiles', handleClearCachedBookFiles],
+  ['getCover', handleGetCover],
+  ['storeCover', handleStoreCover],
+  ['deleteCover', handleDeleteCover],
+  ['promoteCover', handlePromoteCover],
+  ['clearCovers', handleClearCovers],
+  ['clearCachedCovers', handleClearCovers],
+]);
+
+self.onmessage = async ({ data: msg }) => {
   try {
-    switch (msg.type) {
-      case 'unpackDictionary':
-        await unpackDictionary(msg.fileData);
-        break;
-      case 'process':
-        await handleProcess(msg);
-        break;
-      case 'delete':
-        await handleDelete(msg);
-        break;
-      case 'getFile':
-        await handleGetFile(msg);
-        break;
-      case 'hasFile':
-        await handleHasFile(msg);
-        break;
-      case 'localBookFileBytes': {
-        const bytes = await localBookFileBytes(new Set(msg.bookIds));
-        postMessage({type: 'success', action: msg.type, requestId: msg.requestId, bytes});
-        break;
-      }
-      case 'clearCachedBookFiles':
-        await clearCachedBookFiles(new Set(msg.bookIds));
-        postMessage({type: 'success', action: msg.type, requestId: msg.requestId});
-        break;
-      case 'storeFile':
-        await handleStoreFile(msg);
-        break;
-      case 'getCover':
-        await handleGetCover(msg);
-        break;
-      case 'storeCover':
-        await handleStoreCover(msg);
-        break;
-      case 'deleteCover':
-        await handleDeleteCover(msg);
-        break;
-      case 'promoteCover':
-        await handlePromoteCover(msg);
-        break;
-      case 'clearCovers':
-      case 'clearCachedCovers':
-        await handleClearCovers(msg);
-        break;
-      default:
-        postMessage({ type: 'error', message: `Unknown message type: ${msg.type}` });
-    }
+    const handle = handlers.get(msg.type);
+    if (!handle) throw new Error(`Unknown message type: ${msg.type}`);
+    await handle(msg);
   } catch (err) {
     postMessage({
       type: 'error',
@@ -122,55 +70,44 @@ async function unpackDictionary(bytes) {
 }
 
 // ---------------------------------------------------------------------------
-// Process dispatcher — switch on format for future extensibility
+// Book imports
 // ---------------------------------------------------------------------------
 
 async function handleProcess(msg) {
-  const { format, bookId, fileData } = msg;
-  switch (format) {
-    case 'epub':
-      await processEpub(bookId, fileData);
-      break;
-    case 'pdf':
-      await processPdf(bookId, fileData, msg.metadata);
-      break;
-    case 'mobi':
-    case 'azw3':
-    case 'txt':
-    case 'cbr':
-    case 'cbz':
-      await processStoredBook(bookId, fileData, format, msg.metadata);
-      break;
-    default:
-      postMessage({
-        type: 'error',
-        action: 'process',
-        bookId,
-        message: `Unsupported format: ${format}`,
-      });
+  if (msg.format === 'epub') return processEpub(msg);
+
+  if (!['pdf', 'mobi', 'azw3', 'txt', 'cbr', 'cbz'].includes(msg.format)) {
+    throw new Error(`Unsupported format: ${msg.format}`);
   }
+  return processStoredBook(msg);
 }
 
 // ---------------------------------------------------------------------------
-// Delete handler
+// Book storage
 // ---------------------------------------------------------------------------
+
+async function handleLocalBookFileBytes({requestId, bookIds}) {
+  const bytes = await localBookFileBytes(new Set(bookIds));
+  postMessage({type: 'success', action: 'localBookFileBytes', requestId, bytes});
+}
+
+async function handleClearCachedBookFiles({requestId, bookIds}) {
+  await clearCachedBookFiles(new Set(bookIds));
+  postMessage({type: 'success', action: 'clearCachedBookFiles', requestId});
+}
 
 async function handleDelete(msg) {
   const { bookId } = msg;
   await opfsDelete(bookId);
-  postMessage({ type: 'success', action: 'delete', bookId });
+  postMessage({ type: 'success', action: 'delete', requestId: msg.requestId, bookId });
 }
-
-// ---------------------------------------------------------------------------
-// GetFile handler
-// ---------------------------------------------------------------------------
 
 async function handleGetFile(msg) {
   const { bookId } = msg;
   const bytes = await opfsRead(bookId);
   const fileData = bytes ? bytes.buffer : null;
   postMessage(
-    { type: 'success', action: 'getFile', bookId, fileData },
+    { type: 'success', action: 'getFile', requestId: msg.requestId, bookId, fileData },
     fileData ? [fileData] : [],
   );
 }
@@ -178,18 +115,14 @@ async function handleGetFile(msg) {
 async function handleHasFile(msg) {
   const { bookId } = msg;
   const exists = await opfsExists(bookId);
-  postMessage({ type: 'success', action: 'hasFile', bookId, exists });
+  postMessage({ type: 'success', action: 'hasFile', requestId: msg.requestId, bookId, exists });
 }
-
-// ---------------------------------------------------------------------------
-// StoreFile handler
-// ---------------------------------------------------------------------------
 
 async function handleStoreFile(msg) {
   const { bookId, format, fileData } = msg;
   await opfsDelete(bookId);
   await opfsWrite(bookId, format, new Uint8Array(fileData));
-  postMessage({ type: 'success', action: 'storeFile', bookId });
+  postMessage({ type: 'success', action: 'storeFile', requestId: msg.requestId, bookId });
 }
 
 async function handleGetCover(msg) {
@@ -248,32 +181,18 @@ async function handleClearCovers(msg) {
 }
 
 // ---------------------------------------------------------------------------
-// EPUB processing
+// Book processing
 // ---------------------------------------------------------------------------
 
-// PDF metadata is read by the shared Dart parser before transferring bytes.
-// Hashing and durable storage use the same worker path as EPUB imports.
-async function processPdf(bookId, fileData, metadata) {
-  if (!metadata || !Number.isInteger(metadata.pageCount) || metadata.pageCount < 1) {
-    throw new Error('PDF contains no readable pages');
+async function processStoredBook({ requestId, bookId, fileData, format, metadata }) {
+  if (format === 'pdf') {
+    // The Dart PDF parser supplies the page count before transferring bytes.
+    const pageCount = metadata?.pageCount;
+    if (!Number.isInteger(pageCount) || pageCount < 1) {
+      throw new Error('PDF contains no readable pages');
+    }
   }
 
-  const bytes = new Uint8Array(fileData);
-  const fileHash = bufferToHex(await crypto.subtle.digest('SHA-256', fileData));
-  await opfsWrite(bookId, 'pdf', bytes);
-  postMessage({
-    type: 'success',
-    action: 'process',
-    bookId,
-    metadata,
-    coverData: null,
-    coverMimeType: null,
-    fileSize: bytes.byteLength,
-    fileHash,
-  });
-}
-
-async function processStoredBook(bookId, fileData, format, metadata) {
   const bytes = new Uint8Array(fileData);
   if (bytes.byteLength === 0) throw new Error('The book file is empty');
   const fileHash = bufferToHex(await crypto.subtle.digest('SHA-256', fileData));
@@ -281,6 +200,7 @@ async function processStoredBook(bookId, fileData, format, metadata) {
   postMessage({
     type: 'success',
     action: 'process',
+    requestId,
     bookId,
     metadata,
     coverData: null,
@@ -290,7 +210,7 @@ async function processStoredBook(bookId, fileData, format, metadata) {
   });
 }
 
-async function processEpub(bookId, fileData) {
+async function processEpub({ requestId, bookId, fileData }) {
   const bytes = new Uint8Array(fileData);
 
   // 1. Parse ZIP central directory
@@ -346,6 +266,7 @@ async function processEpub(bookId, fileData) {
     {
       type: 'success',
       action: 'process',
+      requestId,
       bookId,
       metadata,
       coverData,

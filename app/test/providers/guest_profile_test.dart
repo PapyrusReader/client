@@ -117,6 +117,21 @@ void main() {
     expect(auth.profilePhotoBytes, isNull);
   });
 
+  test('switching profiles while a save is pending cancels deletion before cleanup starts', () async {
+    store.saving = Completer<void>();
+    final save = auth.updateProfile(displayName: 'Local Reader', photoBytes: photo);
+    var cleared = false;
+    final deletion = auth.deleteGuestAccount(() async => cleared = true);
+    final failure = expectLater(deletion, throwsStateError);
+    await auth.replaceRepository(FakeAuthRepository());
+    store.saving!.complete();
+    await save;
+    await failure;
+    expect(cleared, isFalse);
+    expect(auth.profilePhotoBytes, photo);
+    expect(auth.canEditProfile, isTrue);
+  });
+
   test('failed account cleanup retains the local profile for retry', () async {
     await auth.updateProfile(displayName: 'Local Reader', photoBytes: photo);
     await expectLater(auth.deleteGuestAccount(() async => throw StateError('Disk unavailable')), throwsStateError);

@@ -30,13 +30,18 @@ void main() {
         postMessage(message, transfer = []) {
           const copied = structuredClone(message, {transfer});
           coverMessages.push(copied);
-          queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', {data: {
+          const reply = data => this.dispatchEvent(new MessageEvent('message', {data}));
+          if (message.type === 'hasFile') {
+            globalThis.sendReply = reply;
+            return;
+          }
+          queueMicrotask(() => reply({
             requestId: copied.requestId,
             action: copied.type,
             bookId: copied.bookId,
             type: failCoverRequest ? 'error' : 'success',
             message: 'storage denied',
-          }})));
+          }));
         }
         terminate() {}
       };
@@ -49,7 +54,31 @@ void main() {
   tearDown(() {
     service.dispose();
     PaintingBinding.instance.imageCache.clear();
-    _evaluate('globalThis.Worker = originalWorker; delete globalThis.originalWorker;'.toJS);
+    _evaluate(
+      'globalThis.Worker = originalWorker; delete globalThis.originalWorker; delete globalThis.sendReply;'.toJS,
+    );
+  });
+
+  test('concurrent checks of the same book receive only their own replies', () async {
+    final first = service.hasBookFile('book');
+    final second = service.hasBookFile('book');
+    final failure = expectLater(
+      second,
+      throwsA(isA<Exception>().having((error) => error.toString(), 'message', contains('denied'))),
+    );
+
+    _evaluate(
+      '''
+      const [first, second] = coverMessages;
+      sendReply({...second, type: 'error', action: 'hasFile', message: 'denied'});
+      sendReply({...second, type: 'success', action: 'hasFile', exists: false});
+      sendReply({...first, type: 'success', action: 'hasFile', exists: true});
+      '''
+          .toJS,
+    );
+
+    await failure;
+    expect(await first.timeout(const Duration(seconds: 2)), isTrue);
   });
 
   test('caching a downloaded book leaves the bytes readable for the first open', () async {

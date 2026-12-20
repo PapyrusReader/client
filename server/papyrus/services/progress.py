@@ -1,6 +1,7 @@
 """Real activity-backed sessions and cross-device statistics."""
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID, uuid4
 
@@ -8,7 +9,6 @@ from pydantic import ValidationError as PayloadError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from papyrus.api.deps import PaginationParams
 from papyrus.core.exceptions import NotFoundError, ValidationError
 from papyrus.models import SyncBookShelf
 from papyrus.schemas.common import Pagination
@@ -27,7 +27,7 @@ from papyrus.schemas.sync import PowerSyncCrudMutation
 from papyrus.schemas.tracking import Activity, GoalDefinition
 from papyrus.services.goal_progress import effective_activities, project_goal, union_length
 from papyrus.services.goals import activities
-from papyrus.services.library_sync import owned_row
+from papyrus.services.library_rows import owned_row
 from papyrus.services.sync import apply_powersync_upload_batch, lock_owner_mutations
 
 
@@ -80,42 +80,50 @@ def grouped_sessions(entries: list[Activity]) -> list[ReadingSession]:
     return sorted(sessions, key=lambda entry: entry.start_time, reverse=True)
 
 
-async def list_sessions(
-    session: AsyncSession,
-    user_id: UUID,
-    pagination: PaginationParams,
-    book_id: UUID | None,
-    start_date: date | None,
-    end_date: date | None,
-) -> ReadingSessionList:
-    ledger = effective_activities(await activities(session, user_id))
+@dataclass(frozen=True)
+class SessionQuery:
+    page: int
+    limit: int
+    book_id: UUID | None
+    start_date: date | None
+    end_date: date | None
 
+    def matches(self, entry: Activity) -> bool:
+        if entry.kind != "reading":
+            return False
+
+        if self.book_id is not None and entry.book_id != self.book_id:
+            return False
+
+        if self.start_date is not None and entry.end_time.date() < self.start_date:
+            return False
+
+        return self.end_date is None or entry.start_time.date() <= self.end_date
+
+
+async def list_sessions(session: AsyncSession, user_id: UUID, query: SessionQuery) -> ReadingSessionList:
+    ledger = effective_activities(await activities(session, user_id))
     entries = sorted(
-        (
-            entry
-            for entry in ledger
-            if entry.kind == "reading"
-            and (book_id is None or entry.book_id == book_id)
-            and (start_date is None or entry.end_time.date() >= start_date)
-            and (end_date is None or entry.start_time.date() <= end_date)
-        ),
+        (entry for entry in ledger if query.matches(entry)),
         key=lambda entry: entry.start_time,
         reverse=True,
     )
 
+    page, limit = query.page, query.limit
     sessions = grouped_sessions(entries)
+    offset = (page - 1) * limit
     total = len(sessions)
-    pages = (total + pagination.limit - 1) // pagination.limit
+    pages = (total + limit - 1) // limit
 
     return ReadingSessionList(
-        sessions=sessions[pagination.offset : pagination.offset + pagination.limit],
+        sessions=sessions[offset : offset + limit],
         pagination=Pagination(
-            page=pagination.page,
-            limit=pagination.limit,
+            page=page,
+            limit=limit,
             total=total,
             total_pages=pages,
-            has_next=pagination.page < pages,
-            has_prev=pagination.page > 1,
+            has_next=page < pages,
+            has_prev=page > 1,
         ),
     )
 
