@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/opds/opds_models.dart';
-import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Captured before import, so its result cannot be attributed to another account.

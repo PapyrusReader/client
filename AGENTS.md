@@ -20,6 +20,9 @@ Check the working tree before editing and keep unrelated changes intact.
   and run `tools/papyrus check architecture`. Follow the
   [architecture guide](DEVELOPMENT.md#architecture-and-code-health) for setup
   and review existing exceptions before changing the baseline.
+- When available, use CodeScene CodeHealth MCP to prioritize refactoring with
+  `list_technical_debt_hotspots_for_project` and inspect specific files with
+  `code_health_review`. Check the impact of a change with `analyze_change_set`.
 - Preserve offline access, profile isolation, user media, queued writes and saved
   reading positions. Use the existing design tokens and e-ink motion preferences.
 - Use the guarded CLI for database tests. Fixtures truncate data and rebuild

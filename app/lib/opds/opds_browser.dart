@@ -220,7 +220,7 @@ class OpdsBrowser extends ChangeNotifier {
       }
 
       _checkRequest(token, cacheToken);
-      return OpdsHttpClient.validateUri(Uri.parse(OpdsSearch.expand(link.template, query.trim())));
+      return validateOpdsUri(Uri.parse(OpdsSearch.expand(link.template, query.trim())));
     } on OpdsAuthorizationException catch (failure) {
       if (!token.isCancelled && !_disposed) {
         feed = null;

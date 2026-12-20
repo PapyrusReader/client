@@ -1,7 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
-import 'package:papyrus_reader/src/engine/epub/worker/epub_processor.dart';
-import 'package:papyrus_reader/src/engine/epub/worker/epub_worker.dart';
+import 'package:papyrus_reader/testing.dart';
+
+export 'package:papyrus_reader/testing.dart' show InProcessEpubWorker;
 
 /// Deterministic transport for Flutter's fake clock. Production transports are
 /// exercised independently so widget tests need no real isolate scheduling.
@@ -12,33 +13,6 @@ EpubReaderEngine testEpubEngine({EpubPaginator? paginator}) {
   );
   addTearDown(engine.dispose);
   return engine;
-}
-
-final class InProcessEpubWorker implements EpubWorker {
-  final EpubProcessor _processor = EpubProcessor();
-  bool disposed = false;
-  @override
-  Future<Map<String, Object?>> request(String command, Object? argument) async {
-    final response = await processEpubMessage(_processor, {
-      'id': 1,
-      'command': command,
-      'argument': argument,
-    });
-    if (response['error'] != null) {
-      throw ReaderException(
-        response['error'] == 'unsupportedFixedLayout'
-            ? ReaderErrorCode.unsupportedFixedLayout
-            : ReaderErrorCode.invalidDocument,
-        response['message'] as String,
-      );
-    }
-    return Map<String, Object?>.from(response['result'] as Map);
-  }
-
-  @override
-  void dispose() {
-    disposed = true;
-  }
 }
 
 Future<void> pumpReaderCommand(
