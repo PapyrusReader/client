@@ -191,19 +191,21 @@ void main() {
     expect(storage.value, 'refresh-bob');
   });
 
-  test('cancelled bootstrap cannot refresh after a delayed secure-storage read', () async {
-    final storage = MemoryStorage()
-      ..value = 'old-refresh'
-      ..readGate = Completer<void>();
-    final repo = repository((_) async => fail('Cancelled bootstrap must not refresh'), storage: storage);
-    final bootstrap = repo.bootstrap();
-    final rejected = expectLater(bootstrap, throwsA(isA<AuthApiException>()));
-    repo.cancelPendingAuthentication();
-    storage.readGate!.complete();
-    await rejected;
-    expect(storage.value, 'old-refresh');
-    expect(storage.writes, 0);
-  });
+  for (final operation in ['bootstrap', 'refresh']) {
+    test('cancelled $operation cannot refresh after a delayed secure-storage read', () async {
+      final storage = MemoryStorage()
+        ..value = 'old-refresh'
+        ..readGate = Completer<void>();
+      final repo = repository((_) async => fail('Cancelled $operation must not refresh'), storage: storage);
+      final pending = operation == 'bootstrap' ? repo.bootstrap() : repo.refresh();
+      final rejected = expectLater(pending, throwsA(isA<AuthApiException>()));
+      repo.cancelPendingAuthentication();
+      storage.readGate!.complete();
+      await rejected;
+      expect(storage.value, 'old-refresh');
+      expect(storage.writes, 0);
+    });
+  }
 
   test('pending registration preserves guest state and persists no credentials across restart', () async {
     final storage = MemoryStorage();

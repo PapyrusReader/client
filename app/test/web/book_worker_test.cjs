@@ -102,9 +102,12 @@ test('remaining book formats retain their bytes, extension and checksum in OPFS'
   assert.equal(await usage(), 0);
   for (const format of ['mobi', 'azw3', 'txt', 'cbz', 'cbr']) {
     const bytes = new Uint8Array([1, 2, 3, 4]);
-    await context.self.onmessage({data: {type: 'process', bookId: format, format, fileData: bytes.buffer, metadata: {title: 'Book'}}});
+    await context.self.onmessage({data: {
+      type: 'process', requestId: 'import-' + format, bookId: format, format, fileData: bytes.buffer, metadata: {title: 'Book'},
+    }});
     const result = responses.at(-1);
     assert.equal(result.type, 'success');
+    assert.equal(result.requestId, 'import-' + format);
     assert.equal(result.fileHash, require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
     const books = await root.getDirectoryHandle('books', {create: false});
     const stored = await books.getFileHandle(`${format}.${format}`, {create: false});
@@ -115,6 +118,7 @@ test('remaining book formats retain their bytes, extension and checksum in OPFS'
     await context.self.onmessage({data: {
       type: 'clearCachedBookFiles', requestId: 'clear', bookIds: ['mobi', 'txt', 'missing'],
     }});
+    assert.equal(responses.at(-1).requestId, 'clear');
     return responses.at(-1);
   };
   const books = await root.getDirectoryHandle('books', {create: false});

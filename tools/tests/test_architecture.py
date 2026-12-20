@@ -39,6 +39,13 @@ class ArchitectureTest(unittest.TestCase):
             [f"pure-epub-processing {helper} -> dart:ui"],
         )
 
+    def test_reader_fixtures_are_only_available_to_tests(self):
+        target = "reader/lib/testing.dart"
+        for source in ("app/lib/main.dart", "reader/lib/papyrus_reader.dart"):
+            self.assertEqual(list(graph.boundary_violations(source, {target})), [f"reader-test-only {source} -> {target}"])
+
+        self.assertEqual(list(graph.boundary_violations("app/test/reader_test.dart", {target})), [])
+
     def test_relative_package_and_encoded_imports_reach_the_same_boundary(self):
         for uri in (
             "package:papyrus_reader/src/private.dart",

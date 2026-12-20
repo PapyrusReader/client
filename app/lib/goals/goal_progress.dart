@@ -87,26 +87,44 @@ class GoalProgress {
   ReadingGoal get projected => goal.copyWith(currentValue: value, estimatedPages: estimated);
 }
 
-GoalRule ruleAt(ReadingGoal goal, DateTime at) {
-  var rule = GoalRule(
-    at: goal.createdAt,
-    target: goal.targetValue,
-    title: goal.title,
-    active: goal.isActive,
-    archived: goal.isArchived,
-  );
+GoalRule ruleAt(ReadingGoal goal, DateTime at) => _GoalRules(goal).at(at);
 
-  final rules = [...goal.rules]..sort((left, right) => left.at.compareTo(right.at));
+/// Sort once per projection. A revision applies at its timestamp, including
+/// when several revisions share the same instant.
+class _GoalRules {
+  _GoalRules(ReadingGoal goal)
+    : initial = GoalRule(
+        at: goal.createdAt,
+        target: goal.targetValue,
+        title: goal.title,
+        active: goal.isActive,
+        archived: goal.isArchived,
+      ),
+      revisions = [...goal.rules]..sort((left, right) => left.at.compareTo(right.at));
 
-  for (final next in rules) {
-    if (next.at.isAfter(at)) {
-      break;
+  final GoalRule initial;
+  final List<GoalRule> revisions;
+
+  int firstAfter(DateTime instant) {
+    var low = 0;
+    var high = revisions.length;
+
+    while (low < high) {
+      final middle = (low + high) ~/ 2;
+
+      if (revisions[middle].at.isAfter(instant)) {
+        high = middle;
+      } else {
+        low = middle + 1;
+      }
     }
 
-    rule = next;
+    return low;
   }
 
-  return rule;
+  GoalRule at(DateTime instant) => beforeRevision(firstAfter(instant));
+
+  GoalRule beforeRevision(int index) => index == 0 ? initial : revisions[index - 1];
 }
 
 bool matchesGoal(ReadingGoal goal, ReadingActivity activity) => switch (goal.scope) {
@@ -145,20 +163,31 @@ double normalizePageCount(double pages) {
   return (pages - whole).abs() < 1e-9 ? whole : pages;
 }
 
-/// Merge a page extent into the sorted, disjoint ranges for one book, day and page key.
-double _addCoverage(List<(double, double)> ranges, double start, double end) {
-  if (end <= start) {
-    return 0;
-  }
-
+int _firstTouchingRange(List<(double, double)> ranges, double start) {
+  // Sequential reading usually extends the last range.
   var index = ranges.length;
 
   while (index > 0 && ranges[index - 1].$2 >= start) {
     index--;
   }
 
-  if (index < ranges.length && ranges[index].$1 <= start && ranges[index].$2 >= end) {
+  return index;
+}
+
+/// Merge a page extent into the sorted, disjoint ranges for one book, day and page key.
+double _addCoverage(List<(double, double)> ranges, double start, double end) {
+  if (end <= start) {
     return 0;
+  }
+
+  final index = _firstTouchingRange(ranges, start);
+
+  if (index < ranges.length) {
+    final (from, to) = ranges[index];
+
+    if (from <= start && end <= to) {
+      return 0;
+    }
   }
 
   var next = index;
@@ -206,10 +235,14 @@ GoalProgress projectGoal(
   bool collectContributions = false,
 }) {
   final range = period ?? GoalCalendar.currentPeriod(definition, now);
-  final historical = !range.end.isAfter(now);
-  final rule = ruleAt(definition, historical ? range.end.subtract(const Duration(microseconds: 1)) : now);
+  return _GoalProjection(definition, range, now, collectContributions).calculate(ledger);
+}
 
-  final goal = definition.copyWith(
+ReadingGoal _periodGoal(ReadingGoal definition, GoalRange range, DateTime now, _GoalRules rules) {
+  final historical = !range.end.isAfter(now);
+  final rule = rules.at(historical ? range.end.subtract(const Duration(microseconds: 1)) : now);
+
+  return definition.copyWith(
     targetValue: rule.target,
     title: rule.title,
     startDate: range.start,
@@ -219,9 +252,19 @@ GoalProgress projectGoal(
         ? (!definition.isRecurring && definition.isArchived || rule.archived)
         : definition.isArchived,
   );
+}
 
-  final cutoff = definition.createdAt.isAfter(range.start) ? definition.createdAt : range.start;
-  final limit = range.end.isBefore(now) ? range.end : now;
+class _GoalProjection {
+  _GoalProjection(this.definition, this.range, this.now, this.collectContributions);
+
+  final ReadingGoal definition;
+  final GoalRange range;
+  final DateTime now;
+  final bool collectContributions;
+  late final rules = _GoalRules(definition);
+  late final goal = _periodGoal(definition, range, now, rules);
+  late final cutoff = definition.createdAt.isAfter(range.start) ? definition.createdAt : range.start;
+  late final limit = range.end.isBefore(now) ? range.end : now;
   final times = <DateTime, List<(double, double)>>{};
   final pages = <String, List<(double, double)>>{};
   final scales = <String, double>{};
@@ -231,160 +274,231 @@ GoalProgress projectGoal(
   final activityIntervals = <String, List<(double, double)>>{};
   var hasCreationCutoff = false;
   final pageCredits = <String, double>{};
-  var remainingPages = goal.targetValue.toDouble();
+  late double remainingPages = goal.targetValue.toDouble();
   var pageCount = 0.0;
   var estimated = false;
 
-  final boundaries =
-      definition.rules.map((rule) => rule.at).where((at) => at.isAfter(cutoff) && at.isBefore(limit)).toList()..sort();
+  GoalProgress calculate(Iterable<ReadingActivity> ledger) {
+    final effective = effectiveActivities(ledger)
+      ..sort((left, right) {
+        final order = left.endTime.compareTo(right.endTime);
+        return order == 0 ? left.id.compareTo(right.id) : order;
+      });
 
-  final effective = effectiveActivities(ledger)
-    ..sort((left, right) {
-      final order = left.endTime.compareTo(right.endTime);
-      return order == 0 ? left.id.compareTo(right.id) : order;
-    });
+    for (final activity in effective) {
+      if (!matchesGoal(definition, activity)) {
+        continue;
+      }
 
-  for (final activity in effective) {
-    if (!matchesGoal(definition, activity)) {
-      continue;
+      // Pages and completions use a single instant. Time can span several days
+      // and rule revisions even when the end of the session is ineligible.
+      final creditedPoint = _recordPoint(activity);
+      final creditedTime = activity.kind == 'reading' && _recordTime(activity);
+
+      if (creditedPoint || creditedTime) {
+        counted.add(activity);
+      }
     }
 
-    var contributed = false;
+    return _result();
+  }
 
+  bool _eligibleAt(DateTime point) {
+    if (point.isBefore(cutoff) || !point.isBefore(range.end)) {
+      return false;
+    }
+
+    final rule = rules.at(point);
+    return !point.isAfter(now) && rule.active && !rule.archived;
+  }
+
+  bool _recordPoint(ReadingActivity activity) {
     final point = activity.kind == 'reading' && activity.endTime.isAfter(activity.startTime)
         ? activity.endTime.subtract(const Duration(microseconds: 1))
         : activity.endTime;
 
-    final pointRule = ruleAt(definition, point);
+    if (!_eligibleAt(point)) {
+      return false;
+    }
 
-    if (!point.isBefore(cutoff) &&
-        point.isBefore(range.end) &&
-        !point.isAfter(now) &&
-        pointRule.active &&
-        !pointRule.archived) {
-      if (activity.kind == 'completion') {
-        final firstCompletion = books.add(activity.bookId);
+    if (activity.kind == 'completion') {
+      _recordCompletion(activity, point);
+      return true;
+    }
 
-        if (collectContributions &&
-            goal.type == GoalType.books &&
-            firstCompletion &&
-            books.length <= goal.targetValue) {
-          final day = GoalCalendar.midnight(point, goal.timezone);
-          contributions.putIfAbsent(day, () => []).add(activity);
-        }
+    if (activity.kind != 'reading') {
+      return false;
+    }
 
+    _recordPages(activity, GoalCalendar.midnight(point, goal.timezone));
+    return activity.pages > 0 || activity.coverage.isNotEmpty;
+  }
+
+  void _recordCompletion(ReadingActivity activity, DateTime point) {
+    final first = books.add(activity.bookId);
+
+    if (!collectContributions || goal.type != GoalType.books) {
+      return;
+    }
+
+    if (first && books.length <= goal.targetValue) {
+      final day = GoalCalendar.midnight(point, goal.timezone);
+      contributions.putIfAbsent(day, () => []).add(activity);
+    }
+  }
+
+  void _recordPages(ReadingActivity activity, DateTime day) {
+    var added = activity.pages.toDouble();
+
+    for (final coverage in activity.coverage) {
+      final bookRange = coverage.bookRange(activity.bookId);
+      final extent = bookRange ?? coverage;
+      final key = '${day.toIso8601String()}:${activity.bookId}:${extent.key}';
+      final ranges = pages.putIfAbsent(key, () => []);
+      final extended = _addCoverage(ranges, extent.start, extent.end);
+
+      // Book coordinates survive metadata edits. Older chapter records
+      // retain their original per-day calibration.
+      final scale = bookRange?.pagesPerUnit ?? scales.putIfAbsent(key, () => coverage.pagesPerUnit);
+      final earnsCredit = extended > 0 && remainingPages > added;
+      estimated |= coverage.estimated && (goal.type != GoalType.pages || earnsCredit);
+      added += extended * scale;
+    }
+
+    pageCount += added;
+
+    if (goal.type == GoalType.pages) {
+      _creditPages(activity, day, added);
+    }
+  }
+
+  void _creditPages(ReadingActivity activity, DateTime day, double added) {
+    if (added <= 0 || remainingPages <= 0) {
+      return;
+    }
+
+    final credit = min(normalizePageCount(added), remainingPages);
+    remainingPages = normalizePageCount(remainingPages - credit);
+
+    if (collectContributions) {
+      pageCredits[activity.id] = credit;
+      contributions.putIfAbsent(day, () => []).add(activity);
+    }
+  }
+
+  bool _recordTime(ReadingActivity activity) {
+    var cursor = activity.startTime.isAfter(cutoff) ? activity.startTime : cutoff;
+    final end = activity.endTime.isBefore(limit) ? activity.endTime : limit;
+    var contributed = false;
+
+    while (cursor.isBefore(end)) {
+      final next = rules.firstAfter(cursor);
+      final rule = rules.beforeRevision(next);
+      final stop = _intervalEnd(cursor, end, next);
+
+      if (rule.active && !rule.archived) {
+        _recordInterval(activity, cursor, stop);
         contributed = true;
       }
 
-      if (activity.kind == 'reading') {
-        contributed |= activity.pages > 0 || activity.coverage.isNotEmpty;
-        final day = GoalCalendar.midnight(point, goal.timezone);
-        var addedPages = activity.pages.toDouble();
-
-        for (final coverage in activity.coverage) {
-          final bookRange = coverage.bookRange(activity.bookId);
-          final range = bookRange ?? coverage;
-          final key = '${day.toIso8601String()}:${activity.bookId}:${range.key}';
-          final ranges = pages.putIfAbsent(key, () => []);
-          final extended = _addCoverage(ranges, range.start, range.end);
-
-          // Book coordinates survive metadata edits. Older chapter records
-          // retain their original per-day calibration.
-          final scale = bookRange?.pagesPerUnit ?? scales.putIfAbsent(key, () => coverage.pagesPerUnit);
-          estimated |=
-              coverage.estimated && (goal.type != GoalType.pages || extended > 0 && remainingPages > addedPages);
-          addedPages += extended * scale;
-        }
-
-        pageCount += addedPages;
-
-        if (goal.type == GoalType.pages && addedPages > 0 && remainingPages > 0) {
-          final credit = min(normalizePageCount(addedPages), remainingPages);
-          remainingPages = normalizePageCount(remainingPages - credit);
-
-          if (collectContributions) {
-            pageCredits[activity.id] = credit;
-            contributions.putIfAbsent(day, () => []).add(activity);
-          }
-        }
-      }
+      cursor = stop;
     }
 
-    if (activity.kind == 'reading') {
-      var cursor = activity.startTime.isAfter(cutoff) ? activity.startTime : cutoff;
-      final end = activity.endTime.isBefore(limit) ? activity.endTime : limit;
+    return contributed;
+  }
 
-      while (cursor.isBefore(end)) {
-        final day = GoalCalendar.midnight(cursor, goal.timezone);
-        var stop = GoalCalendar.nextDay(cursor, goal.timezone);
+  DateTime _intervalEnd(DateTime cursor, DateTime end, int next) {
+    final midnight = GoalCalendar.nextDay(cursor, goal.timezone);
+    final stop = midnight.isBefore(end) ? midnight : end;
 
-        if (stop.isAfter(end)) {
-          stop = end;
-        }
-
-        for (final boundary in boundaries) {
-          if (boundary.isAfter(cursor) && boundary.isBefore(stop)) {
-            stop = boundary;
-          }
-        }
-
-        final active = ruleAt(definition, cursor);
-
-        if (active.active && !active.archived) {
-          final interval = (cursor.microsecondsSinceEpoch / 1000000, stop.microsecondsSinceEpoch / 1000000);
-          times.putIfAbsent(day, () => []).add(interval);
-          activityIntervals.putIfAbsent(activity.id, () => []).add(interval);
-          if (collectContributions && (goal.type == GoalType.minutes || goal.type == GoalType.days)) {
-            final entries = contributions.putIfAbsent(day, () => []);
-
-            if (entries.isEmpty || entries.last != activity) {
-              entries.add(activity);
-            }
-          }
-
-          hasCreationCutoff |= activity.startTime.isBefore(definition.createdAt);
-          contributed = true;
-        }
-
-        cursor = stop;
-      }
+    if (next < rules.revisions.length && rules.revisions[next].at.isBefore(stop)) {
+      return rules.revisions[next].at;
     }
 
-    if (contributed) {
-      counted.add(activity);
+    return stop;
+  }
+
+  void _recordInterval(ReadingActivity activity, DateTime start, DateTime stop) {
+    final day = GoalCalendar.midnight(start, goal.timezone);
+    final interval = (start.microsecondsSinceEpoch / 1000000, stop.microsecondsSinceEpoch / 1000000);
+    times.putIfAbsent(day, () => []).add(interval);
+    activityIntervals.putIfAbsent(activity.id, () => []).add(interval);
+    hasCreationCutoff |= activity.startTime.isBefore(definition.createdAt);
+
+    final timeGoal = goal.type == GoalType.minutes || goal.type == GoalType.days;
+
+    if (!collectContributions || !timeGoal) {
+      return;
+    }
+
+    final entries = contributions.putIfAbsent(day, () => []);
+
+    if (entries.isEmpty || entries.last != activity) {
+      entries.add(activity);
     }
   }
 
-  final dailySeconds = times.map((day, intervals) => MapEntry(day, unionLength(intervals)));
+  GoalProgress _result() {
+    final dailySeconds = times.map((day, intervals) => MapEntry(day, unionLength(intervals)));
 
-  final qualified = dailySeconds.entries
-      .where((entry) => entry.value >= definition.minimumMinutes * 60)
-      .map((entry) => entry.key)
-      .toSet();
+    final qualified = dailySeconds.entries
+        .where((entry) => entry.value >= definition.minimumMinutes * 60)
+        .map((entry) => entry.key)
+        .toSet();
 
-  final totalSeconds = dailySeconds.values.fold(0.0, (total, value) => total + value);
-  final dailyCutoffs = <DateTime, double>{};
-  final dayGoal = collectContributions && goal.type == GoalType.days;
-  final completedTimeGoal =
-      collectContributions && goal.type == GoalType.minutes && totalSeconds >= goal.targetValue * 60;
+    final totalSeconds = dailySeconds.values.fold(0.0, (total, value) => total + value);
 
-  if (dayGoal) {
-    final days = qualified.toList()..sort();
+    final creditedSeconds = collectContributions ? _creditTime(qualified, totalSeconds) : totalSeconds;
+    counted.sort((left, right) => right.startTime.compareTo(left.startTime));
 
-    for (final day in days.take(goal.targetValue)) {
-      dailyCutoffs[day] = _timeTargetEnd(times[day]!, goal.minimumMinutes * 60.0)!;
-    }
-  } else if (completedTimeGoal) {
-    final completion = _timeTargetEnd(times.values.expand((intervals) => intervals).toList(), goal.targetValue * 60.0)!;
-
-    for (final day in times.keys) {
-      dailyCutoffs[day] = completion;
-    }
+    return GoalProgress(
+      goal: goal,
+      range: range,
+      seconds: totalSeconds.floor(),
+      pages: normalizePageCount(pageCount),
+      finishedBooks: books.length,
+      days: qualified.length,
+      activities: counted,
+      estimated: estimated,
+      qualifiedDays: qualified,
+      contributionsByDay: contributions,
+      pageCredits: pageCredits,
+      activityIntervals: activityIntervals,
+      hasCreationCutoff: hasCreationCutoff,
+      hasOverlappingTime:
+          activityIntervals.values.fold<double>(0, (total, ranges) => total + unionLength([...ranges])) >
+          creditedSeconds + .000001,
+    );
   }
 
-  var creditedSeconds = totalSeconds;
+  double _creditTime(Set<DateTime> qualified, double totalSeconds) {
+    final dailyCutoffs = <DateTime, double>{};
+    final dayGoal = goal.type == GoalType.days;
+    final completedTimeGoal = goal.type == GoalType.minutes && totalSeconds >= goal.targetValue * 60;
 
-  if (dayGoal || completedTimeGoal) {
+    if (dayGoal) {
+      final days = qualified.toList()..sort();
+
+      for (final day in days.take(goal.targetValue)) {
+        dailyCutoffs[day] = _timeTargetEnd(times[day]!, goal.minimumMinutes * 60.0)!;
+      }
+    } else if (completedTimeGoal) {
+      final completion = _timeTargetEnd(
+        times.values.expand((intervals) => intervals).toList(),
+        goal.targetValue * 60.0,
+      )!;
+
+      for (final day in times.keys) {
+        dailyCutoffs[day] = completion;
+      }
+    } else {
+      return totalSeconds;
+    }
+
+    return _clipIntervals(dailyCutoffs);
+  }
+
+  double _clipIntervals(Map<DateTime, double> dailyCutoffs) {
     final creditedIds = <DateTime, Set<String>>{};
 
     activityIntervals.updateAll((id, intervals) {
@@ -410,27 +524,6 @@ GoalProgress projectGoal(
     }
 
     contributions.removeWhere((day, entries) => entries.isEmpty);
-    creditedSeconds = unionLength(activityIntervals.values.expand((intervals) => intervals).toList());
+    return unionLength(activityIntervals.values.expand((intervals) => intervals).toList());
   }
-
-  counted.sort((left, right) => right.startTime.compareTo(left.startTime));
-
-  return GoalProgress(
-    goal: goal,
-    range: range,
-    seconds: totalSeconds.floor(),
-    pages: normalizePageCount(pageCount),
-    finishedBooks: books.length,
-    days: qualified.length,
-    activities: counted,
-    estimated: estimated,
-    qualifiedDays: qualified,
-    contributionsByDay: contributions,
-    pageCredits: pageCredits,
-    activityIntervals: activityIntervals,
-    hasCreationCutoff: hasCreationCutoff,
-    hasOverlappingTime:
-        activityIntervals.values.fold<double>(0, (total, ranges) => total + unionLength([...ranges])) >
-        creditedSeconds + .000001,
-  );
 }

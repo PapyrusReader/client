@@ -133,6 +133,7 @@ def reachable(graph, source):
 
 BOUNDARIES = [
     ("reader-public-api", "app/", "reader/lib/src/"),
+    ("reader-test-only", ("app/lib/", "reader/lib/"), "reader/lib/testing.dart"),
     ("reader-independence", "reader/", "app/"),
     ("storage-without-pages", ("app/lib/data/", "app/lib/models/", "app/lib/powersync/"), "app/lib/pages/"),
     ("http-boundary", ("server/papyrus/services/", "server/papyrus/models/"), "server/papyrus/api/"),

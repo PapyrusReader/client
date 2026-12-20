@@ -63,8 +63,7 @@ import os
 from datetime import UTC, datetime
 from papyrus.core.database import async_session_maker
 from papyrus.core.security import hash_password
-from papyrus.models.auth import PasswordCredential
-from papyrus.models.user import User
+from papyrus.models import PasswordCredential, User
 
 async def create_accounts():
     async with async_session_maker.begin() as session:

@@ -25,14 +25,15 @@ async def list_reading_sessions(
     start_date: date | None = None,
     end_date: date | None = None,
 ) -> ReadingSessionList:
-    return await service.list_sessions(
-        db,
-        user_id,
-        pagination,
-        book_id,
-        start_date,
-        end_date,
+    query = service.SessionQuery(
+        page=pagination.page,
+        limit=pagination.limit,
+        book_id=book_id,
+        start_date=start_date,
+        end_date=end_date,
     )
+
+    return await service.list_sessions(db, user_id, query)
 
 
 @router.post("/sessions", response_model=ReadingSession, summary="Record reading session")
