@@ -28,7 +28,7 @@ class BookImportService {
   final Map<String, Completer<JSObject>> _pending = {};
 
   web.Worker _createWorker() {
-    final worker = web.Worker('book_worker.js?v=7'.toJS);
+    final worker = web.Worker('book_worker.js?v=8'.toJS);
 
     // Keep web.Event at the JS boundary. dart2wasm can drop callbacks typed
     // with a more specific event subclass.
