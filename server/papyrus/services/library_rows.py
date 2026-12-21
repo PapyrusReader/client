@@ -1,5 +1,6 @@
 """Access to library rows and deletion markers scoped to one owner."""
 
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -51,6 +52,16 @@ PRIMARY_KEYS = {
     "book_shelves": "id",
     "book_tags": "id",
 }
+
+
+@dataclass(frozen=True)
+class MutationTarget:
+    """The owner and row identity of a queued write, including its current state if present."""
+
+    user_id: UUID
+    table: str
+    row_id: UUID | str
+    row: Any
 
 
 async def owned_row(session: AsyncSession, user_id: UUID, table: str, row_id: UUID | str) -> Any:
