@@ -83,6 +83,25 @@ test('cover worker dispatches scoped storage, promotion, deletion and rejects un
   assert.ok(locks.length > 0);
 });
 
+test('EPUB container and cover attributes accept either XML quote style', () => {
+  const worker = vm.createContext({self: {}});
+  vm.runInContext(readFileSync(resolve(__dirname, '../../web/book_worker.js'), 'utf8'), worker);
+
+  for (const quote of ["'", '"']) {
+    const container = `<rootfiles><rootfile full-path=${quote}OEBPS/book.opf${quote}/></rootfiles>`;
+    assert.equal(worker.parseContainerXml(container), 'OEBPS/book.opf');
+
+    const cover = `<item id="front" href=${quote}art/cover.jpg${quote} media-type='image/jpeg'/>`;
+    const fallback = "<item properties='illustration cover-image' href='fallback.png' media-type='image/png'/>";
+    const meta = `<meta content='front' name=${quote}cover${quote}/>`;
+    const selected = worker.findCoverPath(meta + fallback + cover);
+    assert.equal(selected.coverPath, 'art/cover.jpg');
+    assert.equal(selected.coverMimeType, 'image/jpeg');
+    assert.equal(worker.findCoverPath(meta.replace('name=', 'NAME=') + cover).coverPath, 'art/cover.jpg');
+    assert.equal(worker.findCoverPath(fallback).coverPath, 'fallback.png');
+  }
+});
+
 test('remaining book formats retain their bytes, extension and checksum in OPFS', async () => {
   const root = directory();
   const responses = [];

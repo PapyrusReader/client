@@ -213,52 +213,19 @@ async function processStoredBook({ requestId, bookId, fileData, format, metadata
 async function processEpub({ requestId, bookId, fileData }) {
   const bytes = new Uint8Array(fileData);
 
-  // 1. Parse ZIP central directory
   const zip = parseZip(bytes);
-
-  // 2. Read META-INF/container.xml → OPF path
-  const containerEntry = zip.get('META-INF/container.xml');
-  if (!containerEntry) {
-    throw new Error('Could not read EPUB metadata');
-  }
-  const containerXml = decodeUtf8(await inflateEntry(bytes, containerEntry));
-  const opfPath = parseContainerXml(containerXml);
-  if (!opfPath) {
-    throw new Error('Could not read EPUB metadata');
-  }
-
-  // 3. Parse OPF
-  const opfEntry = zip.get(opfPath);
-  if (!opfEntry) {
-    throw new Error('Could not read EPUB metadata');
-  }
-  const opfXml = decodeUtf8(await inflateEntry(bytes, opfEntry));
-
-  // 4. Extract Dublin Core metadata
+  const container = await readEpubXml(bytes, zip, 'META-INF/container.xml');
+  const opfPath = parseContainerXml(container);
+  const opfXml = await readEpubXml(bytes, zip, opfPath);
   const metadata = extractMetadata(opfXml, bookId);
-
-  // 5. Find cover image
-  const opfDir = opfPath.includes('/') ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1) : '';
   const { coverPath, coverMimeType } = findCoverPath(opfXml);
-  let coverData = null;
-  let resolvedCoverMimeType = coverMimeType;
-  if (coverPath) {
-    const fullCoverPath = resolvePath(opfDir, coverPath);
-    const coverEntry = zip.get(fullCoverPath);
-    if (coverEntry) {
-      const coverBytes = await inflateEntry(bytes, coverEntry);
-      coverData = coverBytes.slice().buffer;
-    }
-  }
+  const directory = opfPath.slice(0, opfPath.lastIndexOf('/') + 1);
+  const cover = coverPath && zip.get(resolvePath(directory, coverPath));
+  const coverData = cover ? (await inflateEntry(bytes, cover)).slice().buffer : null;
+  const fileHash = bufferToHex(await crypto.subtle.digest('SHA-256', fileData));
 
-  // 6. Compute SHA-256 hash of the full file
-  const hashBuffer = await crypto.subtle.digest('SHA-256', fileData);
-  const fileHash = bufferToHex(hashBuffer);
+  await opfsWrite(bookId, 'epub', bytes);
 
-  // 7. Store the EPUB. The reader counts pages from markers or normalized text.
-  await opfsWrite(bookId, 'epub', new Uint8Array(fileData));
-
-  // 8. Return result
   const transferables = [];
   if (coverData) transferables.push(coverData);
 
@@ -270,7 +237,7 @@ async function processEpub({ requestId, bookId, fileData }) {
       bookId,
       metadata,
       coverData,
-      coverMimeType: resolvedCoverMimeType,
+      coverMimeType,
       fileSize: bytes.byteLength,
       fileHash,
     },
@@ -282,113 +249,75 @@ async function processEpub({ requestId, bookId, fileData }) {
 // ZIP parsing — central directory only (no seeking from end of local headers)
 // ---------------------------------------------------------------------------
 
-/**
- * Parses the ZIP central directory and returns a Map<string, ZipEntry>.
- *
- * ZipEntry: { compressionMethod, compressedSize, uncompressedSize, localHeaderOffset, fileName }
- *
- * Throws if the end-of-central-directory signature cannot be found.
- */
+const invalidEpub = "This file doesn't appear to be a valid EPUB";
+
+function zipDirectory(view) {
+  // A ZIP comment can contain the signature. Only accept a record ending at EOF.
+  const last = view.byteLength - 22;
+  const first = Math.max(0, last - 65535);
+  for (let offset = last; offset >= first; offset--) {
+    if (view.getUint32(offset, true) !== 0x06054b50) continue;
+    if (offset + view.getUint16(offset + 20, true) !== last) continue;
+
+    const count = view.getUint16(offset + 10, true);
+    const size = view.getUint32(offset + 12, true);
+    const start = view.getUint32(offset + 16, true);
+    if (start === 0xffffffff || start + size > offset) throw new Error(invalidEpub);
+    return {start, end: start + size, count};
+  }
+  throw new Error(invalidEpub);
+}
+
+function zipDirectoryEntry(view, offset, end, decoder) {
+  const nameStart = offset + 46;
+  if (nameStart > end || view.getUint32(offset, true) !== 0x02014b50) {
+    throw new Error(invalidEpub);
+  }
+
+  const nameLength = view.getUint16(offset + 28, true);
+  const extraLength = view.getUint16(offset + 30, true);
+  const commentLength = view.getUint16(offset + 32, true);
+  const next = nameStart + nameLength + extraLength + commentLength;
+  if (next > end) throw new Error(invalidEpub);
+
+  const name = new Uint8Array(view.buffer, view.byteOffset + nameStart, nameLength);
+  const entry = {
+    fileName: decoder.decode(name),
+    compressionMethod: view.getUint16(offset + 10, true),
+    compressedSize: view.getUint32(offset + 20, true),
+    uncompressedSize: view.getUint32(offset + 24, true),
+    localHeaderOffset: view.getUint32(offset + 42, true),
+  };
+  return {entry, next};
+}
+
 function parseZip(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-
-  // Locate End of Central Directory record (signature 0x06054b50).
-  // It may be followed by a comment of up to 65535 bytes.
-  let eocdOffset = -1;
-  const minEocdOffset = Math.max(0, bytes.length - 65535 - 22);
-  for (let i = bytes.length - 22; i >= minEocdOffset; i--) {
-    if (
-      view.getUint8(i) === 0x50 &&
-      view.getUint8(i + 1) === 0x4b &&
-      view.getUint8(i + 2) === 0x05 &&
-      view.getUint8(i + 3) === 0x06
-    ) {
-      const commentLength = view.getUint16(i + 20, true);
-      if (i + 22 + commentLength === bytes.length) {
-        eocdOffset = i;
-        break;
-      }
-    }
-  }
-  if (eocdOffset === -1) {
-    throw new Error("This file doesn't appear to be a valid EPUB");
-  }
-
-  const cdCount = view.getUint16(eocdOffset + 10, true);
-  const cdSize = view.getUint32(eocdOffset + 12, true);
-  let cdOffset = view.getUint32(eocdOffset + 16, true);
-
-  // Handle ZIP64 (cdOffset === 0xffffffff)
-  if (cdOffset === 0xffffffff) {
-    throw new Error("This file doesn't appear to be a valid EPUB");
-  }
-
+  const {start, end, count} = zipDirectory(view);
   const entries = new Map();
   const decoder = new TextDecoder('utf-8');
-  let pos = cdOffset;
-  const cdEnd = cdOffset + cdSize;
-
-  for (let i = 0; i < cdCount; i++) {
-    if (pos + 46 > cdEnd) {
-      throw new Error("This file doesn't appear to be a valid EPUB");
-    }
-    // Central directory file header signature: 0x02014b50
-    if (
-      view.getUint8(pos) !== 0x50 ||
-      view.getUint8(pos + 1) !== 0x4b ||
-      view.getUint8(pos + 2) !== 0x01 ||
-      view.getUint8(pos + 3) !== 0x02
-    ) {
-      throw new Error("This file doesn't appear to be a valid EPUB");
-    }
-
-    const compressionMethod = view.getUint16(pos + 10, true);
-    const compressedSize = view.getUint32(pos + 20, true);
-    const uncompressedSize = view.getUint32(pos + 24, true);
-    const fileNameLength = view.getUint16(pos + 28, true);
-    const extraFieldLength = view.getUint16(pos + 30, true);
-    const fileCommentLength = view.getUint16(pos + 32, true);
-    const localHeaderOffset = view.getUint32(pos + 42, true);
-
-    const fileNameBytes = bytes.subarray(pos + 46, pos + 46 + fileNameLength);
-    const fileName = decoder.decode(fileNameBytes);
-
-    entries.set(fileName, {
-      compressionMethod,
-      compressedSize,
-      uncompressedSize,
-      localHeaderOffset,
-      fileName,
-    });
-
-    pos += 46 + fileNameLength + extraFieldLength + fileCommentLength;
+  let offset = start;
+  for (let i = 0; i < count; i++) {
+    const {entry, next} = zipDirectoryEntry(view, offset, end, decoder);
+    entries.set(entry.fileName, entry);
+    offset = next;
   }
-
   return entries;
 }
 
-/**
- * Returns the raw (possibly compressed) data for a ZIP entry by reading its
- * local file header at localHeaderOffset.
- */
 function getEntryData(bytes, entry) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const off = entry.localHeaderOffset;
-
-  // Local file header signature: 0x04034b50
-  if (
-    view.getUint8(off) !== 0x50 ||
-    view.getUint8(off + 1) !== 0x4b ||
-    view.getUint8(off + 2) !== 0x03 ||
-    view.getUint8(off + 3) !== 0x04
-  ) {
-    throw new Error("This file doesn't appear to be a valid EPUB");
+  const offset = entry.localHeaderOffset;
+  if (offset + 30 > bytes.length || view.getUint32(offset, true) !== 0x04034b50) {
+    throw new Error(invalidEpub);
   }
 
-  const fileNameLength = view.getUint16(off + 26, true);
-  const extraFieldLength = view.getUint16(off + 28, true);
-  const dataStart = off + 30 + fileNameLength + extraFieldLength;
-  return bytes.subarray(dataStart, dataStart + entry.compressedSize);
+  const nameLength = view.getUint16(offset + 26, true);
+  const extraLength = view.getUint16(offset + 28, true);
+  const start = offset + 30 + nameLength + extraLength;
+  const end = start + entry.compressedSize;
+  if (end > bytes.length) throw new Error(invalidEpub);
+  return bytes.subarray(start, end);
 }
 
 /**
@@ -430,8 +359,10 @@ async function inflateEntry(bytes, entry) {
   throw new Error(`Unsupported ZIP compression method: ${entry.compressionMethod}`);
 }
 
-function decodeUtf8(bytes) {
-  return new TextDecoder('utf-8').decode(bytes);
+async function readEpubXml(bytes, zip, path) {
+  const entry = path && zip.get(path);
+  if (!entry) throw new Error('Could not read EPUB metadata');
+  return new TextDecoder('utf-8').decode(await inflateEntry(bytes, entry));
 }
 
 // ---------------------------------------------------------------------------
@@ -443,8 +374,11 @@ function decodeUtf8(bytes) {
  * Uses regex since DOMParser is not available in Web Workers.
  */
 function parseContainerXml(xml) {
-  const match = xml.match(/<rootfile[^>]+full-path\s*=\s*"([^"]*)"/);
-  return match ? match[1] : null;
+  for (const tag of xml.match(/<rootfile\s[^>]*>/g) ?? []) {
+    const path = xmlGetAttr(tag, 'full-path');
+    if (path) return path;
+  }
+  return null;
 }
 
 /**
@@ -476,21 +410,11 @@ function xmlGetAllText(xml, tagName) {
  * Returns the value of a named attribute from an XML tag string.
  */
 function xmlGetAttr(tag, attrName) {
-  const match = tag.match(new RegExp(`${attrName}\\s*=\\s*"([^"]*)"`));
-  return match ? match[1] : null;
-}
-
-/**
- * Returns all <item ...> tags from the XML string.
- */
-function xmlGetAllItems(xml) {
-  const results = [];
-  const pattern = /<item\s[^>]*>/gi;
-  let match;
-  while ((match = pattern.exec(xml)) !== null) {
-    results.push(match[0]);
+  const attributes = /\s([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  for (const [, name, doubleQuoted, singleQuoted] of tag.matchAll(attributes)) {
+    if (name.toLowerCase() === attrName) return doubleQuoted ?? singleQuoted;
   }
-  return results;
+  return null;
 }
 
 /**
@@ -521,44 +445,18 @@ function extractMetadata(opfXml, bookId) {
   return { title, subtitle, author, coAuthors, publisher, description, language, isbn };
 }
 
-/**
- * Finds the cover image path from OPF XML string.
- * Returns { coverPath: string|null, coverMimeType: string|null }.
- *
- * Strategy A: <meta name="cover" content="item-id"> → resolve from manifest
- * Strategy B: <item properties="cover-image"> in manifest
- */
 function findCoverPath(opfXml) {
-  const items = xmlGetAllItems(opfXml);
+  const items = opfXml.match(/<item\s[^>]*>/gi) ?? [];
+  const meta = (opfXml.match(/<meta\s[^>]*>/gi) ?? [])
+    .find(tag => xmlGetAttr(tag, 'name')?.toLowerCase() === 'cover');
+  const coverId = meta && xmlGetAttr(meta, 'content');
+  const referenced = coverId && items.find(tag => xmlGetAttr(tag, 'id') === coverId);
+  const cover = referenced || items.find(tag =>
+    xmlGetAttr(tag, 'properties')?.split(/\s+/).includes('cover-image')
+  );
 
-  // Strategy A: <meta name="cover" content="item-id">
-  const metaMatch = opfXml.match(/<meta[^>]+name\s*=\s*"cover"[^>]*>/i);
-  if (metaMatch) {
-    const coverId = xmlGetAttr(metaMatch[0], 'content');
-    if (coverId) {
-      for (const tag of items) {
-        if (xmlGetAttr(tag, 'id') === coverId) {
-          return {
-            coverPath: xmlGetAttr(tag, 'href'),
-            coverMimeType: xmlGetAttr(tag, 'media-type'),
-          };
-        }
-      }
-    }
-  }
-
-  // Strategy B: <item properties="cover-image">
-  for (const tag of items) {
-    const props = xmlGetAttr(tag, 'properties') || '';
-    if (props.split(/\s+/).includes('cover-image')) {
-      return {
-        coverPath: xmlGetAttr(tag, 'href'),
-        coverMimeType: xmlGetAttr(tag, 'media-type'),
-      };
-    }
-  }
-
-  return { coverPath: null, coverMimeType: null };
+  if (!cover) return {coverPath: null, coverMimeType: null};
+  return {coverPath: xmlGetAttr(cover, 'href'), coverMimeType: xmlGetAttr(cover, 'media-type')};
 }
 
 /**
