@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'package:papyrus/reader/reading_activity_tracker.dart';
 
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/reader/reader_book_adapter.dart';
+import 'package:papyrus/reader/reading_activity_tracker.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
 
 typedef BookSaveCallback = FutureOr<void> Function(Book book);
@@ -84,27 +84,13 @@ final class ReaderSession {
 
     final locator = event.locator;
 
-    if (_locationVisit &&
-        _confirmed &&
-        event.cause != ReaderNavigationCause.restore &&
-        event.cause != ReaderNavigationCause.reflow &&
-        locator != null &&
-        locator != _observedLocator) {
-      _locationVisit = false;
-      updateLocator(locator);
-    }
-
     if (locator != null) {
-      _observedLocator = locator;
+      _observeLocation(locator, event.cause);
     }
 
-    if (event.cause == ReaderNavigationCause.turn || event.cause == ReaderNavigationCause.jump) {
-      if (!_locationVisit) _navigationOrigin ??= _visibleLocator;
-    } else if (event.cause == ReaderNavigationCause.reflow) {
-      _navigationOrigin = null;
-    }
+    _trackNavigation(event.cause);
 
-    if (event.ready && event.visible && _foreground && locator != null) {
+    if (_isVisible(event) && locator != null) {
       _visibleLocator = locator;
     }
 
@@ -113,39 +99,82 @@ final class ReaderSession {
     _updateReadingStatus();
   }
 
+  bool _isVisible(ReaderActivityEvent event) => _foreground && event.ready && event.visible;
+
+  void _observeLocation(ReaderLocator locator, ReaderNavigationCause cause) {
+    final automatic = cause == ReaderNavigationCause.restore || cause == ReaderNavigationCause.reflow;
+
+    final moved = !automatic && locator != _observedLocator;
+
+    if (_locationVisit && _confirmed && moved) {
+      _locationVisit = false;
+      updateLocator(locator);
+    }
+
+    _observedLocator = locator;
+  }
+
+  void _trackNavigation(ReaderNavigationCause cause) {
+    switch (cause) {
+      case ReaderNavigationCause.turn:
+      case ReaderNavigationCause.jump:
+        if (!_locationVisit) {
+          recordScrollIntent();
+        }
+      case ReaderNavigationCause.reflow:
+        clearScrollIntent();
+      case ReaderNavigationCause.restore:
+      case ReaderNavigationCause.viewport:
+        break;
+    }
+  }
+
   void _updateReadingStatus() {
     final event = _lastActivity;
 
-    if (_disposed ||
-        !_foreground ||
-        _locationVisit ||
-        event == null ||
-        !event.ready ||
-        !event.visible ||
-        tracker?.repository.isCurrent == false) {
+    if (_disposed || _locationVisit || event == null) {
       return;
     }
 
-    if (event.atEnd && _book.readingStatus != LibraryReadingStatus.completed) {
+    if (!_isVisible(event) || tracker?.repository.isCurrent == false) {
+      return;
+    }
+
+    final status = _statusFor(event);
+
+    if (status == _book.readingStatus) {
+      return;
+    }
+
+    if (status == LibraryReadingStatus.completed) {
       final at = _now().toUtc();
-      _book = _book.copyWith(readingStatus: LibraryReadingStatus.completed, completedAt: _book.completedAt ?? at);
+      _book = _book.copyWith(readingStatus: status, completedAt: _book.completedAt ?? at);
       tracker?.completeBook(at);
-    } else if (!event.atEnd &&
-        _navigationOrigin != null &&
-        event.locator != _navigationOrigin &&
-        event.locator != null &&
-        _book.readingStatus == LibraryReadingStatus.completed) {
-      _book = _book.copyWith(readingStatus: LibraryReadingStatus.inProgress);
-      tracker?.resumeReading();
     } else {
-      return;
+      _book = _book.copyWith(readingStatus: status);
+      tracker?.resumeReading();
     }
 
-    _navigationOrigin = null;
+    clearScrollIntent();
+
     if (tracker == null) {
       _fallbackDirty = true;
       unawaited(flush().catchError((Object _) {}));
     }
+  }
+
+  LibraryReadingStatus _statusFor(ReaderActivityEvent event) {
+    if (event.atEnd) {
+      return LibraryReadingStatus.completed;
+    }
+
+    final moved = _navigationOrigin != null && event.locator != null && event.locator != _navigationOrigin;
+
+    if (moved && _book.readingStatus == LibraryReadingStatus.completed) {
+      return LibraryReadingStatus.inProgress;
+    }
+
+    return _book.readingStatus;
   }
 
   void updateLocator(ReaderLocator locator) {
@@ -179,6 +208,10 @@ final class ReaderSession {
       _fallbackDirty = true;
     }
 
+    await _savePendingBook();
+  }
+
+  Future<void> _savePendingBook() async {
     while (_fallbackDirty || _fallbackWrite != null) {
       final pending = _fallbackWrite;
 

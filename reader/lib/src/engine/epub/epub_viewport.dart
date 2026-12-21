@@ -14,18 +14,17 @@ final class _EpubViewportState extends State<_EpubViewport>
   ScrollController _scrollController = ScrollController();
   Future<List<EpubRichPage>>? _layout;
   List<EpubRichPage> _pages = const [];
-  Object? _layoutKey;
+  (int, Object?)? _layoutKey;
   Object? _geometryKey;
   Size _contentSize = Size.zero;
   TextScaler _scaler = TextScaler.noScaling;
   TextDirection _direction = TextDirection.ltr;
   int _fontRevision = 0;
   final Map<(int, Object?), EpubPageLayout> _layoutCache = {};
-  static const _spreadsAhead = 5;
-  static const _spreadsBehind = 3;
-  final Set<MemoryImage> _warmingImages = {};
-  Timer? _prefetchTimer;
-  int _prefetchGeneration = 0;
+  late final _prefetch = _EpubPrefetch(this);
+  bool get _preparing => _restoring || _busy;
+  bool get _paginated =>
+      widget.engine.preferences.layoutMode == ReaderLayoutMode.paginated;
   ReaderPreferences? _displayPreferences;
   int _displayColumns = 1;
   Timer? _loadingTimer;
@@ -45,7 +44,7 @@ final class _EpubViewportState extends State<_EpubViewport>
   bool _restoring = false;
   bool _busy = false;
   Completer<void>? _layoutReady;
-  List<double> _scrollOffsets = const [];
+  _EpubScrollLayout? _scrollLayout;
   final _pageViewportKey = GlobalKey();
   final _selectionKey = GlobalKey<SelectionAreaState>();
   final _selectionMenuController = ContextMenuController();
@@ -113,65 +112,59 @@ final class _EpubViewportState extends State<_EpubViewport>
         ReaderInteractionScope.maybeOf(context)?.highlights ??
         const <ReaderHighlight>[];
     for (final highlight in highlights.reversed) {
-      final start = highlight.selection.start;
-      final end = highlight.selection.end;
-      if (start is! EpubReaderLocator ||
-          end is! EpubReaderLocator ||
-          start.spineIndex != widget.engine.locator.spineIndex ||
-          start.textOffset == null ||
-          end.textOffset == null) {
-        continue;
-      }
-      final rectangles = [
-        for (final fragment in _fragments)
-          ...fragment.rectangles(
-            start.textOffset! - fragment.widget.fragment.offset,
-            end.textOffset! - fragment.widget.fragment.offset,
-          ),
-      ];
-      if (rectangles.any((rectangle) => rectangle.contains(position))) {
-        final bounds = _visibleBounds(rectangles);
+      final selection = highlight.selection;
+
+      if (selection.start case EpubReaderLocator(
+        spineIndex: final spine,
+        textOffset: final start?,
+      ) when spine == widget.engine.locator.spineIndex) {
+        final end = selection.end;
+        if (end is! EpubReaderLocator || end.textOffset == null) continue;
+        final bounds = _highlightBoundsAt(position, start, end.textOffset!);
+
         if (bounds != null) return (highlight: highlight, bounds: bounds);
       }
     }
+
     return null;
   }
 
+  Rect? _highlightBoundsAt(Offset position, int start, int end) {
+    final rectangles = [
+      for (final fragment in _fragments)
+        ...fragment.rectangles(
+          start - fragment.widget.fragment.offset,
+          end - fragment.widget.fragment.offset,
+        ),
+    ];
+    return rectangles.any((rectangle) => rectangle.contains(position))
+        ? _visibleBounds(rectangles)
+        : null;
+  }
+
   ReaderSelection? _selectedPassage() {
+    if (_selectedText.isEmpty) return null;
     int? first;
     int? last;
 
-    void visit(Element element) {
-      final widget = element.widget;
-      if (widget is EpubSpreadSelection && !widget.active) return;
-
-      if (element is StatefulElement &&
-          element.state is EpubSelectionFragmentState) {
-        final state = element.state as EpubSelectionFragmentState;
-        final selection = state.range;
-
-        if (selection != null && selection.startOffset != selection.endOffset) {
-          final start =
-              state.widget.fragment.offset +
-              math.min(selection.startOffset, selection.endOffset);
-          final end =
-              state.widget.fragment.offset +
-              math.max(selection.startOffset, selection.endOffset);
-          first = first == null
-              ? start.toInt()
-              : math.min(first!, start).toInt();
-          last = last == null ? end.toInt() : math.max(last!, end).toInt();
-        }
+    for (final state in _fragments) {
+      final selection = state.range;
+      if (selection == null || selection.startOffset == selection.endOffset) {
+        continue;
       }
 
-      element.visitChildElements(visit);
+      final offset = state.widget.fragment.offset;
+      final start =
+          (offset + math.min(selection.startOffset, selection.endOffset))
+              .toInt();
+      final end =
+          (offset + math.max(selection.startOffset, selection.endOffset))
+              .toInt();
+      first = first == null ? start : math.min(first, start);
+      last = last == null ? end : math.max(last, end);
     }
 
-    _selectionKey.currentContext?.visitChildElements(visit);
-
-    if (first == null || last == null || _selectedText.isEmpty) {
-      return null;
-    }
+    if (first == null || last == null) return null;
 
     final locator = widget.engine.locator;
     EpubReaderLocator at(int offset) => EpubReaderLocator(
@@ -184,8 +177,8 @@ final class _EpubViewportState extends State<_EpubViewport>
 
     return ReaderSelection(
       text: _selectedText,
-      start: at(first!),
-      end: at(last!),
+      start: at(first),
+      end: at(last),
     );
   }
 
@@ -266,6 +259,7 @@ final class _EpubViewportState extends State<_EpubViewport>
       oldWidget.engine.prepareLocation = null;
       _clearLayouts();
       _pages = const [];
+      _scrollLayout = null;
       widget.engine.addListener(_changed);
       widget.engine.moveViewport = _move;
       widget.engine._cancelTurns = _cancelTurns;
@@ -297,88 +291,81 @@ final class _EpubViewportState extends State<_EpubViewport>
 
   void _restore(List<EpubRichPage> pages) {
     _pages = pages;
-    if (_restoration == widget.engine.restorationRevision) return;
+    final engine = widget.engine;
+    final preferences = engine.preferences;
+
+    if (preferences.layoutMode != ReaderLayoutMode.scroll) {
+      _scrollLayout = null;
+    } else if (!identical(_scrollLayout?.pages, pages) ||
+        _scrollLayout?.preferences != preferences) {
+      _scrollLayout = _EpubScrollLayout(pages, preferences);
+    }
+
+    if (_restoration == engine.restorationRevision) return;
+
     _cancelTurns();
-    _restoration = widget.engine.restorationRevision;
+    _restoration = engine.restorationRevision;
     final target = _target(pages);
     _restoring = true;
     _pageIndex = target ~/ _columns;
-    if (widget.engine.preferences.layoutMode == ReaderLayoutMode.scroll) {
-      final preferences = widget.engine.preferences;
-      final heights = [
-        for (final page in pages) _pageHeight(page, preferences),
-      ];
-      final extent = math.max(
-        0.0,
-        heights.fold<double>(0, (total, height) => total + height) -
-            _contentSize.height -
-            preferences.pageMargins.vertical,
-      );
-      final offset = widget.engine.locator.textOffset;
-      var pixels = extent * widget.engine.locator.localProgression;
-      if (offset != null) {
-        pixels = heights
-            .take(target)
-            .fold<double>(0, (total, height) => total + height);
-        pixels += preferences.pageMargins.top;
-        for (final fragment in pages[target].fragments) {
-          if (fragment.offset >= offset ||
-              fragment.block.offset + fragment.end > offset) {
-            break;
-          }
-          pixels += fragment.height + fragment.spacing(preferences);
-        }
-      }
-      final previous = _scrollController;
-      previous.removeListener(_scrollChanged);
-      _scrollController = ScrollController(
-        initialScrollOffset: pixels.clamp(0, extent),
-        keepScrollOffset: false,
-      )..addListener(_scrollChanged);
-      WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+
+    if (_scrollLayout case final layout?) {
+      _resetScrollController(layout, target);
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !identical(_pages, pages)) return;
-      _restoring = true;
-      if (widget.engine.preferences.layoutMode == ReaderLayoutMode.scroll &&
-          _scrollController.hasClients &&
-          _scrollOffsets.isNotEmpty) {
-        var pixels = _scrollOffsets[target];
-        final offset = widget.engine.locator.textOffset;
-        if (offset != null) {
-          pixels += widget.engine.preferences.pageMargins.top;
-          for (final fragment in pages[target].fragments) {
-            if (fragment.offset >= offset ||
-                fragment.block.offset + fragment.end > offset) {
-              break;
-            }
-            pixels +=
-                fragment.height + fragment.spacing(widget.engine.preferences);
-          }
-        } else {
-          pixels =
-              _scrollController.position.maxScrollExtent *
-              widget.engine.locator.localProgression;
-        }
-        _scrollController.jumpTo(
-          pixels.clamp(0, _scrollController.position.maxScrollExtent),
-        );
-      }
-      _restoring = false;
-      _busy = false;
-      _loadingTimer?.cancel();
-      _showLoading = false;
-      if (_layoutReady?.isCompleted == false) _layoutReady!.complete();
-      if (widget.engine.preferences.layoutMode == ReaderLayoutMode.paginated) {
-        _publishPage(
-          _pageIndex,
-          restoredOffset: widget.engine.locator.textOffset,
-        );
-      } else {
-        _scrollChanged();
-      }
-      _schedulePrefetch();
+      _finishRestoration(target);
     });
+  }
+
+  void _resetScrollController(_EpubScrollLayout layout, int target) {
+    final extent = math.max(
+      0.0,
+      layout.extent -
+          _contentSize.height -
+          layout.preferences.pageMargins.vertical,
+    );
+    final previous = _scrollController;
+    previous.removeListener(_scrollChanged);
+
+    _scrollController = ScrollController(
+      initialScrollOffset: layout.pixelsFor(
+        widget.engine.locator,
+        target,
+        extent,
+      ),
+      keepScrollOffset: false,
+    )..addListener(_scrollChanged);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+  }
+
+  void _finishRestoration(int target) {
+    final layout = _scrollLayout;
+    _restoring = true;
+
+    if (layout != null && _scrollController.hasClients) {
+      final extent = _scrollController.position.maxScrollExtent;
+      _scrollController.jumpTo(
+        layout.pixelsFor(widget.engine.locator, target, extent),
+      );
+    }
+
+    _restoring = false;
+    _finishLayout();
+    _showLoading = false;
+
+    if (layout == null) {
+      _publishPage(
+        _pageIndex,
+        restoredOffset: widget.engine.locator.textOffset,
+      );
+    } else {
+      _scrollChanged();
+    }
+
+    _prefetch.schedule();
   }
 
   Future<bool> _move(int direction, {required bool animate}) async {
@@ -390,32 +377,36 @@ final class _EpubViewportState extends State<_EpubViewport>
     if (!mounted || (_pages.isEmpty && widget.engine.renderer == null)) {
       return true;
     }
-    if (widget.engine.preferences.layoutMode == ReaderLayoutMode.scroll) {
-      if (!_scrollController.hasClients) return true;
-      final position = _scrollController.position;
-      if ((direction > 0 && position.pixels >= position.maxScrollExtent - 1) ||
-          (direction < 0 && position.pixels <= position.minScrollExtent + 1)) {
-        return false;
-      }
-      final next =
-          (position.pixels + direction * position.viewportDimension * .85)
-              .clamp(0.0, position.maxScrollExtent);
-      if ((next - position.pixels).abs() < 1) return false;
-      _scrollController.jumpTo(next);
-      return true;
-    }
+    if (!_paginated) return _moveScroll(direction);
     return _pager.turn(direction, animate: animate && _animateTurns);
   }
 
-  void _cancelTurns() {
-    _pausePrefetch();
-    _chapterEdges.clear();
-    _pager.reset();
+  bool _moveScroll(int direction) {
+    if (!_scrollController.hasClients) return true;
+    final position = _scrollController.position;
+
+    if (direction > 0 && position.pixels >= position.maxScrollExtent - 1) {
+      return false;
+    }
+    if (direction < 0 && position.pixels <= position.minScrollExtent + 1) {
+      return false;
+    }
+
+    final next =
+        (position.pixels + direction * position.viewportDimension * .85).clamp(
+          0.0,
+          position.maxScrollExtent,
+        );
+
+    if ((next - position.pixels).abs() < 1) return false;
+    _scrollController.jumpTo(next);
+    return true;
   }
 
-  void _pausePrefetch() {
-    _prefetchGeneration++;
-    _prefetchTimer?.cancel();
+  void _cancelTurns() {
+    _prefetch.pause();
+    _chapterEdges.clear();
+    _pager.reset();
   }
 
   _PreparedSpread get _current => _PreparedSpread(
@@ -514,32 +505,18 @@ final class _EpubViewportState extends State<_EpubViewport>
     int? restoredOffset,
     double? preservedProgress,
   }) {
-    if (_restoring ||
-        _busy ||
-        _pages.isEmpty ||
-        index < 0 ||
-        index >= (_pages.length / _columns).ceil()) {
-      return;
-    }
+    final spreads = (_pages.length / _columns).ceil();
+    if (_preparing || index < 0 || index >= spreads) return;
 
     _pageIndex = index;
-    final page = (index * _columns).clamp(0, _pages.length - 1);
+    final page = index * _columns;
     final after = math.min(page + _columns, _pages.length);
-    final spreads = (_pages.length / _columns).ceil();
     final layout = _layoutCache[_layoutKey];
     final complete = layout?.complete ?? true;
     final local = complete
         ? (spreads <= 1 ? 0.0 : index / (spreads - 1))
         : _pages[page].offset / math.max(1, widget.engine.contentLength);
-    final int coverageEnd;
-    if (after < _pages.length) {
-      coverageEnd = _pages[after].offset;
-    } else if (complete || _pages.last.fragments.isEmpty) {
-      coverageEnd = widget.engine.contentLength;
-    } else {
-      final fragment = _pages.last.fragments.last;
-      coverageEnd = fragment.block.offset + fragment.end;
-    }
+    final coverageEnd = _coverageEnd(after, complete);
 
     _publishedCompleteLayout = complete;
     widget.engine.viewportChanged(
@@ -563,65 +540,45 @@ final class _EpubViewportState extends State<_EpubViewport>
     );
   }
 
+  int _coverageEnd(int after, bool complete) {
+    if (after < _pages.length) return _pages[after].offset;
+    if (complete || _pages.last.fragments.isEmpty) {
+      return widget.engine.contentLength;
+    }
+    final fragment = _pages.last.fragments.last;
+    return fragment.block.offset + fragment.end;
+  }
+
   void _scrollChanged() {
-    if (widget.engine.renderer != null ||
-        _restoring ||
-        _busy ||
-        !_scrollController.hasClients ||
-        _pages.isEmpty) {
+    final layout = _scrollLayout;
+
+    if (layout == null ||
+        widget.engine.renderer != null ||
+        _preparing ||
+        !_scrollController.hasClients) {
       return;
     }
-    final pixels = _scrollController.position.pixels;
-    var index = 0;
-    for (var i = 1; i < _scrollOffsets.length; i++) {
-      if (_scrollOffsets[i] > pixels) break;
-      index = i;
-    }
-    var offset = _pages[index].offset;
-    var within =
-        pixels -
-        _scrollOffsets[index] -
-        widget.engine.preferences.pageMargins.top;
-    for (final fragment in _pages[index].fragments) {
-      if (within < 0) break;
-      offset = fragment.offset;
-      within -= fragment.height + fragment.spacing(widget.engine.preferences);
-    }
-    final max = _scrollController.position.maxScrollExtent;
+
+    final position = _scrollController.position;
+    final pixels = position.pixels;
+    final index = layout.pageAt(pixels);
+    final offset = layout.firstOffset(index, pixels);
+    final max = position.maxScrollExtent;
     final atEnd = pixels >= max - 1;
-    final bottom = pixels + _scrollController.position.viewportDimension;
-    var lastOffset = offset;
-    for (var i = index; i < _pages.length && _scrollOffsets[i] < bottom; i++) {
-      var top = _scrollOffsets[i] + widget.engine.preferences.pageMargins.top;
-      for (final fragment in _pages[i].fragments) {
-        if (top >= bottom) break;
-        lastOffset = fragment.block.offset + fragment.end;
-        top += fragment.height + fragment.spacing(widget.engine.preferences);
-      }
-    }
+    final bottom = pixels + position.viewportDimension;
+    final length = widget.engine.contentLength;
+
     widget.engine.viewportChanged(
       max <= 0 ? 0 : (pixels / max).clamp(0, 1),
       textOffset: offset,
       pageNumber: index + 1,
-      pageCount: _pages.length,
+      pageCount: layout.pages.length,
       coverageStart: offset,
       // Include the normalized separator after the final fragment.
       coverageEnd: atEnd
-          ? widget.engine.contentLength
-          : lastOffset.clamp(0, widget.engine.contentLength),
-      pageRanges: [
-        for (
-          var page = index;
-          page < _pages.length && _scrollOffsets[page] < bottom;
-          page++
-        )
-          (
-            start: _pages[page].offset,
-            end: page + 1 < _pages.length
-                ? _pages[page + 1].offset
-                : widget.engine.contentLength,
-          ),
-      ],
+          ? length
+          : layout.lastOffset(index, bottom, offset).clamp(0, length),
+      pageRanges: layout.visibleRanges(index, bottom, length),
       atEnd: atEnd,
     );
   }
@@ -663,36 +620,7 @@ final class _EpubViewportState extends State<_EpubViewport>
         _swipe.cancel(event);
         _scrollBoundaryDrag = 0;
       },
-      onPointerUp: (event) {
-        final offset = _swipe.end(event);
-
-        if (offset == null) {
-          return;
-        }
-
-        final drag = offset.dy;
-        final crossAxis = offset.dx;
-
-        if (drag.abs() < 70 || drag.abs() <= crossAxis.abs()) {
-          return;
-        }
-
-        if (_scrollController.hasClients) {
-          final position = _scrollController.position;
-
-          final next =
-              drag < 0 &&
-              (_scrollBoundaryDrag >= _scrollBoundaryThreshold ||
-                  (_startScroll >= position.maxScrollExtent - 1 &&
-                      position.pixels >= position.maxScrollExtent - 1));
-          final previous =
-              drag > 0 &&
-              (_scrollBoundaryDrag <= -_scrollBoundaryThreshold ||
-                  (_startScroll <= position.minScrollExtent + 1 &&
-                      position.pixels <= position.minScrollExtent + 1));
-          if (next || previous) _requestTurn(next ? 1 : -1);
-        }
-      },
+      onPointerUp: _endScrollSwipe,
       child: NotificationListener<ScrollNotification>(
         onNotification: _trackScrollBoundary,
         child: child,
@@ -700,8 +628,35 @@ final class _EpubViewportState extends State<_EpubViewport>
     );
   }
 
+  void _endScrollSwipe(PointerUpEvent event) {
+    final offset = _swipe.end(event);
+    if (offset == null || !_scrollController.hasClients) return;
+
+    final drag = offset.dy;
+    if (drag.abs() < 70 || drag.abs() <= offset.dx.abs()) return;
+
+    final direction = drag < 0 ? 1 : -1;
+    final overscroll = direction * _scrollBoundaryDrag;
+
+    if (overscroll >= _scrollBoundaryThreshold || _stayedAtEdge(direction)) {
+      _requestTurn(direction);
+    }
+  }
+
+  bool _stayedAtEdge(int direction) {
+    final position = _scrollController.position;
+
+    if (direction > 0) {
+      final end = position.maxScrollExtent - 1;
+      return _startScroll >= end && position.pixels >= end;
+    }
+
+    final start = position.minScrollExtent + 1;
+    return _startScroll <= start && position.pixels <= start;
+  }
+
   bool _canTurnWithWheel(Offset delta) {
-    if (_busy || _restoring) return false;
+    if (_preparing) return false;
     if (widget.engine.preferences.layoutMode == ReaderLayoutMode.paginated) {
       return true;
     }
@@ -715,7 +670,7 @@ final class _EpubViewportState extends State<_EpubViewport>
   }
 
   Future<void> _scrollBy(double distance) async {
-    if (_busy || _restoring || !_scrollController.hasClients) return;
+    if (_preparing || !_scrollController.hasClients) return;
     if (_canTurnWithWheel(Offset(0, distance))) {
       await _turnWithWheel(distance.sign.toInt());
       return;
@@ -847,7 +802,7 @@ final class _EpubViewportState extends State<_EpubViewport>
       return;
     }
 
-    _pausePrefetch();
+    _prefetch.pause();
     // A resize can supersede measurement while navigation is waiting.
     Object? geometry;
     do {
@@ -862,8 +817,7 @@ final class _EpubViewportState extends State<_EpubViewport>
   }
 
   void _publishPageCount(EpubPageLayout layout) {
-    if (_busy ||
-        _restoring ||
+    if (_preparing ||
         widget.engine.preferences.layoutMode != ReaderLayoutMode.paginated ||
         !identical(layout, _layoutCache[_layoutKey])) {
       return;
@@ -881,143 +835,17 @@ final class _EpubViewportState extends State<_EpubViewport>
     return WidgetsBinding.instance.endOfFrame;
   }
 
-  bool _prefetchCancelled(int generation) =>
-      !mounted || generation != _prefetchGeneration;
-
-  void _warmImages(List<EpubRichPage> pages, int first, int end) {
-    final limit = math.min(end, pages.length);
-    for (var index = math.max(0, first); index < limit; index++) {
-      for (final fragment in pages[index].fragments) {
-        final bytes = fragment.block.image;
-        if (bytes == null) continue;
-        final image = MemoryImage(bytes);
-        if (PaintingBinding.instance.imageCache.containsKey(image) ||
-            !_warmingImages.add(image)) {
-          continue;
-        }
-        unawaited(
-          precacheImage(
-            image,
-            context,
-            onError: (_, _) {},
-          ).whenComplete(() => _warmingImages.remove(image)),
-        );
-      }
-    }
-  }
-
-  Future<void> _countInBackground(EpubPageLayout layout, int generation) async {
-    try {
-      // Let nearby-page preparation start before spending time on exact totals.
-      await layout.yieldWork();
-      if (_prefetchCancelled(generation)) return;
-      await layout.countPages(cancelled: () => _prefetchCancelled(generation));
-      if (!_prefetchCancelled(generation)) _publishPageCount(layout);
-    } catch (_) {
-      // Keep the estimated total when speculative counting fails.
-    }
-  }
-
-  Future<void> _prime(int direction, int generation) async {
-    bool cancelled() => _prefetchCancelled(generation);
-
-    try {
-      final cached = _neighbor(direction);
-      if (cached != null) {
-        if (!_pager._rendered.containsKey(cached.key)) setState(() {});
-        return;
-      }
-      final spread = await _prepareAdjacent(direction, cancelled);
-      if (cancelled() || spread == null) return;
-      final start = spread.index * _columns;
-      _warmImages(spread.layout.pages, start, start + _columns);
-      setState(() {});
-    } catch (_) {
-      // A foreground request retries preparation and reports any error.
-    }
-  }
-
-  Future<void> _prefetchChapter(int direction, int generation) async {
-    bool cancelled() => _prefetchCancelled(generation);
-
-    try {
-      final edge = await _prepareChapterEdge(direction, cancelled);
-      if (cancelled() || edge == null) return;
-      final layout = edge.layout;
-      if (direction > 0) {
-        await layout.ensure(
-          count: _spreadsAhead * _columns,
-          cancelled: cancelled,
-        );
-      }
-
-      if (cancelled()) return;
-      final pages = layout.pages;
-      _warmImages(
-        pages,
-        direction < 0 ? pages.length - _spreadsBehind * _columns : 0,
-        direction < 0 ? pages.length : _spreadsAhead * _columns,
+  void _publishPrefetch(EpubPageLayout layout) {
+    // A turn can exhaust the cursor before prefetch publishes final coverage.
+    if (_paginated && layout.complete && !_publishedCompleteLayout) {
+      _publishPage(
+        _pageIndex,
+        restoredOffset: widget.engine.locator.textOffset,
+        preservedProgress: widget.engine.locator.localProgression,
       );
-    } catch (_) {
-      // Speculation must not invalidate readable content.
+    } else {
+      _publishPageCount(layout);
     }
-  }
-
-  void _schedulePrefetch() {
-    if (!mounted || _busy || _restoring || !_pager.idle) return;
-    _pausePrefetch();
-    final generation = _prefetchGeneration;
-    bool cancelled() => _prefetchCancelled(generation);
-
-    _prefetchTimer = Timer(Duration.zero, () async {
-      final current = _layoutCache[_layoutKey];
-      if (current == null || cancelled()) return;
-      final paginated =
-          widget.engine.preferences.layoutMode == ReaderLayoutMode.paginated;
-
-      if (paginated) {
-        unawaited(_prime(-1, generation));
-        unawaited(_prime(1, generation));
-      }
-
-      try {
-        await current.ensure(
-          count: (_pageIndex + _spreadsAhead + 1) * _columns + 1,
-          cancelled: cancelled,
-        );
-
-        if (cancelled()) return;
-        // A queued turn or an interrupted prefetch can exhaust the cursor
-        // before this pass starts, without publishing final coverage.
-        if (paginated && current.complete && !_publishedCompleteLayout) {
-          _publishPage(
-            _pageIndex,
-            restoredOffset: widget.engine.locator.textOffset,
-            preservedProgress: widget.engine.locator.localProgression,
-          );
-        } else {
-          _publishPageCount(current);
-        }
-
-        _warmImages(
-          current.pages,
-          (_pageIndex - _spreadsBehind) * _columns,
-          (_pageIndex + _spreadsAhead + 1) * _columns,
-        );
-        if (!paginated ||
-            current.complete &&
-                current.pages.length <=
-                    (_pageIndex + _spreadsAhead + 1) * _columns) {
-          unawaited(_prefetchChapter(1, generation));
-        }
-        if (_pageIndex < _spreadsBehind) {
-          unawaited(_prefetchChapter(-1, generation));
-        }
-        if (paginated) await _countInBackground(current, generation);
-      } catch (_) {
-        // Foreground navigation surfaces errors. Speculation preserves the page.
-      }
-    });
   }
 
   @override
@@ -1068,244 +896,242 @@ final class _EpubViewportState extends State<_EpubViewport>
           ? ReaderLoadingScope.maybeOf(context)?.backgroundColor ??
                 preferences.backgroundColor
           : preferences.backgroundColor,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final size = Size(
-            constraints.maxWidth.isFinite ? constraints.maxWidth : 600,
-            constraints.maxHeight.isFinite ? constraints.maxHeight : 800,
-          );
-          final scaler =
-              MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling;
-          final direction = Directionality.of(context);
-          final layout = preferences.textLayout(size, scaler);
-          _columns = layout.columns;
-          final width = layout.width;
-          final contentSize = layout.contentSize;
-          final geometry = (
-            widget.engine.documentRevision,
-            contentSize,
-            preferences.fontFamily,
-            preferences.fontSize,
-            preferences.lineHeight,
-            preferences.letterSpacing,
-            preferences.paragraphSpacing,
-            preferences.pageMargins,
-            preferences.layoutMode,
-            scaler,
-            direction,
-            _columns,
-            _fontRevision,
-          );
+      child: LayoutBuilder(builder: _buildLayout),
+    );
+  }
 
-          if (_geometryKey != geometry) {
-            _geometryKey = geometry;
-            _contentSize = contentSize;
-            _scaler = scaler;
-            _direction = direction;
-            _clearLayouts();
-          }
+  Widget _buildLayout(BuildContext context, BoxConstraints constraints) {
+    final preferences = widget.engine.preferences;
+    final size = Size(
+      constraints.maxWidth.isFinite ? constraints.maxWidth : 600,
+      constraints.maxHeight.isFinite ? constraints.maxHeight : 800,
+    );
+    final scaler =
+        MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling;
+    final direction = Directionality.of(context);
+    final layout = preferences.textLayout(size, scaler);
+    _columns = layout.columns;
+    final width = layout.width;
+    final contentSize = layout.contentSize;
+    final geometry = (
+      widget.engine.documentRevision,
+      contentSize,
+      preferences.fontFamily,
+      preferences.fontSize,
+      preferences.lineHeight,
+      preferences.letterSpacing,
+      preferences.paragraphSpacing,
+      preferences.pageMargins,
+      preferences.layoutMode,
+      scaler,
+      direction,
+      _columns,
+      _fontRevision,
+    );
 
-          final key = (widget.engine.locator.spineIndex, geometry);
+    if (_geometryKey != geometry) {
+      _geometryKey = geometry;
+      _contentSize = contentSize;
+      _scaler = scaler;
+      _direction = direction;
+      _clearLayouts();
+    }
 
-          if (_layoutKey != key) {
-            _layoutKey = key;
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && _layoutKey == key && _busy) {
-                widget.engine.viewportPreparing();
-              }
-            });
-            _restoration = -1;
-            _restoring = true;
-            _busy = true;
+    final key = (widget.engine.locator.spineIndex, geometry);
 
-            if (_layoutReady?.isCompleted == false) {
-              _layoutReady!.complete();
-            }
+    if (_layoutKey != key) {
+      _beginLayout(key);
+    }
 
-            _layoutReady = Completer<void>();
-            _loadingTimer?.cancel();
-            _showLoading = false;
-            _loadingTimer = Timer(const Duration(milliseconds: 300), () {
-              if (mounted && _busy) {
-                setState(() => _showLoading = true);
-              }
-            });
-            final cached = _layoutCache[key];
-            _layout = cached == null
-                ? _measure(
-                    widget.engine.locator.spineIndex,
-                    widget.engine.blocks,
-                    target: widget.engine.locator,
-                  )
-                : SynchronousFuture(cached.pages);
-          }
-          return FutureBuilder<List<EpubRichPage>>(
-            future: _layout,
-            builder: (context, snapshot) {
-              if (snapshot.hasError && _pages.isEmpty) {
-                if (_layoutReady?.isCompleted == false) {
-                  _layoutReady!.complete();
-                }
-                _busy = false;
-                return ColoredBox(
-                  color: preferences.backgroundColor,
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Could not prepare these pages.',
-                          style: TextStyle(color: preferences.foregroundColor),
-                        ),
-                        const SizedBox(height: 12),
-                        FilledButton(
-                          onPressed: () => setState(() => _layoutKey = null),
-                          child: const Text('Try again'),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }
-              final ready =
-                  snapshot.connectionState == ConnectionState.done &&
-                  snapshot.hasData &&
-                  snapshot.data!.isNotEmpty;
+    return FutureBuilder<List<EpubRichPage>>(
+      future: _layout,
+      builder: (context, snapshot) => _buildPages(context, snapshot, width),
+    );
+  }
 
-              if (!ready && _pages.isEmpty) {
-                return const ReaderLoading();
-              }
-              if (ready) {
-                _displayPreferences = preferences;
-                _displayColumns = _columns;
-                _restore(snapshot.data!);
-              } else if (snapshot.hasError) {
-                _busy = false;
-                _loadingTimer?.cancel();
-                if (_layoutReady?.isCompleted == false) {
-                  _layoutReady!.complete();
-                }
-              }
+  void _beginLayout((int, Object) key) {
+    _layoutKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _layoutKey == key && _busy) {
+        widget.engine.viewportPreparing();
+      }
+    });
+    _restoration = -1;
+    _restoring = true;
+    _busy = true;
 
-              final pages = ready ? snapshot.data! : _pages;
-              final displayPreferences = ready
-                  ? preferences
-                  : _displayPreferences!;
-              final columns = ready ? _columns : _displayColumns;
-              Widget content;
-              if (displayPreferences.layoutMode == ReaderLayoutMode.scroll) {
-                final heights = [
-                  for (final page in pages)
-                    _pageHeight(page, displayPreferences),
-                ];
-                var cumulative = 0.0;
-                _scrollOffsets = [
-                  for (final height in heights)
-                    (() {
-                      final start = cumulative;
-                      cumulative += height;
-                      return start;
-                    })(),
-                ];
-                content = ListView.custom(
-                  key: ValueKey(_scrollController),
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  controller: _scrollController,
-                  itemExtentBuilder: (index, _) => heights[index],
-                  childrenDelegate: _EpubScrollDelegate(
-                    (context, index) => Align(
-                      alignment: Alignment.topCenter,
-                      child: SizedBox(
-                        width: width,
-                        child: _page(
-                          pages[index],
-                          displayPreferences,
-                          scroll: true,
-                        ),
-                      ),
-                    ),
-                    childCount: pages.length,
-                    extent: cumulative,
-                  ),
-                );
-              } else {
-                content = !ready
-                    ? _spread(pages, _pageIndex, columns, displayPreferences)
-                    : _pager.build(width, displayPreferences);
-              }
-              content = ReaderPageWheel(
-                canTurn: (delta) => ready && _canTurnWithWheel(delta),
-                onScroll:
-                    displayPreferences.layoutMode == ReaderLayoutMode.scroll
-                    ? _scrollBy
-                    : null,
-                onTurn: _turnWithWheel,
-                child: content,
-              );
-              final surface = ReaderHighlightInteraction(
-                hitTest: _highlightAt,
-                isSelecting: () => _selectedText.isNotEmpty,
-                child: _withSwipes(
-                  scrolling:
-                      displayPreferences.layoutMode == ReaderLayoutMode.scroll,
-                  child:
-                      Localizations.of<MaterialLocalizations>(
-                            context,
-                            MaterialLocalizations,
-                          ) ==
-                          null
-                      ? content
-                      : SelectionArea(
-                          key: _selectionKey,
-                          contextMenuBuilder: _selectionMenu,
-                          onSelectionChanged: (selection) {
-                            final selected =
-                                selection?.plainText.isNotEmpty ?? false;
-                            _selectedText = selection?.plainText ?? '';
-                            if (!selected) {
-                              _menuRevision++;
-                              _menuBounds = null;
-                              _selectionMenuController.remove();
-                            }
-                            _swipe.selectionChanged(selected);
-                            ReaderInteractionScope.maybeOf(
-                              context,
-                            )?.onSelectionChanged(selected);
-                          },
-                          child: _SelectionStatusObserver(
-                            onChanged: _selectionStatusChanged,
-                            child: content,
-                          ),
-                        ),
-                ),
-              );
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  IgnorePointer(ignoring: !ready, child: surface),
-                  if (!ready && _showLoading && !snapshot.hasError)
-                    const PositionedDirectional(
-                      top: 8,
-                      end: 8,
-                      child: SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  if (snapshot.hasError)
-                    Align(
-                      alignment: Alignment.bottomCenter,
-                      child: FilledButton(
-                        onPressed: () => setState(() => _layoutKey = null),
-                        child: const Text('Could not prepare pages. Try again'),
-                      ),
-                    ),
-                ],
-              );
-            },
-          );
-        },
+    if (_layoutReady?.isCompleted == false) {
+      _layoutReady!.complete();
+    }
+
+    _layoutReady = Completer<void>();
+    _loadingTimer?.cancel();
+    _showLoading = false;
+    _loadingTimer = Timer(const Duration(milliseconds: 300), () {
+      if (mounted && _busy) {
+        setState(() => _showLoading = true);
+      }
+    });
+    final cached = _layoutCache[key];
+    _layout = cached == null
+        ? _measure(
+            widget.engine.locator.spineIndex,
+            widget.engine.blocks,
+            target: widget.engine.locator,
+          )
+        : SynchronousFuture(cached.pages);
+  }
+
+  void _finishLayout() {
+    _busy = false;
+    _loadingTimer?.cancel();
+    if (_layoutReady?.isCompleted == false) _layoutReady!.complete();
+  }
+
+  void _retryLayout() => setState(() => _layoutKey = null);
+
+  Widget _layoutError(ReaderPreferences preferences) {
+    return ColoredBox(
+      color: preferences.backgroundColor,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Could not prepare these pages.',
+              style: TextStyle(color: preferences.foregroundColor),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: _retryLayout,
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPages(
+    BuildContext context,
+    AsyncSnapshot<List<EpubRichPage>> snapshot,
+    double width,
+  ) {
+    final ready =
+        snapshot.connectionState == ConnectionState.done &&
+        snapshot.hasData &&
+        snapshot.data!.isNotEmpty;
+
+    if (ready) {
+      _displayPreferences = widget.engine.preferences;
+      _displayColumns = _columns;
+      _restore(snapshot.data!);
+    } else if (snapshot.hasError) {
+      _finishLayout();
+      if (_pages.isEmpty) return _layoutError(widget.engine.preferences);
+    } else if (_pages.isEmpty) {
+      return const ReaderLoading();
+    }
+
+    final display = _displayPreferences!;
+    final scrolling = display.layoutMode == ReaderLayoutMode.scroll;
+
+    final content = ReaderPageWheel(
+      canTurn: (delta) => ready && _canTurnWithWheel(delta),
+      onScroll: scrolling ? _scrollBy : null,
+      onTurn: _turnWithWheel,
+      child: _pageSurface(width, display, ready),
+    );
+
+    final surface = ReaderHighlightInteraction(
+      hitTest: _highlightAt,
+      isSelecting: () => _selectedText.isNotEmpty,
+      child: _withSwipes(
+        scrolling: scrolling,
+        child: _withSelection(context, content),
+      ),
+    );
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        IgnorePointer(ignoring: !ready, child: surface),
+        if (!ready && _showLoading && !snapshot.hasError)
+          const PositionedDirectional(
+            top: 8,
+            end: 8,
+            child: SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        if (snapshot.hasError)
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: FilledButton(
+              onPressed: _retryLayout,
+              child: const Text('Could not prepare pages. Try again'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _pageSurface(double width, ReaderPreferences preferences, bool ready) {
+    if (preferences.layoutMode == ReaderLayoutMode.paginated) {
+      return ready
+          ? _pager.build(width, preferences)
+          : _spread(_pages, _pageIndex, _displayColumns, preferences);
+    }
+
+    final layout = _scrollLayout!;
+
+    return ListView.custom(
+      key: ValueKey(_scrollController),
+      physics: const AlwaysScrollableScrollPhysics(),
+      controller: _scrollController,
+      itemExtentBuilder: (index, _) => layout.heights[index],
+      childrenDelegate: _EpubScrollDelegate(
+        (context, index) => Align(
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            width: width,
+            child: _page(layout.pages[index], preferences, scroll: true),
+          ),
+        ),
+        childCount: layout.pages.length,
+        extent: layout.extent,
+      ),
+    );
+  }
+
+  Widget _withSelection(BuildContext context, Widget content) {
+    if (Localizations.of<MaterialLocalizations>(
+          context,
+          MaterialLocalizations,
+        ) ==
+        null) {
+      return content;
+    }
+
+    return SelectionArea(
+      key: _selectionKey,
+      contextMenuBuilder: _selectionMenu,
+      onSelectionChanged: (selection) {
+        final selected = selection?.plainText.isNotEmpty ?? false;
+        _selectedText = selection?.plainText ?? '';
+        if (!selected) {
+          _menuRevision++;
+          _menuBounds = null;
+          _selectionMenuController.remove();
+        }
+        _swipe.selectionChanged(selected);
+        ReaderInteractionScope.maybeOf(context)?.onSelectionChanged(selected);
+      },
+      child: _SelectionStatusObserver(
+        onChanged: _selectionStatusChanged,
+        child: content,
       ),
     );
   }
@@ -1336,14 +1162,6 @@ final class _EpubViewportState extends State<_EpubViewport>
         ),
     ],
   );
-
-  double _pageHeight(EpubRichPage page, ReaderPreferences preferences) =>
-      preferences.pageMargins.vertical +
-      page.fragments.fold<double>(
-        0,
-        (sum, fragment) =>
-            sum + fragment.height + fragment.spacing(preferences),
-      );
 
   Widget _page(
     EpubRichPage page,

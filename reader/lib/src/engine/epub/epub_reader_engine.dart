@@ -31,7 +31,9 @@ import 'worker/epub_worker.dart';
 import 'worker/epub_worker_factory.dart';
 
 part 'epub_viewport.dart';
+part 'epub_scroll_layout.dart';
 part 'epub_pager.dart';
+part 'epub_prefetch.dart';
 
 typedef EpubWorkerFactory = Future<EpubWorker> Function();
 
@@ -128,6 +130,7 @@ final class EpubReaderEngine extends ReaderEngine {
     _cancelTurns?.call();
     final generation = ++_navigationGeneration;
     EpubWorker? candidate;
+
     try {
       final bytes = await document.loadBytes();
       _requireCurrent(generation);
@@ -142,16 +145,21 @@ final class EpubReaderEngine extends ReaderEngine {
       );
       _requireCurrent(generation);
       final count = metadata['count'] as int;
-      final restored = initialLocator as EpubReaderLocator?;
-      if (restored != null && restored.spineIndex >= count) {
-        throw const ReaderException(
-          ReaderErrorCode.invalidDocument,
-          'The EPUB locator is outside the document spine.',
-        );
-      }
-      final target = restored ?? _locatorFor(0, count: count);
+      final target = _initialLocation(
+        initialLocator as EpubReaderLocator?,
+        count,
+      );
       final chapter = await candidate.chapter(target.spineIndex);
       _requireCurrent(generation);
+      final progress = EpubProgressIndex(
+        (metadata['lengths'] as List?)?.cast<int>() ?? List.filled(count, 1),
+        pageCount: document.pagination?.pageCount,
+        pages: [
+          for (final page in metadata['pages'] as List? ?? const [])
+            (page as List).cast<int>(),
+        ],
+      );
+
       final old = _worker;
       _worker = candidate;
       _openingWorker = null;
@@ -160,40 +168,49 @@ final class EpubReaderEngine extends ReaderEngine {
       _preferences = preferences;
       _chapterCount = count;
       _documentRevision++;
-      _progressIndex = EpubProgressIndex(
-        (metadata['lengths'] as List?)?.cast<int>() ?? List.filled(count, 1),
-        pageCount: document.pagination?.pageCount,
-        pages: [
-          for (final page in metadata['pages'] as List? ?? const [])
-            (page as List).cast<int>(),
-        ],
-      );
-      _chapterCache.clear();
-      _chapterRequests.clear();
-      if ((chapter['html'] as String).length <= 4 * 1024 * 1024) {
-        _chapterCache[target.spineIndex] = chapter;
-      }
-      _displayed = null;
-      _toc = [
-        for (final entry in metadata['toc'] as List)
-          _tocEntry(Map<String, Object?>.from(entry as Map), count),
-      ];
-      _setChapter(chapter, target);
-      document.pagination?.onReady(_progressIndex!);
+      _progressIndex = progress;
+      _openChapter(chapter, target, metadata['toc'] as List<Object?>);
+      document.pagination?.onReady(progress);
       _publish();
     } on ReaderException {
-      if (!identical(candidate, _worker)) candidate?.dispose();
       rethrow;
     } catch (error) {
-      if (!identical(candidate, _worker)) candidate?.dispose();
       throw ReaderException(
         ReaderErrorCode.invalidDocument,
         'The text document is invalid or malformed.',
         cause: error,
       );
     } finally {
+      if (!identical(candidate, _worker)) candidate?.dispose();
       if (identical(candidate, _openingWorker)) _openingWorker = null;
     }
+  }
+
+  EpubReaderLocator _initialLocation(EpubReaderLocator? restored, int count) {
+    if (restored != null && restored.spineIndex >= count) {
+      throw const ReaderException(
+        ReaderErrorCode.invalidDocument,
+        'The EPUB locator is outside the document spine.',
+      );
+    }
+
+    return restored ?? _locatorFor(0, count: count);
+  }
+
+  void _openChapter(
+    Map<String, Object?> chapter,
+    EpubReaderLocator target,
+    List<Object?> entries,
+  ) {
+    _chapterCache.clear();
+    _chapterRequests.clear();
+    _cacheChapter(target.spineIndex, chapter);
+    _displayed = null;
+    _toc = [
+      for (final entry in entries)
+        _tocEntry(Map<String, Object?>.from(entry as Map), _chapterCount),
+    ];
+    _setChapter(chapter, target);
   }
 
   ReaderTocEntry _tocEntry(Map<String, Object?> entry, int count) {
@@ -245,18 +262,23 @@ final class EpubReaderEngine extends ReaderEngine {
     _toc = [
       for (final entry in _toc) _resolveTocEntry(entry, target.spineIndex),
     ];
-    final offset = target.anchor == null
-        ? target.textOffset
-        : _anchors[target.anchor] ?? target.textOffset;
-    _locator = _locatorFor(
-      target.spineIndex,
-      local: target.localProgression,
-      textOffset: offset?.clamp(0, _contentLength),
-    );
+    _locator = _resolveLocation(target);
     _paginator.clear();
     _contentRevision++;
     _pageCount = 0;
     if (restore) _restorationRevision++;
+  }
+
+  EpubReaderLocator _resolveLocation(EpubReaderLocator target) {
+    final offset = target.anchor == null
+        ? target.textOffset
+        : _anchors[target.anchor] ?? target.textOffset;
+
+    return _locatorFor(
+      target.spineIndex,
+      local: target.localProgression,
+      textOffset: offset?.clamp(0, _contentLength),
+    );
   }
 
   ReaderTocEntry _resolveTocEntry(ReaderTocEntry entry, int spineIndex) {
@@ -307,15 +329,9 @@ final class EpubReaderEngine extends ReaderEngine {
     }
     _cancelTurns?.call();
     final generation = ++_navigationGeneration;
+
     if (locator.spineIndex == _locator?.spineIndex) {
-      final offset = locator.anchor == null
-          ? locator.textOffset
-          : _anchors[locator.anchor] ?? locator.textOffset;
-      final target = _locatorFor(
-        locator.spineIndex,
-        local: locator.localProgression,
-        textOffset: offset?.clamp(0, _contentLength),
-      );
+      final target = _resolveLocation(locator);
       await _prepare(target, _blocks, seek);
       _requireCurrent(generation);
       _locator = target;
@@ -384,25 +400,28 @@ final class EpubReaderEngine extends ReaderEngine {
     cancelPendingSeek();
     final seek = _EpubSeek();
     _activeSeek = seek;
-    final position = _progressIndex!.position(progress);
+
     try {
-      await _goTo(
-        _locatorFor(
-          position.chapter,
-          local: progress == 1
-              ? 1
-              : position.offset /
-                    math.max(1, _progressIndex!.lengths[position.chapter]),
-          textOffset: position.offset,
-        ),
-        seek: seek,
-      );
+      await _goTo(_progressLocator(progress), seek: seek);
     } catch (_) {
       // A cancelled request must not report a late preparation failure.
       if (!seek.cancelled) rethrow;
     } finally {
       if (identical(_activeSeek, seek)) _activeSeek = null;
     }
+  }
+
+  EpubReaderLocator _progressLocator(double progress) {
+    final index = _progressIndex!;
+    final position = index.position(progress);
+
+    return _locatorFor(
+      position.chapter,
+      local: progress == 1
+          ? 1
+          : position.offset / math.max(1, index.lengths[position.chapter]),
+      textOffset: position.offset,
+    );
   }
 
   @override
@@ -460,6 +479,11 @@ final class EpubReaderEngine extends ReaderEngine {
       );
     }
 
+    _cacheChapter(index, chapter);
+    return chapter;
+  }
+
+  void _cacheChapter(int index, Map<String, Object?> chapter) {
     _chapterCache[index] = chapter;
     var size = _chapterCache.values.fold<int>(
       0,
@@ -470,8 +494,6 @@ final class EpubReaderEngine extends ReaderEngine {
       final removed = _chapterCache.remove(_chapterCache.keys.first)!;
       size -= (removed['html'] as String).length;
     }
-
-    return chapter;
   }
 
   Future<void> _move(int direction, {required bool animate}) async {
@@ -545,23 +567,17 @@ final class EpubReaderEngine extends ReaderEngine {
     bool atEnd = false,
   }) {
     if (_disposed || _locator == null) return;
-    final coverage = <ReaderContentCoverage>[
-      if (_contentLength > 0 && end > start)
-        for (final page in pageRanges)
-          if (page.end > start && page.start < end && page.end > page.start)
-            ReaderContentCoverage(
-              key: 'epub:${_locator!.spineIndex}:${page.start}:$_contentLength',
-              start: math.max(start, page.start) / _contentLength,
-              end: (math.min(end, page.end) / _contentLength).clamp(0, 1),
-            ),
-    ];
+    final coverage = _visibleCoverage(start, end, pageRanges);
     final nextEnd = atEnd && _locator!.spineIndex == _chapterCount - 1;
+    final needsCompletion = nextEnd && _locator!.totalProgression != 1;
+
     if (_viewportReady &&
-        (!nextEnd || _locator!.totalProgression == 1) &&
+        !needsCompletion &&
         _atEnd == nextEnd &&
         listEquals(_coverage, coverage)) {
       return;
     }
+
     _viewportReady = true;
     _coverage = coverage;
     _atEnd = nextEnd;
@@ -577,6 +593,32 @@ final class EpubReaderEngine extends ReaderEngine {
     }
 
     _publish();
+  }
+
+  List<ReaderContentCoverage> _visibleCoverage(
+    int start,
+    int end,
+    List<({int start, int end})> pages,
+  ) {
+    if (_contentLength <= 0 || end <= start) return const [];
+
+    final coverage = <ReaderContentCoverage>[];
+
+    for (final page in pages) {
+      final visibleStart = math.max(start, page.start);
+      final visibleEnd = math.min(end, page.end);
+      if (visibleEnd <= visibleStart) continue;
+
+      coverage.add(
+        ReaderContentCoverage(
+          key: 'epub:${_locator!.spineIndex}:${page.start}:$_contentLength',
+          start: visibleStart / _contentLength,
+          end: (visibleEnd / _contentLength).clamp(0, 1),
+        ),
+      );
+    }
+
+    return coverage;
   }
 
   void viewportPreparing() {
