@@ -96,67 +96,36 @@ void main() {
     provider.dispose();
   });
 
-  test('discards a stale refresh after successful cancellation', () async {
-    final staleRefresh = Completer<AcquisitionJobPage>();
-
-    final gateway = _FakeGateway(
-      jobResponses: [
-        AcquisitionJobPage(items: [_job(status: AcquisitionJobStatus.downloading)], total: 1, limit: 100, offset: 0),
-        staleRefresh.future,
-      ],
-    );
-
-    final provider = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
-    await provider.refreshJobs();
-    final refresh = provider.refreshJobs();
-    await provider.cancelJob('job-1');
-    expect(provider.jobById('job-1')?.status, AcquisitionJobStatus.cancelled);
-
-    staleRefresh.complete(
-      AcquisitionJobPage(items: [_job(status: AcquisitionJobStatus.downloading)], total: 1, limit: 100, offset: 0),
-    );
-
-    await refresh;
-    expect(provider.jobById('job-1')?.status, AcquisitionJobStatus.cancelled);
-    expect(provider.isLoadingJobs, isFalse);
-    provider.dispose();
-  });
-
-  test('discards a stale refresh after successful retry', () async {
-    final staleRefresh = Completer<AcquisitionJobPage>();
-
-    final gateway = _FakeGateway(
-      jobResponses: [
-        AcquisitionJobPage(
-          items: [_job(status: AcquisitionJobStatus.failed, retryable: true)],
-          total: 1,
-          limit: 100,
-          offset: 0,
-        ),
-        staleRefresh.future,
-      ],
-    );
-
-    final provider = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
-    await provider.refreshJobs();
-    final refresh = provider.refreshJobs();
-    await provider.retryJobImport('job-1');
-    expect(provider.jobById('job-1')?.status, AcquisitionJobStatus.downloading);
-
-    staleRefresh.complete(
-      AcquisitionJobPage(
-        items: [_job(status: AcquisitionJobStatus.failed, retryable: true)],
-        total: 1,
-        limit: 100,
-        offset: 0,
-      ),
-    );
-
-    await refresh;
-    expect(provider.jobById('job-1')?.status, AcquisitionJobStatus.downloading);
-    expect(provider.isLoadingJobs, isFalse);
-    provider.dispose();
-  });
+  for (final (action, initial, mutate, expected) in [
+    (
+      'cancellation',
+      _job(status: AcquisitionJobStatus.downloading),
+      (AcquisitionDownloadsProvider provider) => provider.cancelJob('job-1'),
+      AcquisitionJobStatus.cancelled,
+    ),
+    (
+      'retry',
+      _job(status: AcquisitionJobStatus.failed, retryable: true),
+      (AcquisitionDownloadsProvider provider) => provider.retryJobImport('job-1'),
+      AcquisitionJobStatus.downloading,
+    ),
+  ]) {
+    test('discards a stale refresh after successful $action', () async {
+      final staleRefresh = Completer<AcquisitionJobPage>();
+      final page = AcquisitionJobPage(items: [initial], total: 1, limit: 100, offset: 0);
+      final gateway = _FakeGateway(jobResponses: [page, staleRefresh.future]);
+      final provider = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
+      addTearDown(provider.dispose);
+      await provider.refreshJobs();
+      final refresh = provider.refreshJobs();
+      await mutate(provider);
+      expect(provider.jobById('job-1')?.status, expected);
+      staleRefresh.complete(page);
+      await refresh;
+      expect(provider.jobById('job-1')?.status, expected);
+      expect(provider.isLoadingJobs, isFalse);
+    });
+  }
 
   test('discards a stale refresh after successful submission inserts a job', () async {
     final staleRefresh = Completer<AcquisitionJobPage>();
@@ -389,58 +358,46 @@ void main() {
     provider.dispose();
   });
 
-  test('bulk removal ignores a duplicate invocation while the first request is delayed', () async {
-    final removal = Completer<void>();
+  for (final removal in [true, false]) {
+    final action = removal ? 'removal' : 'cancellation';
 
-    final gateway = _FakeGateway(
-      jobPages: [
-        AcquisitionJobPage(items: [_job(status: AcquisitionJobStatus.failed)], total: 1, limit: 100, offset: 0),
-      ],
-      removeCompleter: removal,
-    );
+    test('bulk $action ignores a duplicate invocation while the first request is delayed', () async {
+      final remove = Completer<void>();
+      final cancel = Completer<AcquisitionJob>();
+      final job = _job(status: removal ? AcquisitionJobStatus.failed : AcquisitionJobStatus.downloading);
 
-    final provider = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
-    await provider.refreshJobs();
-    provider.toggleJobSelection('job-1');
-    final firstOperation = provider.removeSelectedJobs();
-    final duplicateOutcome = await provider.removeSelectedJobs();
-    expect(duplicateOutcome.ignored, isTrue);
-    expect(gateway.removedJobIds, ['job-1']);
-    expect(provider.isMutatingJobs, isTrue);
-    expect(provider.selectedJobIds, {'job-1'});
-    removal.complete();
-    final firstOutcome = await firstOperation;
-    expect(firstOutcome.succeeded, isTrue);
-    expect(provider.isMutatingJobs, isFalse);
-    expect(provider.selectedJobIds, isEmpty);
-    provider.dispose();
-  });
+      final gateway = _FakeGateway(
+        jobPages: [
+          AcquisitionJobPage(items: [job], total: 1, limit: 100, offset: 0),
+        ],
+        removeCompleter: remove,
+        cancelCompleter: cancel,
+      );
 
-  test('bulk cancellation ignores a duplicate invocation while the first request is delayed', () async {
-    final cancellation = Completer<AcquisitionJob>();
+      final provider = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
+      addTearDown(provider.dispose);
+      await provider.refreshJobs();
+      provider.toggleJobSelection(job.id);
+      final mutate = removal ? provider.removeSelectedJobs : provider.cancelSelectedJobs;
+      final firstOperation = mutate();
+      final duplicateOutcome = await mutate();
+      expect(duplicateOutcome.ignored, isTrue);
+      expect(removal ? gateway.removedJobIds : gateway.cancelledJobIds, [job.id]);
+      expect(provider.isMutatingJobs, isTrue);
+      expect(provider.selectedJobIds, {job.id});
 
-    final gateway = _FakeGateway(
-      jobPages: [
-        AcquisitionJobPage(items: [_job(status: AcquisitionJobStatus.downloading)], total: 1, limit: 100, offset: 0),
-      ],
-      cancelCompleter: cancellation,
-    );
+      if (removal) {
+        remove.complete();
+      } else {
+        cancel.complete(_job(status: AcquisitionJobStatus.cancelled));
+      }
 
-    final provider = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
-    await provider.refreshJobs();
-    provider.toggleJobSelection('job-1');
-    final firstOperation = provider.cancelSelectedJobs();
-    final duplicateOutcome = await provider.cancelSelectedJobs();
-    expect(duplicateOutcome.ignored, isTrue);
-    expect(gateway.cancelledJobIds, ['job-1']);
-    expect(provider.isMutatingJobs, isTrue);
-    cancellation.complete(_job(status: AcquisitionJobStatus.cancelled));
-    final firstOutcome = await firstOperation;
-    expect(firstOutcome.succeeded, isTrue);
-    expect(provider.isMutatingJobs, isFalse);
-    expect(provider.selectedJobIds, isEmpty);
-    provider.dispose();
-  });
+      final firstOutcome = await firstOperation;
+      expect(firstOutcome.succeeded, isTrue);
+      expect(provider.isMutatingJobs, isFalse);
+      expect(provider.selectedJobIds, isEmpty);
+    });
+  }
 
   test('cancels one job without changing independent job selection', () async {
     final gateway = _FakeGateway(
@@ -478,6 +435,11 @@ void main() {
     provider.dispose();
   });
 
+  const releases = [
+    TorrentRelease(title: 'One', releaseToken: 'token-1', protocol: 'torrent', indexer: 'Prowlarr'),
+    TorrentRelease(title: 'Two', releaseToken: 'token-2', protocol: 'torrent', indexer: 'Prowlarr'),
+  ];
+
   test('submits selected remote releases and preserves only failed selections', () async {
     final gateway = _FakeGateway(
       batchResult: BatchSubmissionResponse(
@@ -489,11 +451,6 @@ void main() {
     );
 
     final provider = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
-
-    const releases = [
-      TorrentRelease(title: 'One', releaseToken: 'token-1', protocol: 'torrent', indexer: 'Prowlarr'),
-      TorrentRelease(title: 'Two', releaseToken: 'token-2', protocol: 'torrent', indexer: 'Prowlarr'),
-    ];
 
     provider.setRemoteResults('query', releases);
     provider.toggleReleaseSelection('token-1');
@@ -511,69 +468,48 @@ void main() {
     provider.dispose();
   });
 
-  test('reports complete batch success and deselects every release', () async {
-    final gateway = _FakeGateway(
-      batchResult: BatchSubmissionResponse(
-        items: [
-          BatchSubmissionItem(
-            index: 0,
-            job: _job(id: 'job-1', status: AcquisitionJobStatus.submitted),
-            error: null,
-          ),
-          BatchSubmissionItem(
-            index: 1,
-            job: _job(id: 'job-2', status: AcquisitionJobStatus.submitted),
-            error: null,
-          ),
-        ],
-      ),
-    );
-
-    final provider = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
-
-    const releases = [
-      TorrentRelease(title: 'One', releaseToken: 'token-1', protocol: 'torrent', indexer: 'Prowlarr'),
-      TorrentRelease(title: 'Two', releaseToken: 'token-2', protocol: 'torrent', indexer: 'Prowlarr'),
-    ];
-
-    provider.setRemoteResults('query', releases);
-    provider.selectAllRemoteReleases();
-    final outcome = await provider.submitSelectedReleases('endpoint-1');
-    expect(outcome.successfulCount, 2);
-    expect(outcome.failuresByReleaseToken, isEmpty);
-    expect(outcome.allSucceeded, isTrue);
-    expect(provider.selectedReleaseTokens, isEmpty);
-    expect(provider.jobs, hasLength(2));
-    provider.dispose();
-  });
-
-  test('reports complete batch failure and keeps every release selected', () async {
-    final gateway = _FakeGateway(
-      batchResult: const BatchSubmissionResponse(
-        items: [
-          BatchSubmissionItem(index: 0, job: null, error: 'timeout while contacting endpoint-1'),
-          BatchSubmissionItem(index: 1, job: null, error: 'authentication error at https://client.local'),
-        ],
-      ),
-    );
-
-    final provider = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
-
-    const releases = [
-      TorrentRelease(title: 'One', releaseToken: 'token-1', protocol: 'torrent', indexer: 'Prowlarr'),
-      TorrentRelease(title: 'Two', releaseToken: 'token-2', protocol: 'torrent', indexer: 'Prowlarr'),
-    ];
-
-    provider.setRemoteResults('query', releases);
-    provider.selectAllRemoteReleases();
-    final outcome = await provider.submitSelectedReleases('endpoint-1');
-    expect(outcome.successfulCount, 0);
-    expect(outcome.failedCount, 2);
-    expect(outcome.allSucceeded, isFalse);
-    expect(provider.selectedReleaseTokens, {'token-1', 'token-2'});
-    expect(provider.jobs, isEmpty);
-    provider.dispose();
-  });
+  for (final (description, items, failedTokens) in [
+    (
+      'success and deselects every release',
+      [
+        BatchSubmissionItem(
+          index: 0,
+          job: _job(id: 'job-1', status: AcquisitionJobStatus.submitted),
+          error: null,
+        ),
+        BatchSubmissionItem(
+          index: 1,
+          job: _job(id: 'job-2', status: AcquisitionJobStatus.submitted),
+          error: null,
+        ),
+      ],
+      <String>{},
+    ),
+    (
+      'failure and keeps every release selected',
+      const [
+        BatchSubmissionItem(index: 0, job: null, error: 'timeout while contacting endpoint-1'),
+        BatchSubmissionItem(index: 1, job: null, error: 'authentication error at https://client.local'),
+      ],
+      {'token-1', 'token-2'},
+    ),
+  ]) {
+    test('reports complete batch $description', () async {
+      final gateway = _FakeGateway(batchResult: BatchSubmissionResponse(items: items));
+      final provider = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
+      addTearDown(provider.dispose);
+      provider.setRemoteResults('query', releases);
+      provider.selectAllRemoteReleases();
+      final outcome = await provider.submitSelectedReleases('endpoint-1');
+      final successes = releases.length - failedTokens.length;
+      expect(outcome.successfulCount, successes);
+      expect(outcome.failedCount, failedTokens.length);
+      expect(outcome.failuresByReleaseToken.keys.toSet(), failedTokens);
+      expect(outcome.allSucceeded, failedTokens.isEmpty);
+      expect(provider.selectedReleaseTokens, failedTokens);
+      expect(provider.jobs, hasLength(successes));
+    });
+  }
 
   test('loads every jobs page so older active downloads remain visible', () async {
     final gateway = _FakeGateway(
@@ -1100,17 +1036,7 @@ class _FakeGateway implements AcquisitionDownloadsGateway {
     }
 
     if (_jobResponses.isNotEmpty) {
-      final response = _jobResponses.removeAt(0);
-
-      if (response is Future<AcquisitionJobPage>) {
-        return response;
-      }
-
-      if (response is AcquisitionJobPage) {
-        return response;
-      }
-
-      throw response;
+      return _nextJobResponse();
     }
 
     if (jobPages.isNotEmpty) {
@@ -1118,6 +1044,20 @@ class _FakeGateway implements AcquisitionDownloadsGateway {
     }
 
     return repeatedJobPage ?? const AcquisitionJobPage(items: [], total: 0, limit: 50, offset: 0);
+  }
+
+  Future<AcquisitionJobPage> _nextJobResponse() async {
+    final response = _jobResponses.removeAt(0);
+
+    if (response is Future<AcquisitionJobPage>) {
+      return response;
+    }
+
+    if (response is AcquisitionJobPage) {
+      return response;
+    }
+
+    throw response;
   }
 
   @override

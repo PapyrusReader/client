@@ -129,6 +129,14 @@ Use [Papyrus in CodeScene](https://codescene.io/projects/89497) for code health,
 hotspots and files that change together. CodeScene analyzes `development`
 weekly and posts findings as annotations on GitHub pull request checks.
 
+In the Technical Debt system map, use **Search by path or glob** to review
+production and test code separately without removing tests from the analysis.
+
+| Scope | Search pattern |
+| --- | --- |
+| App, web, reader and server source | `client/{app/lib,app/web,server/papyrus,reader/lib}/**` |
+| Unit, widget, integration and Patrol tests | `**/{test,tests,integration_test,patrol_test}/**` |
+
 The [reader workflow](.github/workflows/resilience.yml) publishes the explorer
 in the `papyrus-architecture` artifact. When reader results are available,
 it includes `reader-stress.json` with measurements only. Keep raw screenshots, book paths and extracted text local.
