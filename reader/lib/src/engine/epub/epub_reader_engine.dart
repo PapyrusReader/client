@@ -145,12 +145,6 @@ final class EpubReaderEngine extends ReaderEngine {
       );
       _requireCurrent(generation);
       final count = metadata['count'] as int;
-      final target = _initialLocation(
-        initialLocator as EpubReaderLocator?,
-        count,
-      );
-      final chapter = await candidate.chapter(target.spineIndex);
-      _requireCurrent(generation);
       final progress = EpubProgressIndex(
         (metadata['lengths'] as List?)?.cast<int>() ?? List.filled(count, 1),
         pageCount: document.pagination?.pageCount,
@@ -159,6 +153,14 @@ final class EpubReaderEngine extends ReaderEngine {
             (page as List).cast<int>(),
         ],
       );
+
+      final target = _initialLocation(
+        initialLocator as EpubReaderLocator?,
+        progress,
+        (metadata['filteredSpine'] as List?)?.cast<int>() ?? const [],
+      );
+      final chapter = await candidate.chapter(target.spineIndex);
+      _requireCurrent(generation);
 
       final old = _worker;
       _worker = candidate;
@@ -186,15 +188,50 @@ final class EpubReaderEngine extends ReaderEngine {
     }
   }
 
-  EpubReaderLocator _initialLocation(EpubReaderLocator? restored, int count) {
-    if (restored != null && restored.spineIndex >= count) {
+  EpubReaderLocator _initialLocation(
+    EpubReaderLocator? restored,
+    EpubProgressIndex progress,
+    List<int> filteredSpine,
+  ) {
+    if (restored == null) return _locatorFor(0, count: progress.lengths.length);
+    final index = restored.spineIndex;
+
+    if (index >= progress.lengths.length) {
       throw const ReaderException(
         ReaderErrorCode.invalidDocument,
         'The EPUB locator is outside the document spine.',
       );
     }
 
-    return restored ?? _locatorFor(0, count: count);
+    final offset = restored.textOffset;
+
+    // An index alone cannot distinguish the two orders. Keep the full spine
+    // unless only the filtered order reproduces the saved text position.
+    if (index >= filteredSpine.length ||
+        filteredSpine[index] == index ||
+        offset == null ||
+        restored.anchor != null ||
+        progress.progress(index, offset: offset) == restored.totalProgression) {
+      return restored;
+    }
+
+    final chapter = filteredSpine[index];
+    if (offset > progress.lengths[chapter]) return restored;
+
+    final filtered = EpubProgressIndex([
+      for (final item in filteredSpine) progress.lengths[item],
+    ]);
+
+    if (filtered.progress(index, offset: offset) != restored.totalProgression) {
+      return restored;
+    }
+
+    return EpubReaderLocator(
+      spineIndex: chapter,
+      localProgression: restored.localProgression,
+      totalProgression: progress.progress(chapter, offset: offset),
+      textOffset: offset,
+    );
   }
 
   void _openChapter(
