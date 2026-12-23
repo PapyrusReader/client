@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/app_page_bar.dart';
 
@@ -20,16 +21,6 @@ class OnlineBooksHeader extends StatelessWidget {
   final bool isSearching;
   final VoidCallback onBack;
   final ValueChanged<String> onSearch;
-
-  void _submit() {
-    final query = controller.text.trim();
-
-    if (isSearching || query.isEmpty) {
-      return;
-    }
-
-    onSearch(query);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -100,32 +91,14 @@ class OnlineBooksHeader extends StatelessWidget {
   }
 
   Widget _buildSearchField() {
-    return ValueListenableBuilder<TextEditingValue>(
-      valueListenable: controller,
-      builder: (context, value, child) {
-        final canSubmit = !isSearching && value.text.trim().isNotEmpty;
-
-        return TextField(
-          controller: controller,
-          autofocus: autofocus,
-          textInputAction: TextInputAction.search,
-          onSubmitted: (_) => _submit(),
-          decoration: InputDecoration(
-            hintText: 'Search online books',
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.sm),
-            suffixIcon: Semantics(
-              label: 'Search',
-              button: true,
-              child: IconButton(
-                icon: const Icon(Icons.search),
-                onPressed: canSubmit ? _submit : null,
-                tooltip: 'Search',
-              ),
-            ),
-          ),
-        );
-      },
+    return SearchField(
+      controller: controller,
+      autofocus: autofocus,
+      hintText: 'Search online books',
+      submitTooltip: 'Search',
+      submitAtStart: true,
+      isSearching: isSearching,
+      onChanged: onSearch,
     );
   }
 }

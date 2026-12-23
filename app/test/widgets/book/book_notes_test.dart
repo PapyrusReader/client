@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/models/annotation.dart';
 import 'package:papyrus/models/note.dart';
 import 'package:papyrus/widgets/book/book_notes.dart';
@@ -86,35 +87,35 @@ void main() {
       testWidgets('filters by title', (tester) async {
         await tester.pumpWidget(buildNotes());
         await tester.enterText(find.byType(TextField), 'Architecture');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.byType(NoteCard), findsOneWidget);
       });
 
       testWidgets('filters by content', (tester) async {
         await tester.pumpWidget(buildNotes());
         await tester.enterText(find.byType(TextField), 'Beautiful');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.byType(NoteCard), findsOneWidget);
       });
 
       testWidgets('filters by tag', (tester) async {
         await tester.pumpWidget(buildNotes());
         await tester.enterText(find.byType(TextField), 'philosophy');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.byType(NoteCard), findsOneWidget);
       });
 
       testWidgets('shows no results when no matches', (tester) async {
         await tester.pumpWidget(buildNotes());
         await tester.enterText(find.byType(TextField), 'zzzznonexistent');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.text('No notes found'), findsOneWidget);
       });
 
       testWidgets('clearing search restores all notes', (tester) async {
         await tester.pumpWidget(buildNotes());
         await tester.enterText(find.byType(TextField), 'Architecture');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.byType(NoteCard), findsOneWidget);
         await tester.enterText(find.byType(TextField), '');
         await tester.pump();

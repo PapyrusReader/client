@@ -279,7 +279,12 @@ class AcquisitionDownloadsProvider extends ChangeNotifier with WidgetsBindingObs
     final gateway = _gateway;
     final normalized = query.trim();
 
-    if (gateway == null || normalized.isEmpty || _isSearching || _disposed) {
+    if (normalized.isEmpty) {
+      clearRemoteResults();
+      return;
+    }
+
+    if (gateway == null || _disposed || (_isSearching && normalized == _remoteQuery)) {
       return;
     }
 

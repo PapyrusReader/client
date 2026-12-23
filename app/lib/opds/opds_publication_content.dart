@@ -19,11 +19,7 @@ class OpdsPublicationContent {
       }
     }
 
-    final formats = publication.links
-        .where((link) => link.isAcquisition)
-        .map((link) => link.supportedExtension?.toUpperCase())
-        .whereType<String>()
-        .toSet();
+    final formats = publication.formats;
 
     if (formats.isNotEmpty) {
       add('Formats', formats.join(', '));
@@ -53,6 +49,9 @@ class OpdsPublicationContent {
 
     final known = {
       'Summary',
+      'Alternate Title',
+      'Credits',
+      'Note',
       'Title',
       'Author',
       'Subject',
@@ -86,7 +85,10 @@ class OpdsPublicationContent {
       final match = labeled.firstMatch(paragraph);
 
       if (match == null) {
-        prose.add(paragraph);
+        if (!RegExp(r'^This edition (has images|had all images removed)\.$').hasMatch(paragraph)) {
+          prose.add(paragraph);
+        }
+
         continue;
       }
 
@@ -106,24 +108,18 @@ class OpdsPublicationContent {
           }
         case 'Subject':
           subjects.add(value);
-        case 'EBook No.':
-        case 'Downloads':
-        case 'Language':
-        case 'Published':
-        case 'Rights':
-        case 'Publisher':
-        case 'ISBN':
-        case 'Reading Level':
-        case 'LoCC':
-        case 'Category':
-          extract(label, value);
         default:
-          prose.add(paragraph);
+          if (known.contains(label)) {
+            extract(label, value);
+          } else {
+            prose.add(paragraph);
+          }
       }
     }
 
     for (final entry in extracted.entries) {
       final label = switch (entry.key) {
+        'Alternate Title' => 'Alternate title',
         'EBook No.' => 'Gutenberg ID',
         'Reading Level' => 'Reading level',
         'LoCC' => 'Classification',
@@ -139,8 +135,7 @@ class OpdsPublicationContent {
         information[label] = _combine(existing, value);
       }
     }
-    // These category labels can also appear among Atom subjects. They now have
-    // dedicated metadata rows, so avoid repeating them as subject chips.
+    // Do not repeat classification and category in the subject list.
 
     for (final label in ['Classification', 'Category']) {
       subjects.removeAll(information[label]?.split('\n') ?? const []);

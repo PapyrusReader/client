@@ -187,37 +187,45 @@ void main() {
     provider.dispose();
   });
 
-  test('clearing remote state invalidates a hung search without blocking the next search', () async {
-    final oldSearch = Completer<List<TorrentRelease>>();
+  for (final clearFirst in [false, true]) {
+    final action = clearFirst ? 'clearing' : 'refining';
 
-    final gateway = _FakeGateway(
-      searchResponses: [
-        oldSearch.future,
-        const [TorrentRelease(title: 'New', releaseToken: 'new-token', protocol: 'torrent', indexer: 'Prowlarr')],
-      ],
-    );
+    test('$action a query supersedes a hung search without blocking the next search', () async {
+      final oldSearch = Completer<List<TorrentRelease>>();
 
-    final provider = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
-    final oldOperation = provider.searchRemote('old');
-    expect(provider.isSearching, isTrue);
-    provider.clearRemoteResults();
-    expect(provider.isSearching, isFalse);
-    expect(provider.remoteQuery, isNull);
-    await provider.searchRemote('new');
-    expect(provider.remoteQuery, 'new');
-    expect(provider.remoteResults.single.releaseToken, 'new-token');
-    expect(provider.isSearching, isFalse);
+      final gateway = _FakeGateway(
+        searchResponses: [
+          oldSearch.future,
+          const [TorrentRelease(title: 'New', releaseToken: 'new-token', protocol: 'torrent', indexer: 'Prowlarr')],
+        ],
+      );
 
-    oldSearch.complete(const [
-      TorrentRelease(title: 'Old', releaseToken: 'old-token', protocol: 'torrent', indexer: 'Prowlarr'),
-    ]);
+      final provider = AcquisitionDownloadsProvider(gateway: gateway, pollingInterval: Duration.zero);
+      final oldOperation = provider.searchRemote('old');
+      expect(provider.isSearching, isTrue);
 
-    await oldOperation;
-    expect(provider.remoteQuery, 'new');
-    expect(provider.remoteResults.single.releaseToken, 'new-token');
-    expect(provider.isSearching, isFalse);
-    provider.dispose();
-  });
+      if (clearFirst) {
+        await provider.searchRemote('');
+        expect(provider.isSearching, isFalse);
+        expect(provider.remoteQuery, isNull);
+      }
+
+      await provider.searchRemote('new');
+      expect(provider.remoteQuery, 'new');
+      expect(provider.remoteResults.single.releaseToken, 'new-token');
+      expect(provider.isSearching, isFalse);
+
+      oldSearch.complete(const [
+        TorrentRelease(title: 'Old', releaseToken: 'old-token', protocol: 'torrent', indexer: 'Prowlarr'),
+      ]);
+
+      await oldOperation;
+      expect(provider.remoteQuery, 'new');
+      expect(provider.remoteResults.single.releaseToken, 'new-token');
+      expect(provider.isSearching, isFalse);
+      provider.dispose();
+    });
+  }
 
   test('maps job refresh gateway failures to a safe general error', () async {
     final provider = AcquisitionDownloadsProvider(

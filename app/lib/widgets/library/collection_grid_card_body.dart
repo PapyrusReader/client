@@ -16,7 +16,8 @@ class CollectionGridCardBody extends StatelessWidget {
     this.subtitleStyle,
     this.progress,
     this.detailLabel,
-    this.detailLineHeight,
+    this.metadataHeight,
+    this.maxTitleLines = 2,
   });
 
   final Widget preview;
@@ -28,7 +29,8 @@ class CollectionGridCardBody extends StatelessWidget {
   final TextStyle? subtitleStyle;
   final Widget? progress;
   final String? detailLabel;
-  final double? detailLineHeight;
+  final double? metadataHeight;
+  final int maxTitleLines;
 
   @override
   Widget build(BuildContext context) {
@@ -45,50 +47,46 @@ class CollectionGridCardBody extends StatelessWidget {
         ),
         Padding(
           padding: EdgeInsets.all(collectionGridMetadataPadding(compact: compact)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: IconSizes.small),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  heightFactor: 1,
-                  child: Row(
-                    children: [
-                      if (leading case final icon?) ...[icon, const SizedBox(width: Spacing.xs)],
-                      Expanded(
-                        child: CollectionGridTitle(
-                          title: title,
-                          style: collectionGridTitleStyle(theme.textTheme, compact: compact),
-                          focused:
-                              titleFocused && FocusManager.instance.highlightMode == FocusHighlightMode.traditional,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: metadataHeight ?? 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: IconSizes.small),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    heightFactor: 1,
+                    child: Row(
+                      children: [
+                        if (leading case final icon?) ...[icon, const SizedBox(width: Spacing.xs)],
+                        Expanded(
+                          child: CollectionGridTitle(
+                            title: title,
+                            maxLines: detailLabel == null ? maxTitleLines : 1,
+                            style: collectionGridTitleStyle(theme.textTheme, compact: compact),
+                            focused:
+                                titleFocused && FocusManager.instance.highlightMode == FocusHighlightMode.traditional,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: collectionGridMetadataGap),
-              Text(
-                subtitle,
-                style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant).merge(subtitleStyle),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (detailLabel != null || detailLineHeight != null) ...[
                 const SizedBox(height: collectionGridMetadataGap),
-                SizedBox(
-                  height: detailLineHeight,
-                  child: switch (detailLabel) {
-                    final details? => CollectionGridTitle(
-                      title: details,
-                      style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-                    ),
-                    null => null,
-                  },
+                Text(
+                  subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant).merge(subtitleStyle),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
+                if (detailLabel case final details?)
+                  CollectionGridTitle(
+                    title: details,
+                    style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                  ),
               ],
-            ],
+            ),
           ),
         ),
       ],

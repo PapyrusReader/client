@@ -7,7 +7,7 @@ import 'package:papyrus/models/reading_goal.dart';
 import 'package:papyrus/providers/goals_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
-import 'package:papyrus/widgets/goals/activity_pagination.dart';
+import 'package:papyrus/widgets/shared/pagination_controls.dart';
 import 'package:papyrus/widgets/goals/goal_card.dart';
 import 'package:papyrus/widgets/goals/log_reading_sheet.dart';
 
@@ -128,7 +128,13 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
 
     final colors = Theme.of(context).colorScheme;
     final pagination = pageCount > 1
-        ? ActivityPagination(page: page, pageCount: pageCount, onChanged: _changePage)
+        ? PaginationControls.indexed(
+            page: page,
+            pageCount: pageCount,
+            previousLabel: 'Newer entries',
+            nextLabel: 'Older entries',
+            onChanged: _changePage,
+          )
         : null;
 
     return Column(

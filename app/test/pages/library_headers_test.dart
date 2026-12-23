@@ -21,7 +21,7 @@ import '../opds/catalog_store_test.dart' show MemorySecrets;
 
 void main() {
   for (final theme in [AppTheme.dark, AppTheme.eink]) {
-    testWidgets('shelf and catalog empty states match colors, typography and action size in ${theme.brightness}', (
+    testWidgets('empty shelves and the catalog list have one add action in ${theme.brightness}', (
       tester,
     ) async {
       tester.view.devicePixelRatio = 1;
@@ -66,39 +66,14 @@ void main() {
 
       await tester.pumpAndSettle();
       final shelfAction = find.ancestor(of: find.text('Create shelf'), matching: find.byType(EmptyStateAction));
-      final catalogAction = find.ancestor(of: find.text('Add catalog'), matching: find.byType(EmptyStateAction));
-      final shelfState = find.ancestor(of: shelfAction, matching: find.byType(EmptyState));
-      final catalogState = find.ancestor(of: catalogAction, matching: find.byType(EmptyState));
-      expect(shelfState, findsOneWidget);
-      expect(catalogState, findsOneWidget);
-      final shelfIcon = tester.widget<Icon>(find.descendant(of: shelfState, matching: find.byIcon(Icons.shelves)));
-
-      final catalogIcon = tester.widget<Icon>(
-        find.descendant(of: catalogState, matching: find.byIcon(Icons.local_library_outlined)),
-      );
-
-      expect(shelfIcon.color, catalogIcon.color);
-      expect(shelfIcon.size, catalogIcon.size);
-
-      expect(
-        tester.widget<Text>(find.text('No shelves yet')).style,
-        tester.widget<Text>(find.text('No catalogs yet')).style,
-      );
-
-      final shelfSubtitle = tester.widget<Text>(find.text('Create shelves to organize your books into collections'));
-
-      final catalogSubtitle = tester.widget<Text>(
-        find.text('Connect an OPDS catalog to explore its collection and add books to your library.'),
-      );
-
-      expect(shelfSubtitle.style, catalogSubtitle.style);
-      expect(tester.getSize(shelfAction), tester.getSize(catalogAction));
+      expect(shelfAction, findsOneWidget);
       expect(tester.getSize(shelfAction).height, greaterThanOrEqualTo(50));
-
-      for (final action in [shelfAction, catalogAction]) {
-        expect(find.descendant(of: action, matching: find.byIcon(Icons.add)), findsOneWidget);
-      }
-
+      final addCatalog = find.descendant(of: find.byType(CatalogsPage), matching: find.byType(LibraryAddButton));
+      expect(addCatalog, findsOneWidget);
+      expect(tester.widget<LibraryAddButton>(addCatalog).label, 'Add catalog');
+      expect(find.text('Explore'), findsNothing);
+      expect(find.text('Project Gutenberg'), findsOneWidget);
+      expect(find.text('Your catalogs'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }

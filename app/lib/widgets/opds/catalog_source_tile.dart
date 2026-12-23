@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/opds/opds_navigation_tile.dart';
 
 class CatalogSourceTile extends StatelessWidget {
   const CatalogSourceTile({
@@ -22,10 +23,9 @@ class CatalogSourceTile extends StatelessWidget {
     final mobile = MediaQuery.sizeOf(context).width < Breakpoints.desktopSmall;
     final colors = Theme.of(context).colorScheme;
 
-    final tile = ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: Spacing.sm, vertical: Spacing.xs),
-      title: Text(catalog.name),
-      subtitle: Text(catalog.uri.host),
+    final tile = OpdsNavigationTile(
+      title: catalog.name,
+      description: catalog.uri.host,
       onTap: onOpen,
       trailing: mobile
           ? null
@@ -74,7 +74,7 @@ class CatalogSourceTile extends StatelessWidget {
           foreground: colors.onErrorContainer,
           trailing: true,
         ),
-        child: Material(color: colors.surface, child: tile),
+        child: tile,
       ),
     );
   }

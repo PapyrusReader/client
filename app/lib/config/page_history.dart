@@ -21,7 +21,22 @@ Page<void> bookNavigationPage(BuildContext context, {required LocalKey key, requ
 /// Records which in-app URL preceded a browser entry without copying its query parameters.
 class AppPageHistory extends PathUrlStrategy {
   static const _previous = 'papyrus.previous';
+  RouteInformationProvider? routeInformationProvider;
   String _fingerprint(String path) => sha256.convert(utf8.encode(path)).toString();
+
+  @override
+  String prepareExternalUrl(String internalUrl) {
+    // Flutter web decodes the whole route before writing browser history.
+    // Keep an embedded feed's parameters inside the feed URL on reload.
+    if (internalUrl.startsWith('/library/catalogs/')) {
+      final encoded = routeInformationProvider?.value.uri.toString();
+      if (encoded != null && Uri.decodeComponent(encoded) == internalUrl) {
+        return super.prepareExternalUrl(encoded);
+      }
+    }
+
+    return super.prepareExternalUrl(internalUrl);
+  }
 
   @override
   void pushState(Object? state, String title, String url) {

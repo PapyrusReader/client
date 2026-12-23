@@ -166,11 +166,21 @@ class _CatalogEditorState extends State<CatalogEditor> {
             ),
             if (widget.catalog != null) ...[
               const SizedBox(height: Spacing.sm),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Remove saved credentials'),
-                value: _clearCredentials,
-                onChanged: _saving ? null : (value) => setState(() => _clearCredentials = value!),
+              Theme(
+                data: Theme.of(context).copyWith(
+                  splashFactory: NoSplash.splashFactory,
+                  highlightColor: Colors.transparent,
+                  hoverColor: Colors.transparent,
+                ),
+                child: CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Remove saved credentials'),
+                  value: _clearCredentials,
+                  onChanged: _saving ? null : (value) => setState(() => _clearCredentials = value!),
+                  overlayColor: WidgetStateProperty.resolveWith(
+                    (states) => states.contains(WidgetState.focused) ? null : Colors.transparent,
+                  ),
+                ),
               ),
             ],
             if (_error != null)

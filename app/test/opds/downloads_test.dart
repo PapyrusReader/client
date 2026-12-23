@@ -24,6 +24,13 @@ void main() {
 
   final publication = OpdsPublication(id: 'p', title: 'Catalog title', authors: ['Catalog author'], links: [link]);
 
+  test('a file listed as both acquisition and open access has one format option', () {
+    final duplicate = OpdsLink(uri: link.uri, type: link.type, rels: ['http://opds-spec.org/acquisition']);
+    final other = OpdsLink(uri: link.uri.resolve('other.epub'), type: link.type, rels: link.rels);
+    final book = OpdsPublication(id: 'one', title: 'One', links: [link, duplicate, other]);
+    expect(OpdsDownloads.options(book), [link, other]);
+  });
+
   BookImportResult result() => const BookImportResult(
     bookId: 'imported',
     title: 'book',

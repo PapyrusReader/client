@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:papyrus/models/book.dart';
+import 'package:papyrus/models/collection_grid_size.dart';
+import 'package:papyrus/widgets/library/collection_grid.dart';
 import 'package:papyrus/opds/opds_downloads.dart';
 import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_models.dart';
@@ -12,8 +14,6 @@ import 'package:papyrus/services/book_import_result.dart';
 import 'package:papyrus/services/book_import_session.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/app_theme.dart';
-import 'package:papyrus/widgets/book_details/book_details_scroll_view.dart';
-import 'package:papyrus/widgets/book_details/book_details_tab_rail.dart';
 import 'package:papyrus/widgets/opds/opds_download_panel.dart';
 import 'package:papyrus/widgets/opds/opds_feed_view.dart';
 import 'package:papyrus/widgets/opds/opds_publication_tile.dart';
@@ -28,6 +28,7 @@ final _epub = OpdsLink(
   uri: Uri.parse('https://books.test/book.epub'),
   type: 'application/epub+zip',
   title: 'EPUB with images for current e-readers',
+  length: 546816,
   rels: ['download'],
 );
 final _pdf = OpdsLink(uri: Uri.parse('https://books.test/book.pdf'), type: 'application/pdf', rels: ['download']);
@@ -115,7 +116,6 @@ class _PendingHttp extends OpdsHttpClient {
       }
     });
 
-    onProgress?.call(512, 1024);
     return response.future;
   }
 }
@@ -168,37 +168,19 @@ void main() {
 
       expect(tester.takeException(), isNull);
 
-      // Exercise the exact boundary that previously made the fixed tab row
-      // overflow: the header leaves less visible space than the tabs need.
-      final scrollView = tester.widget<BookDetailsScrollView>(find.byType(BookDetailsScrollView));
-      final headerHeight = tester.getSize(find.byWidget(scrollView.header)).height;
-      final appBarBottom = tester.getBottomLeft(find.byType(AppBar)).dy;
-      final navigationHeight = tester.getSize(find.byType(NavigationBar)).height;
-      tester.view.physicalSize = Size(size.width, appBarBottom + headerHeight + navigationHeight + 24);
-      await _settle(tester);
-      expect(tester.takeException(), isNull);
-      tester.view.physicalSize = size;
-      await _settle(tester);
-      final rail = find.byType(BookDetailsTabRail);
       final navigationTop = tester.getTopLeft(find.byType(NavigationBar)).dy;
+      final viewport = find.byType(SingleChildScrollView);
+      expect(tester.getBottomLeft(viewport).dy, navigationTop);
       await tester.dragFrom(Offset(size.width / 2, navigationTop - 30), const Offset(0, -1000));
       await _settle(tester);
-      expect(tester.getTopLeft(rail).dy, appBarBottom);
-      expect(tester.getBottomLeft(rail).dy, lessThan(navigationTop));
-
-      final contentViewport = find.descendant(
-        of: find.byType(TabBarView),
-        matching: find.byType(SingleChildScrollView),
-      );
-
-      expect(tester.getTopLeft(contentViewport).dy, tester.getBottomLeft(rail).dy);
-      expect(tester.getBottomLeft(contentViewport).dy, navigationTop);
+      expect(find.text('Add to library').hitTestable(), findsNothing);
+      expect(find.byType(TabBar), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
 
   for (final width in [360.0, 424.0]) {
-    testWidgets('mobile $width details rail stays below the header while content scrolls', (tester) async {
+    testWidgets('mobile $width details scroll continuously and expose alternate formats', (tester) async {
       final downloads = OpdsDownloads(captureImport: _unusedSession);
 
       await _mount(
@@ -219,27 +201,21 @@ void main() {
         downloads: downloads,
       );
 
-      final rail = find.byType(BookDetailsTabRail);
-      final headerBottom = tester.getBottomLeft(find.byType(AppBar)).dy;
       final description = find.byKey(const Key('opds-description'));
-      expect(tester.getRect(rail).left, 0);
-      expect(tester.getRect(rail).width, width);
       await tester.dragFrom(Offset(width / 2, 750), const Offset(0, -650));
       await _settle(tester);
-      expect(tester.getTopLeft(rail).dy, headerBottom);
       expect(tester.getTopLeft(description).dx, 16);
       expect(find.text('Add to library').hitTestable(), findsNothing);
       final descriptionTop = tester.getTopLeft(description).dy;
       await tester.dragFrom(Offset(width / 2, 750), const Offset(0, -200));
       await _settle(tester);
-      expect(tester.getTopLeft(rail).dy, headerBottom);
       expect(tester.getTopLeft(description).dy, lessThan(descriptionTop));
       await tester.dragFrom(Offset(width / 2, 200), const Offset(0, 1800));
       await _settle(tester);
       expect(find.text('Add to library').hitTestable(), findsOneWidget);
-      await tester.tap(find.text('Add to library'));
+      await tester.tap(find.byTooltip('Choose format'));
       await _settle(tester);
-      expect(find.text('Download options'), findsOneWidget);
+      expect(find.byType(MenuItemButton), findsNWidgets(2));
       expect(tester.takeException(), isNull);
     });
   }
@@ -258,12 +234,11 @@ void main() {
           ],
         ),
         httpClient: _gateway,
-        onNavigate: (_) {},
+        onNavigate: (_, _) {},
         onOpenPublication: (_) {},
-        onRefresh: () {},
+        libraryBookId: (_) => 'saved-book',
         isGridView: true,
-        onViewChanged: (_) {},
-        onPage: (_) {},
+        onPage: (_, _) {},
       ),
       theme: AppTheme.dark,
       width: 424,
@@ -274,23 +249,25 @@ void main() {
     expect(tester.getSize(title).height, lessThan(26));
     final author = find.descendant(of: card, matching: find.text('Jane Austen'));
     expect(tester.getTopLeft(author).dy - tester.getBottomLeft(title).dy, lessThanOrEqualTo(8));
-    expect(tester.widget<Text>(find.descendant(of: card, matching: find.text(_epub.title!))).maxLines, 2);
+    expect(tester.widget<Text>(find.descendant(of: card, matching: find.text('EPUB, PDF'))).maxLines, 1);
     final cover = tester.getRect(find.descendant(of: card, matching: find.byType(OpdsCover)));
 
     final other = tester.getRect(
       find.descendant(of: find.byKey(const ValueKey('two')), matching: find.byType(OpdsCover)),
     );
 
-    expect(cover.height, closeTo(cover.width * 1.5, 1));
-    expect(cover.size, other.size);
-
-    expect(
-      tester
-          .getRect(find.byTooltip('List view'))
-          .overlaps(tester.getRect(find.text('Pride and Prejudice by Jane Austen'))),
-      isFalse,
+    final libraryGrid = CollectionGrid.geometry(
+      tester.element(card),
+      424,
+      preferredWidth: CollectionGridSize.defaultWidth,
     );
+    expect(tester.getSize(card).height, libraryGrid.delegate.mainAxisExtent);
+    expect(cover.size, other.size);
+    expect(find.text('In library'), findsNothing);
 
+    final badge = tester.getRect(find.descendant(of: card, matching: find.text('EPUB, PDF')));
+    expect(cover.contains(badge.topLeft), isTrue);
+    expect(cover.contains(badge.bottomRight), isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -319,13 +296,17 @@ void main() {
   for (final (name, theme) in themes) {
     for (final width in [360.0, 1280.0]) {
       testWidgets('$name $width feed switches grid/list and keeps navigation and pagination usable', (tester) async {
-        var grid = true;
+        final grid = ValueNotifier(true);
+        addTearDown(grid.dispose);
         Uri? navigated;
         Uri? paged;
 
         final feed = OpdsFeed(
           uri: _catalog.uri,
           title: 'Popular books',
+          currentPage: 2,
+          itemsPerPage: 25,
+          totalItems: 51,
           navigation: [
             OpdsLink(
               uri: Uri.parse('https://books.test/author'),
@@ -348,17 +329,16 @@ void main() {
           tester,
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: StatefulBuilder(
-              builder: (_, setState) => OpdsFeedView(
+            child: ValueListenableBuilder<bool>(
+              valueListenable: grid,
+              builder: (_, isGrid, _) => OpdsFeedView(
                 catalog: _catalog,
                 feed: feed,
                 httpClient: _gateway,
-                isGridView: grid,
-                onViewChanged: (value) => setState(() => grid = value),
-                onNavigate: (uri) => navigated = uri,
-                onPage: (uri) => paged = uri,
+                isGridView: isGrid,
+                onNavigate: (uri, _) => navigated = uri,
+                onPage: (uri, _) => paged = uri,
                 onOpenPublication: (_) {},
-                onRefresh: () {},
               ),
             ),
           ),
@@ -382,18 +362,18 @@ void main() {
         await tester.tap(find.text('An author collection'));
         expect(navigated, Uri.parse('https://books.test/author'));
         expect(find.byType(SegmentedButton<bool>), findsNothing);
-        expect(find.byTooltip('List view'), findsOneWidget);
-        await tester.tap(find.byIcon(Icons.view_list));
+        grid.value = false;
         await tester.pumpAndSettle();
         expect(tester.getTopLeft(first).dx, tester.getTopLeft(second).dx);
         expect(tester.getTopLeft(second).dy, greaterThan(tester.getTopLeft(first).dy));
-        await tester.tap(find.byIcon(Icons.grid_view));
+        grid.value = true;
         await tester.pumpAndSettle();
         expect(tester.getTopLeft(first).dy, tester.getTopLeft(second).dy);
-        await tester.scrollUntilVisible(find.text('Next'), 200, scrollable: find.byType(Scrollable).first);
-        final previous = find.widgetWithText(TextButton, 'Previous');
-        final next = find.widgetWithText(FilledButton, 'Next');
-        expect(tester.getSize(previous).width, lessThanOrEqualTo(width - 32));
+        await tester.scrollUntilVisible(find.byTooltip('Next page'), 200, scrollable: find.byType(Scrollable).first);
+        final previous = find.byTooltip('Previous page');
+        final next = find.byTooltip('Next page');
+        expect(find.text('Page 2 of 3'), findsOneWidget);
+        expect(tester.getCenter(find.text('Page 2 of 3')).dx, closeTo(width / 2, 1));
         expect(tester.getRect(previous).overlaps(tester.getRect(next)), isFalse);
         expect(tester.getSize(next).width, lessThan(160));
         expect(tester.getRect(previous).left, greaterThanOrEqualTo(16));
@@ -407,7 +387,9 @@ void main() {
     }
 
     for (final width in [360.0, 1280.0]) {
-      testWidgets('$name $width full details preserve paragraphs and open format sheet', (tester) async {
+      testWidgets('$name $width full details preserve paragraphs and offer formats in an anchored menu', (
+        tester,
+      ) async {
         final description = List.generate(
           12,
           (index) =>
@@ -443,28 +425,90 @@ void main() {
         expect(text.data, description);
         await tester.tap(find.text('Add to library'));
         await _settle(tester);
-        expect(find.byType(BottomSheet), findsOneWidget);
-        expect(find.text('Download options'), findsOneWidget);
-        await tester.tap(find.text('Download EPUB'));
         expect(selected, [_epub]);
-
-        if (OpdsDownloads.supports(_pdf)) {
-          await tester.tap(find.text('Download PDF'));
-          expect(selected, [_epub, _pdf]);
-        } else {
-          expect(find.text('Download PDF'), findsNothing);
-          await tester.tap(find.text('Other catalog options (1)'));
-          await _settle(tester);
-          expect(find.textContaining('cannot be imported'), findsOneWidget);
-        }
-
-        await tester.tap(find.text('Close'));
+        expect(find.byType(BottomSheet), findsNothing);
+        await tester.tap(find.byTooltip('Choose format'));
         await _settle(tester);
+        expect(find.byType(MenuItemButton), findsNWidgets(2));
+        expect(find.text('Recommended'), findsNothing);
+        expect(find.text(_epub.title!), findsOneWidget);
+        expect(find.text('534 KB'), findsOneWidget);
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(find.byType(Dialog), findsNothing);
+        await tester.tap(find.widgetWithText(MenuItemButton, 'PDF'));
+        await _settle(tester);
+        expect(selected, [_epub, _pdf]);
+
+        expect(find.byType(MenuItemButton), findsNothing);
         expect(find.byType(BottomSheet), findsNothing);
         expect(tester.takeException(), isNull);
       });
     }
   }
+
+  testWidgets('an unsupported ZIP alongside an EPUB leaves a single add action', (tester) async {
+    final downloads = OpdsDownloads(captureImport: _unusedSession);
+    final zip = OpdsLink(uri: _catalog.uri.resolve('/book.zip'), type: 'application/zip', rels: ['download']);
+    final selected = <OpdsLink>[];
+    await _mount(
+      tester,
+      OpdsPublicationDetails(
+        catalog: _catalog,
+        publication: OpdsPublication(id: 'one', title: 'Book', links: [_epub, zip]),
+        httpClient: _gateway,
+        downloads: downloads,
+        onDownload: selected.add,
+        onNavigate: (_) {},
+      ),
+      theme: AppTheme.dark,
+      downloads: downloads,
+    );
+    expect(find.byTooltip('Choose format'), findsNothing);
+    await tester.tap(find.text('Add to library'));
+    expect(selected, [_epub]);
+  });
+
+  testWidgets('choosing another format keeps the details in place during download and cancellation', (tester) async {
+    final gateway = _PendingHttp();
+    final downloads = OpdsDownloads(httpClient: gateway, captureImport: _unusedSession);
+    final book = _publication();
+    await _mount(
+      tester,
+      OpdsPublicationDetails(
+        catalog: _catalog,
+        publication: book,
+        httpClient: gateway,
+        downloads: downloads,
+        onDownload: (link) => downloads.start(_catalog, book, link),
+        onNavigate: (_) {},
+      ),
+      theme: AppTheme.eink,
+      downloads: downloads,
+    );
+    await tester.tap(find.byTooltip('Choose format'));
+    await _settle(tester);
+    final information = find.text('Information');
+    final before = tester.getRect(information);
+    await tester.tap(find.widgetWithText(MenuItemButton, 'PDF'));
+    await _settle(tester);
+    expect(find.byType(MenuItemButton), findsNothing);
+    expect(downloads.jobs.single.link, _pdf);
+    expect(tester.getRect(information), before);
+    final cancel = find.byTooltip('Cancel download');
+    final author = find.text('Jane Austen');
+    expect(tester.getCenter(cancel).dx, tester.getCenter(author).dx);
+
+    tester.view.physicalSize = const Size(1200, 900);
+    await _settle(tester);
+    expect(tester.getTopLeft(cancel).dx, tester.getTopLeft(author).dx);
+
+    tester.view.physicalSize = const Size(360, 900);
+    await _settle(tester);
+    await tester.tap(cancel);
+    await _settle(tester);
+    expect(tester.getRect(information), before);
+    expect(downloads.jobs.single.status, OpdsDownloadStatus.cancelled);
+  });
 
   testWidgets('360 download panel stays compact and protects active transfers until cancelled', (tester) async {
     final gateway = _PendingHttp();
@@ -478,8 +522,10 @@ void main() {
     expect(downloads.jobs, hasLength(1));
     await tester.tap(find.byTooltip('Downloads'));
     await tester.pumpAndSettle();
-    expect(find.text('Downloading · 50%'), findsOneWidget);
-    expect(tester.widget<AppLinearProgressIndicator>(find.byType(AppLinearProgressIndicator)).value, 0.5);
+    expect(find.text('Adding to library…'), findsOneWidget);
+    final ring = find.byType(AppCircularProgressIndicator);
+    expect(tester.widget<AppCircularProgressIndicator>(ring).value, isNull);
+    expect(tester.getCenter(find.byIcon(Icons.stop_rounded)), tester.getCenter(ring));
     expect(find.byTooltip('Dismiss download'), findsNothing);
     expect(find.byTooltip('Cancel download'), findsOneWidget);
     await tester.tap(find.byTooltip('Cancel download'));
@@ -515,7 +561,7 @@ void main() {
     await tester.tap(find.byTooltip('Downloads'));
     await tester.pumpAndSettle();
     expect(find.text('The catalog could not send this book.'), findsOneWidget);
-    expect(find.byType(AppLinearProgressIndicator), findsNothing);
+    expect(find.byType(AppCircularProgressIndicator), findsNothing);
     await tester.tap(find.text('Retry'));
     expect(retried.single, same(downloads.jobs.single));
     await tester.tap(find.byTooltip('Dismiss download'));

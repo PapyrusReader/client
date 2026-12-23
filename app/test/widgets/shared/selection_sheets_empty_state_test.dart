@@ -125,6 +125,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(SearchField), findsOneWidget);
         await tester.enterText(find.byType(TextField), 'no matches');
+        await tester.pump(SearchField.debounce);
         await tester.pumpAndSettle();
         expect(find.text(topics ? 'No topics found' : 'No shelves found'), findsOneWidget);
         expect(find.byType(SearchField), findsOneWidget);

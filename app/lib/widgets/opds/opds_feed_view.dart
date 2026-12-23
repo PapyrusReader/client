@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/opds/opds_http_client.dart';
+import 'package:papyrus/opds/opds_feed_controls.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/themes/design_tokens.dart';
-import 'package:papyrus/widgets/library/collection_grid_layout.dart';
+import 'package:papyrus/widgets/opds/opds_navigation_tile.dart';
+import 'package:papyrus/models/collection_grid_size.dart';
+import 'package:papyrus/widgets/library/collection_grid.dart';
 import 'package:papyrus/widgets/opds/opds_publication_tile.dart';
-import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
+import 'package:papyrus/widgets/shared/pagination_controls.dart';
 
 class OpdsFeedView extends StatelessWidget {
   const OpdsFeedView({
@@ -15,17 +18,19 @@ class OpdsFeedView extends StatelessWidget {
     required this.httpClient,
     required this.onNavigate,
     required this.onOpenPublication,
-    required this.onRefresh,
     required this.isGridView,
-    required this.onViewChanged,
+    this.preferredWidth = CollectionGridSize.defaultWidth,
     required this.onPage,
     this.credentials,
     this.query = '',
+    this.pageFilter = '',
+    this.pageOrder = OpdsPageOrder.original,
+    this.filterRow,
+    this.page,
     this.scrollController,
     this.contentOverride,
     this.libraryBookId,
     this.status,
-    this.isRefreshing = false,
   });
 
   final OpdsCatalog catalog;
@@ -33,119 +38,51 @@ class OpdsFeedView extends StatelessWidget {
   final OpdsFeed feed;
   final OpdsHttpClient httpClient;
   final OpdsCredentials? credentials;
-  final ValueChanged<Uri> onNavigate;
-  final ValueChanged<Uri> onPage;
+  final void Function(Uri uri, String? section) onNavigate;
+  final int? page;
+  final void Function(Uri uri, int? page) onPage;
   final ValueChanged<OpdsPublication> onOpenPublication;
-  final VoidCallback? onRefresh;
   final bool isGridView;
-  final ValueChanged<bool> onViewChanged;
+  final double preferredWidth;
   final String query;
+  final String pageFilter;
+  final OpdsPageOrder pageOrder;
+  final Widget? filterRow;
   final ScrollController? scrollController;
   final Widget? contentOverride;
   final Widget? status;
-  final bool isRefreshing;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final colors = Theme.of(context).colorScheme;
-    final hasBooks = feed.publications.isNotEmpty || feed.groups.any((group) => group.publications.isNotEmpty);
+    final entries = OpdsPageEntries(feed, pageFilter, pageOrder);
+    final placeholder = contentOverride ?? (entries.isEmpty ? _emptyState() : null);
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final layout = collectionGridLayout(constraints.maxWidth);
+        final grid = placeholder == null && isGridView
+            ? CollectionGrid.geometry(
+                context,
+                constraints.maxWidth,
+                preferredWidth: preferredWidth,
+              )
+            : null;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: EdgeInsets.only(
-                top: constraints.maxWidth < Breakpoints.tablet ? Spacing.md : Spacing.lg,
-                bottom: Spacing.sm,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          feed.title,
-                          style: constraints.maxWidth < Breakpoints.tablet ? text.titleMedium : text.titleLarge,
-                        ),
-                      ),
-                      IconButton(
-                        key: const Key('opds-refresh'),
-                        tooltip: 'Refresh catalog',
-                        onPressed: isRefreshing ? null : onRefresh,
-                        icon: isRefreshing
-                            ? const SizedBox.square(
-                                dimension: 24,
-                                child: AppCircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  semanticsLabel: 'Refreshing catalog',
-                                ),
-                              )
-                            : const Icon(Icons.refresh),
-                      ),
-                      if (hasBooks)
-                        IconButton(
-                          tooltip: isGridView ? 'List view' : 'Grid view',
-                          onPressed: () => onViewChanged(!isGridView),
-                          icon: Icon(isGridView ? Icons.view_list : Icons.grid_view),
-                        ),
-                    ],
-                  ),
-                  if (query.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: Spacing.xs),
-                      child: Text(
-                        'Results for “$query”',
-                        style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-                      ),
-                    ),
-                ],
-              ),
-            ),
+            ?filterRow,
+            if (filterRow != null && isGridView) const SizedBox(height: Spacing.sm),
             ?status,
             Expanded(
               child:
-                  contentOverride ??
+                  placeholder ??
                   CustomScrollView(
                     controller: scrollController,
                     key: PageStorageKey('${catalog.id}/${feed.uri}'),
                     slivers: [
-                      if (feed.facets.isNotEmpty)
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsets.only(bottom: Spacing.md),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                for (final facet in feed.facets)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: Spacing.sm),
-                                    child: Wrap(
-                                      crossAxisAlignment: WrapCrossAlignment.center,
-                                      spacing: Spacing.sm,
-                                      runSpacing: Spacing.xs,
-                                      children: [
-                                        Text('${facet.title}:', style: text.labelLarge),
-                                        for (final link in facet.links)
-                                          ActionChip(
-                                            label: Text(link.title ?? 'Filter'),
-                                            onPressed: () => onNavigate(link.uri),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ..._entries(context, feed.navigation, feed.publications, layout, constraints.maxWidth),
-                      for (final group in feed.groups) ...[
+                      ..._entries(entries.navigation, entries.publications, grid),
+                      for (final group in entries.groups) ...[
                         SliverToBoxAdapter(
                           child: Padding(
                             padding: const EdgeInsets.only(top: Spacing.lg, bottom: Spacing.md),
@@ -156,50 +93,21 @@ class OpdsFeedView extends StatelessWidget {
                                     in group.links
                                         .where((link) => link.hasRel('self') || link.hasRel('collection'))
                                         .take(1))
-                                  TextButton(onPressed: () => onNavigate(link.uri), child: const Text('View all')),
+                                  TextButton(
+                                    onPressed: () => onNavigate(link.uri, group.title),
+                                    child: const Text('View all'),
+                                  ),
                               ],
                             ),
                           ),
                         ),
-                        ..._entries(context, group.navigation, group.publications, layout, constraints.maxWidth),
+                        ..._entries(group.navigation, group.publications, grid),
                       ],
-                      if (feed.navigation.isEmpty && feed.publications.isEmpty && feed.groups.isEmpty)
-                        SliverToBoxAdapter(
-                          child: EmptyState(
-                            icon: Icons.search_off,
-                            title: 'No books or sections found.',
-                            subtitle: query.isNotEmpty ? 'Try another title, author, or keyword.' : null,
-                          ),
-                        ),
                       if (feed.previousLink != null || feed.nextLink != null)
                         SliverToBoxAdapter(
                           child: Padding(
-                            padding: const EdgeInsets.only(top: Spacing.sm),
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: Wrap(
-                                alignment: WrapAlignment.end,
-                                spacing: Spacing.sm,
-                                runSpacing: Spacing.sm,
-                                children: [
-                                  if (feed.previousLink != null)
-                                    TextButton.icon(
-                                      style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
-                                      onPressed: () => onPage(feed.previousLink!.uri),
-                                      icon: const Icon(Icons.chevron_left),
-                                      label: const Text('Previous'),
-                                    ),
-                                  if (feed.nextLink != null)
-                                    FilledButton.tonalIcon(
-                                      style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-                                      onPressed: () => onPage(feed.nextLink!.uri),
-                                      iconAlignment: IconAlignment.end,
-                                      icon: const Icon(Icons.chevron_right),
-                                      label: const Text('Next'),
-                                    ),
-                                ],
-                              ),
-                            ),
+                            padding: const EdgeInsets.only(top: Spacing.md),
+                            child: _pagination(),
                           ),
                         ),
                       const SliverToBoxAdapter(child: SizedBox(height: Spacing.md)),
@@ -212,12 +120,46 @@ class OpdsFeedView extends StatelessWidget {
     );
   }
 
+  Widget _emptyState() {
+    final local = pageFilter.trim();
+    final term = local.isEmpty ? query.trim() : local;
+    final scope = local.isEmpty ? 'in this catalog' : 'on this page';
+    final sectionsOnly = local.isNotEmpty && !feed.hasBooks;
+
+    return EmptyState(
+      icon: Icons.search_off,
+      title: sectionsOnly ? 'No sections found' : 'No books found',
+      subtitle: term.isEmpty
+          ? 'This page has no books or sections.'
+          : sectionsOnly
+          ? 'No sections on this page match “$term”.'
+          : 'No books $scope match “$term”.',
+    );
+  }
+
+  Widget _pagination() {
+    final previous = feed.previousLink;
+    final next = feed.nextLink;
+    // Cursor links can be opaque. Only carry a position from a known page.
+    final position = feed.currentPage ?? page;
+    final current = position != null && position > 0 ? position : (previous == null ? 1 : null);
+    final count = feed.pageCount;
+    final consistent = count != null && current != null && (next == null ? current == count : current < count);
+
+    return PaginationControls(
+      page: current,
+      pageCount: consistent ? count : null,
+      onPrevious: previous == null
+          ? null
+          : () => onPage(previous.uri, current != null && current > 1 ? current - 1 : null),
+      onNext: next == null ? null : () => onPage(next.uri, current == null ? null : current + 1),
+    );
+  }
+
   List<Widget> _entries(
-    BuildContext context,
     List<OpdsLink> navigation,
     List<OpdsPublication> publications,
-    CollectionGridLayout layout,
-    double width,
+    CollectionGridGeometry? grid,
   ) => [
     if (navigation.isNotEmpty)
       SliverPadding(
@@ -228,92 +170,46 @@ class OpdsFeedView extends StatelessWidget {
           itemBuilder: (_, index) {
             final link = navigation[index];
 
-            return Material(
-              color: Theme.of(context).colorScheme.surface,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => onNavigate(link.uri),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: Spacing.sm, vertical: Spacing.md),
-                  child: Row(
-                    children: [
-                      if (link.imageUri != null && ['http', 'https'].contains(link.imageUri!.scheme)) ...[
-                        OpdsCover(
-                          catalog: catalog,
-                          uri: link.imageUri,
-                          httpClient: httpClient,
-                          credentials: credentials,
-                          width: 36,
-                          height: 52,
-                        ),
-                        const SizedBox(width: Spacing.md),
-                      ],
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              link.title ?? 'Browse section',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                            if (link.description?.isNotEmpty ?? false) ...[
-                              const SizedBox(height: Spacing.xs),
-                              Text(
-                                link.description!,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(
-                                  context,
-                                ).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: Spacing.sm),
-                      const Icon(Icons.chevron_right, size: IconSizes.small),
-                    ],
-                  ),
-                ),
-              ),
+            return OpdsNavigationTile(
+              title: link.title ?? 'Browse section',
+              description: link.description,
+              onTap: () => onNavigate(link.uri, link.title),
+              leading: link.imageUri != null && ['http', 'https'].contains(link.imageUri!.scheme)
+                  ? OpdsCover(
+                      catalog: catalog,
+                      uri: link.imageUri,
+                      httpClient: httpClient,
+                      credentials: credentials,
+                      width: 36,
+                      height: 52,
+                    )
+                  : null,
             );
           },
         ),
       ),
     if (publications.isNotEmpty)
-      if (isGridView)
+      if (grid != null)
         SliverGrid.builder(
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: layout.crossAxisCount,
-            crossAxisSpacing: layout.spacing,
-            mainAxisSpacing: layout.spacing,
-            mainAxisExtent:
-                ((width - (layout.crossAxisCount - 1) * layout.spacing) / layout.crossAxisCount) * 1.5 +
-                120 * MediaQuery.textScalerOf(context).scale(1),
-          ),
+          gridDelegate: grid.delegate,
           itemCount: publications.length,
-          itemBuilder: (_, index) => _publication(publications[index]),
+          itemBuilder: (_, index) => _publication(publications[index], grid.metrics),
         )
       else
-        SliverList.separated(
+        SliverList.builder(
           itemCount: publications.length,
-          separatorBuilder: (_, _) => const Divider(height: 1),
           itemBuilder: (_, index) => _publication(publications[index]),
         ),
   ];
 
-  Widget _publication(OpdsPublication publication) => OpdsPublicationTile(
-    inLibrary: libraryBookId?.call(publication) != null,
+  Widget _publication(OpdsPublication publication, [CollectionGridCardMetrics? grid]) => OpdsPublicationTile(
+    inLibrary: grid == null && libraryBookId?.call(publication) != null,
     key: ValueKey(publication.id),
     catalog: catalog,
     publication: publication,
     credentials: credentials,
     httpClient: httpClient,
-    isGridView: isGridView,
+    grid: grid,
     onOpen: () => onOpenPublication(publication),
   );
 }

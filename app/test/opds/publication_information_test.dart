@@ -46,7 +46,7 @@ void main() {
         expect(find.text('Subjects'), findsOneWidget);
         expect(find.text('Language'), findsOneWidget);
         expect(find.text('English (en)'), findsOneWidget);
-        expect(find.textContaining('Credits: A helpful person.'), findsOneWidget);
+        expect(find.text('A helpful person.'), findsOneWidget);
         expect(find.text('More details'), findsNothing);
         expect(find.byType(ExpansionTile), findsNothing);
         final description = tester.getTopLeft(find.text('Description'));
@@ -65,7 +65,7 @@ void main() {
     }
   }
 
-  testWidgets('missing metadata hides optional sections and preserves description fallback', (tester) async {
+  testWidgets('missing metadata hides optional sections including description', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -77,7 +77,7 @@ void main() {
       ),
     );
 
-    expect(find.text('No description available.'), findsOneWidget);
+    expect(find.text('Description'), findsNothing);
     expect(find.text('Information'), findsNothing);
     expect(find.text('Subjects'), findsNothing);
     expect(find.text('More details'), findsNothing);

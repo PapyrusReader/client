@@ -9,6 +9,8 @@ import 'package:papyrus/opds/opds_catalogs.dart';
 import 'package:papyrus/opds/opds_downloads.dart';
 import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_library.dart';
+import 'package:papyrus/opds/opds_gutenberg.dart';
+import 'package:papyrus/opds/opds_parser.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/services/book_import_result.dart';
 import 'package:papyrus/services/book_import_session.dart';
@@ -64,6 +66,65 @@ void main() {
 
     store.replaceBooksFromSync([]);
     expect(library.bookId(_catalog, _publication), isNull);
+  });
+
+  test('a stale library snapshot cannot reopen a deleted format or invalidate another edition', () async {
+    final other = _book.copyWith(id: 'pdf');
+    await store.addBookAndWait(other);
+    await library.record(library.capture(_catalog, _publication, _epub)!, _book.id);
+    await library.record(library.capture(_catalog, _publication, _pdf)!, other.id);
+    // The local repository already lost the EPUB but the watch still includes it.
+    store.replaceBooksFromSync([_book, other]);
+    expect(library.bookId(_catalog, _publication), _book.id);
+    expect(await library.verifyBook(_book.id), isFalse);
+    expect(library.bookId(_catalog, _publication, link: _epub), isNull);
+    expect(library.bookId(_catalog, _publication), other.id);
+    expect(await library.verifyBook(other.id), isTrue);
+
+    library.dispose();
+    library = OpdsLibrary(prefs, dataStore: store)..setScope('guest');
+    expect(library.bookId(_catalog, _publication, link: _epub), isNull);
+    expect(library.bookId(_catalog, _publication, link: _pdf), other.id);
+  });
+
+  test('a Gutenberg work retains original edition identities and recommends a full EPUB 3', () async {
+    final catalog = OpdsCatalog(id: 'g', name: 'Books', uri: Uri.parse('https://www.gutenberg.org/ebooks.opds/'));
+    final work = Gutenberg.preview(
+      catalog.uri,
+      OpdsPublication(
+        id: 'alice',
+        title: 'Alice',
+        links: [
+          OpdsLink(uri: catalog.uri.resolve('/ebooks/11.opds'), rels: ['subsection']),
+        ],
+      ),
+    );
+    final editions = OpdsParser.parse('''
+      <feed xmlns="http://www.w3.org/2005/Atom"><title>Alice</title>
+        <entry><title>Alice</title><id>urn:gutenberg:11:2</id>
+          <link rel="download" href="/ebooks/11.epub.noimages" type="application/epub+zip"/>
+        </entry>
+        <entry><title>Alice</title><id>urn:gutenberg:11:3</id>
+          <link rel="preview" href="sample.epub" type="application/epub+zip"/>
+          <link rel="download" href="/ebooks/11.kf8.images" type="application/x-mobipocket-ebook"/>
+          <link rel="download" href="/ebooks/11.epub3.images" type="application/epub+zip" length="12345"/>
+        </entry>
+        <entry><title>Alice</title><id>urn:gutenberg:110:2</id>
+          <link rel="download" href="/other.pdf" type="application/pdf"/>
+        </entry>
+      </feed>''', work.detailLink!.uri).publications;
+    final resolved = Gutenberg.resolve(work, editions)!;
+    final options = OpdsDownloads.options(resolved);
+    expect(options.map((link) => link.format), ['EPUB', 'EPUB', 'AZW3', 'EPUB']);
+    expect(options.first.isEpub3, isTrue);
+    expect(options.first.length, 12345);
+    expect(options.last.isSample, isTrue);
+    expect(library.capture(catalog, resolved, options.first)!.parts[2], 'urn:gutenberg:11:3');
+    store.replaceBooksFromSync([_book]);
+    await library.record(library.capture(catalog, editions.first, editions.first.links.single)!, _book.id);
+    expect(library.bookId(catalog, work), _book.id);
+    expect(library.bookId(catalog, resolved, link: options[1]), _book.id);
+    expect(library.bookId(catalog, resolved, link: options.first), isNull);
   });
 
   test('preview import does not mark the full publication as owned', () async {
