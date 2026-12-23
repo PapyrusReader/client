@@ -598,8 +598,16 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
             ? Map<String, dynamic>.from(jsonDecode(row['custom_metadata'] as String) as Map)
             : <String, dynamic>{};
 
-        if (patch.containsKey('reader_locator')) {
-          metadata['reader_locator'] = patch.remove('reader_locator');
+        for (final key in ['reader_locator', 'reader_pages']) {
+          if (patch.containsKey(key)) {
+            final value = patch.remove(key);
+
+            if (value == null) {
+              metadata.remove(key);
+            } else {
+              metadata[key] = value;
+            }
+          }
         }
 
         patch['custom_metadata'] = jsonEncode(metadata);

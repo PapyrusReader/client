@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/models/bookmark.dart';
 import 'package:papyrus/widgets/book/book_bookmarks.dart';
 import 'package:papyrus/widgets/bookmarks/bookmark_list_item.dart';
@@ -87,7 +88,7 @@ void main() {
       testWidgets('filters bookmarks by location text', (tester) async {
         await tester.pumpWidget(buildBookmarks());
         await tester.enterText(find.byType(TextField), 'Beginning');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.byType(BookmarkListItem), findsOneWidget);
         expect(find.text('The Beginning, Page 50'), findsOneWidget);
       });
@@ -95,14 +96,14 @@ void main() {
       testWidgets('filters bookmarks by note text', (tester) async {
         await tester.pumpWidget(buildBookmarks());
         await tester.enterText(find.byType(TextField), 'philosophy');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.byType(BookmarkListItem), findsOneWidget);
       });
 
       testWidgets('shows no results when search has no matches', (tester) async {
         await tester.pumpWidget(buildBookmarks());
         await tester.enterText(find.byType(TextField), 'zzzznonexistent');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.text('No bookmarks found'), findsOneWidget);
       });
 
@@ -111,7 +112,7 @@ void main() {
 
         // Search to filter
         await tester.enterText(find.byType(TextField), 'Beginning');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.byType(BookmarkListItem), findsOneWidget);
 
         // Clear search

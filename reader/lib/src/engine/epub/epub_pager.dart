@@ -85,6 +85,8 @@ final class _EpubPager {
     _layoutBarrier = null;
   }
 
+  bool hasRendered(_PreparedSpread spread) => _rendered.containsKey(spread.key);
+
   void reset() {
     _revision++;
     _phase = _TurnPhase.idle;
@@ -117,7 +119,7 @@ final class _EpubPager {
     if (_pending.isEmpty) {
       _phase = _TurnPhase.idle;
       _resumeLayout();
-      host._schedulePrefetch();
+      host._prefetch.schedule();
       return;
     }
 
@@ -125,7 +127,7 @@ final class _EpubPager {
   }
 
   Future<void> _settle(_Turn? request) async {
-    host._pausePrefetch();
+    host._prefetch.pause();
     _requestedSlot = 0;
     final revision = ++_revision;
     bool cancelled() => revision != _revision;
@@ -133,41 +135,25 @@ final class _EpubPager {
     _phase = _TurnPhase.waiting;
 
     try {
-      _PreparedSpread? target;
-      if (direction != 0) {
-        target = host._neighbor(direction);
-        if (target == null) {
-          _resumeLayout();
-          target = await host._prepareAdjacent(direction, cancelled);
-          if (cancelled()) return;
-        }
-        if (target != null &&
-            request!.animate &&
-            !_rendered.containsKey(target.key)) {
-          await host._mountDestination();
-          if (cancelled()) return;
-        }
+      var target = direction == 0 ? null : host._neighbor(direction);
+
+      if (direction != 0 && target == null) {
+        _resumeLayout();
+        target = await host._prepareAdjacent(direction, cancelled);
+        if (cancelled()) return;
+      }
+
+      if (target != null && request!.animate && !hasRendered(target)) {
+        await host._mountDestination();
+        if (cancelled()) return;
       }
 
       _phase = _TurnPhase.settling;
       final end = target == null ? 0.0 : direction.toDouble();
-      final remaining = (end - _position.value).abs();
+      final animation = _animateTo(end, request);
 
-      if ((request?.animate ?? true) && host._animateTurns && remaining > 0) {
-        final duration = request?.touch == true
-            ? (180 * math.sqrt(remaining)).round().clamp(
-                32,
-                _pending.length > 1 ? 64 : 180,
-              )
-            : (120 + 120 * remaining).round().clamp(120, 240);
-
-        await _position
-            .animateTo(
-              end,
-              duration: Duration(milliseconds: duration),
-              curve: Curves.easeOutCubic,
-            )
-            .orCancel;
+      if (animation != null) {
+        await animation;
         if (cancelled()) return;
       }
 
@@ -192,10 +178,34 @@ final class _EpubPager {
     _advance();
   }
 
+  // Instant turns must commit synchronously, without yielding to another drag.
+  Future<void>? _animateTo(double end, _Turn? request) {
+    final remaining = (end - _position.value).abs();
+
+    if (request?.animate == false || !host._animateTurns || remaining == 0) {
+      return null;
+    }
+
+    final duration = request?.touch == true
+        ? (180 * math.sqrt(remaining)).round().clamp(
+            32,
+            _pending.length > 1 ? 64 : 180,
+          )
+        : (120 + 120 * remaining).round().clamp(120, 240);
+
+    return _position
+        .animateTo(
+          end,
+          duration: Duration(milliseconds: duration),
+          curve: Curves.easeOutCubic,
+        )
+        .orCancel;
+  }
+
   void _down(DragDownDetails details) {
     _revision++;
     _position.stop();
-    host._pausePrefetch();
+    host._prefetch.pause();
     _phase = _TurnPhase.dragging;
     _requestedSlot = 0;
     _origin = _position.value;
@@ -219,22 +229,25 @@ final class _EpubPager {
 
     final pending = _pending.firstOrNull;
 
-    if (pending != null &&
-        pending.touch &&
-        _origin.sign == pending.direction &&
-        _dragPosition == pending.direction) {
+    if (pending != null && _reachedDestination(pending)) {
       _crossEdge(pending);
-
-      if (_phase != _TurnPhase.dragging) {
-        return;
-      }
+      if (_phase != _TurnPhase.dragging) return;
     }
 
+    _followDrag();
+  }
+
+  bool _reachedDestination(_Turn turn) =>
+      turn.touch &&
+      _origin.sign == turn.direction &&
+      _dragPosition == turn.direction;
+
+  void _followDrag() {
     final value = _dragPosition;
     final slot = value.sign.toInt();
 
     if (_requestedSlot != 0 && _requestedSlot != slot) {
-      host._pausePrefetch();
+      host._prefetch.pause();
       _requestedSlot = 0;
     }
 
@@ -279,14 +292,12 @@ final class _EpubPager {
   // Keep the source in place until the requested spread can paint. The user
   // can keep moving, reverse or lift while the shared cursor is preparing it.
   Future<void> _prepareDrag(int slot) async {
-    final generation = host._prefetchGeneration;
+    final cancelled = host._prefetch.cancellationCheck();
     _requestedSlot = slot;
     _resumeLayout();
-    await host._prime(slot, generation);
+    await host._prefetch.prime(slot, cancelled);
 
-    if (host._prefetchCancelled(generation) ||
-        _requestedSlot != slot ||
-        host._neighbor(slot) == null) {
+    if (cancelled() || _requestedSlot != slot || host._neighbor(slot) == null) {
       return;
     }
 
@@ -305,41 +316,55 @@ final class _EpubPager {
     final velocity = details.primaryVelocity ?? 0;
     final fling =
         stroke == null && velocity.abs() >= 500 && velocity * _lastDelta < 0;
-    final threshold = host._animateTurns ? _width / 2 : 70;
     final direction = _distance.sign.toInt();
-
     final valid =
-        stroke?.commits(_distance, _width) ??
-        (_distance.abs() >= threshold || (fling && _distance * _lastDelta > 0));
-
+        stroke?.commits(_distance, _width) ?? _commitsMouseDrag(fling);
     final interrupted = _pending.firstOrNull;
 
     if (interrupted != null) {
-      if (direction == interrupted.direction && valid) {
-        _swipe(direction, touch: stroke != null);
-      } else if (direction == -interrupted.direction &&
-          (valid ||
-              fling ||
-              (_origin != 0 &&
-                  _distance.abs() >= kTouchSlop &&
-                  _position.value.abs() < .5))) {
-        _resetPending();
-      }
-
-      if (_pending.isNotEmpty) {
-        _advance();
-        return;
-      }
+      _resolveInterruption(
+        interrupted,
+        valid: valid,
+        fling: fling,
+        touch: stroke != null,
+      );
+      if (_pending.isNotEmpty) return _advance();
     } else if (valid &&
         direction != 0 &&
         !(fling && _distance * _lastDelta < 0)) {
       _swipe(direction, touch: stroke != null);
-      _advance();
-      return;
+      return _advance();
     }
 
     unawaited(_settle(null));
   }
+
+  void _resolveInterruption(
+    _Turn interrupted, {
+    required bool valid,
+    required bool fling,
+    required bool touch,
+  }) {
+    final direction = _distance.sign.toInt();
+
+    if (direction == interrupted.direction && valid) {
+      _swipe(direction, touch: touch);
+    } else if (direction == -interrupted.direction &&
+        (valid || fling || _draggedBack)) {
+      _resetPending();
+    }
+  }
+
+  bool _commitsMouseDrag(bool fling) {
+    final threshold = host._animateTurns ? _width / 2 : 70;
+    return _distance.abs() >= threshold ||
+        (fling && _distance * _lastDelta > 0);
+  }
+
+  bool get _draggedBack =>
+      _origin != 0 &&
+      _distance.abs() >= kTouchSlop &&
+      _position.value.abs() < .5;
 
   void _resetPending() {
     for (final request in _pending) {
@@ -397,18 +422,7 @@ final class _EpubPager {
     );
   }
 
-  Widget build(double width, ReaderPreferences preferences) {
-    _width = width;
-    final interactions = ReaderInteractionScope.maybeOf(host.context);
-    _guardedTurn = interactions?.guardedTurn;
-    final highlights = interactions?.highlights;
-
-    if (_preferences != preferences || !listEquals(_highlights, highlights)) {
-      _rendered.clear();
-      _preferences = preferences;
-      _highlights = highlights;
-    }
-
+  List<Widget> _buildSpreads(ReaderPreferences preferences) {
     // Reuse the rich text widgets themselves. A page-count notification or a
     // slot change should not reconstruct spans, highlights or image providers.
     final previous = _rendered;
@@ -434,6 +448,23 @@ final class _EpubPager {
       _lastSlot = math.max(_lastSlot, slot);
       children.add(_layer(spread, slot, child));
     }
+
+    return children;
+  }
+
+  Widget build(double width, ReaderPreferences preferences) {
+    _width = width;
+    final interactions = ReaderInteractionScope.maybeOf(host.context);
+    _guardedTurn = interactions?.guardedTurn;
+    final highlights = interactions?.highlights;
+
+    if (_preferences != preferences || !listEquals(_highlights, highlights)) {
+      _rendered.clear();
+      _preferences = preferences;
+      _highlights = highlights;
+    }
+
+    final children = _buildSpreads(preferences);
 
     return Listener(
       onPointerDown: (event) {

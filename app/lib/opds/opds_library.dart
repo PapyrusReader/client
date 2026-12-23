@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/opds/opds_models.dart';
-import 'package:papyrus/opds/opds_http_client.dart';
+import 'package:papyrus/opds/opds_gutenberg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Captured before import, so its result cannot be attributed to another account.
@@ -13,6 +13,8 @@ class OpdsImportIdentity {
   final int generation;
   final List<String> parts;
   final bool sample;
+
+  String get key => jsonEncode(parts);
 }
 
 /// Local provenance, separate from catalog metadata and the library's book model.
@@ -89,30 +91,52 @@ class OpdsLibrary extends ChangeNotifier {
     return OpdsImportIdentity(scope, _generation, [
       catalog.id,
       catalog.uri.toString(),
-      publication.id,
+      publication.sourceId(link),
       '${link.uri}',
-    ], link.hasRel('preview') || link.hasRel('http://opds-spec.org/acquisition/sample'));
+    ], link.isSample);
+  }
+
+  bool get _ready => !_disposed && _dataStore.isLoaded && _scope != null;
+
+  String? _availableBookId(Map<String, dynamic>? record) {
+    final id = record?['book'] as String?;
+    return id != null && _dataStore.getBook(id) != null ? id : null;
+  }
+
+  bool _matchesPublication(
+    MapEntry<String, Map<String, dynamic>> entry,
+    OpdsCatalog catalog,
+    OpdsPublication publication,
+  ) {
+    if (entry.value['sample'] == true) {
+      return false;
+    }
+
+    final parts = (jsonDecode(entry.key) as List).cast<String>();
+    if (parts.length != 4 || parts[0] != catalog.id || parts[1] != '${catalog.uri}') {
+      return false;
+    }
+
+    return parts[2] == publication.id || Gutenberg.matchesEdition(publication, parts[2]);
   }
 
   String? bookId(OpdsCatalog catalog, OpdsPublication publication, {OpdsLink? link}) {
-    if (_scope == null || !_dataStore.isLoaded || publication.id.isEmpty) {
+    if (!_ready || publication.id.isEmpty) {
       return null;
     }
 
+    if (link != null) {
+      final identity = capture(catalog, publication, link);
+      return _availableBookId(_imports[identity?.key]);
+    }
+
     for (final entry in _imports.entries) {
-      final parts = (jsonDecode(entry.key) as List).cast<String>();
-
-      if (parts.length != 4 || parts[0] != catalog.id || parts[1] != '${catalog.uri}' || parts[2] != publication.id) {
+      if (!_matchesPublication(entry, catalog, publication)) {
         continue;
       }
 
-      if (link != null ? parts[3] != '${link.uri}' : entry.value['sample'] == true) {
-        continue;
-      }
-
-      final id = entry.value['book'] as String;
-
-      if (_dataStore.getBook(id) != null) {
+      final id = _availableBookId(entry.value);
+      if (id != null) {
         return id;
       }
     }
@@ -120,12 +144,36 @@ class OpdsLibrary extends ChangeNotifier {
     return null;
   }
 
+  /// The watched library snapshot can lag behind a committed deletion.
+  Future<bool> verifyBook(String id) async {
+    if (!_ready || _dataStore.getBook(id) == null) {
+      return false;
+    }
+
+    final generation = _generation;
+    final repository = _dataStore.requireBookRepository();
+    final book = await repository.getById(id);
+    if (!_ready || generation != _generation || !_dataStore.isBookRepositoryCurrent(repository)) {
+      return false;
+    }
+
+    if (book == null) {
+      final scope = _scope!;
+      _imports.removeWhere((_, value) => value['book'] == id);
+      _changed();
+      await _persist(scope, _imports);
+      return false;
+    }
+
+    return _dataStore.getBook(id) != null;
+  }
+
   Future<void> record(OpdsImportIdentity identity, String bookId) async {
     if (_disposed || identity.scope != _scope || identity.generation != _generation) {
       return;
     }
 
-    _imports[jsonEncode(identity.parts)] = {'book': bookId, 'sample': identity.sample};
+    _imports[identity.key] = {'book': bookId, 'sample': identity.sample};
     _changed();
     await _persist(identity.scope, _imports);
   }

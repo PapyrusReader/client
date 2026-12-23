@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -65,8 +64,8 @@ class OpdsResourceCache extends ChangeNotifier {
       return null;
     }
 
-    OpdsHttpClient.validateUri(catalog.uri);
-    OpdsHttpClient.validateUri(uri);
+    validateOpdsUri(catalog.uri);
+    validateOpdsUri(uri);
     final catalogKey = jsonEncode([scope, catalog.id]);
 
     return OpdsCacheToken._(
@@ -107,12 +106,16 @@ class OpdsResourceCache extends ChangeNotifier {
   }
 
   Future<void> write(OpdsCacheToken token, OpdsResponse response) {
-    if (!isCurrent(token) || response.bytes.length > maxEntryBytes || maxEntries <= 0) {
+    if (!isCurrent(token)) {
+      return Future.value();
+    }
+
+    if (maxEntries <= 0 || response.bytes.length > maxEntryBytes) {
       return Future.value();
     }
 
     try {
-      OpdsHttpClient.validateUri(response.uri);
+      validateOpdsUri(response.uri);
 
       final entry = <String, dynamic>{
         'key': token._key,
@@ -122,7 +125,7 @@ class OpdsResourceCache extends ChangeNotifier {
         'at': DateTime.now().toUtc().millisecondsSinceEpoch,
       };
 
-      if (utf8.encode(jsonEncode(entry)).length > maxEntryBytes) {
+      if (!_fitsEntryLimit(entry)) {
         return Future.value();
       }
 
@@ -175,8 +178,12 @@ class OpdsResourceCache extends ChangeNotifier {
     return _persist();
   }
 
+  bool _fitsEntryLimit(Map<String, dynamic> entry) => utf8.encode(jsonEncode(entry)).length <= maxEntryBytes;
+
+  bool get _overCapacity => _entries.length > maxEntries || utf8.encode(_serialize()).length > maxBytes;
+
   void _trim() {
-    while (_entries.isNotEmpty && (_entries.length > maxEntries || utf8.encode(_serialize()).length > maxBytes)) {
+    while (_entries.isNotEmpty && _overCapacity) {
       _entries.remove(_entries.keys.first);
     }
   }
@@ -188,8 +195,8 @@ class OpdsResourceCache extends ChangeNotifier {
       throw const FormatException('Invalid cache key');
     }
 
-    OpdsHttpClient.validateUri(Uri.parse(parts[2] as String));
-    OpdsHttpClient.validateUri(Uri.parse(parts[3] as String));
+    validateOpdsUri(Uri.parse(parts[2] as String));
+    validateOpdsUri(Uri.parse(parts[3] as String));
     final bytes = base64Decode(entry['bytes'] as String);
 
     if (bytes.length > maxEntryBytes) {
@@ -198,7 +205,7 @@ class OpdsResourceCache extends ChangeNotifier {
 
     return OpdsCachedResource(
       response: OpdsResponse(
-        uri: OpdsHttpClient.validateUri(Uri.parse(entry['uri'] as String)),
+        uri: validateOpdsUri(Uri.parse(entry['uri'] as String)),
         bytes: bytes,
         headers: {if (entry['type'] != null) 'content-type': entry['type'] as String},
       ),
@@ -221,23 +228,25 @@ class OpdsResourceCache extends ChangeNotifier {
       }
 
       for (final rawEntry in payload['entries'] as List) {
-        try {
-          final entry = Map<String, dynamic>.from(rawEntry as Map);
-
-          if (utf8.encode(jsonEncode(entry)).length > maxEntryBytes) {
-            continue;
-          }
-
-          _decode(entry);
-          _entries[entry['key'] as String] = entry;
-        } catch (_) {
-          // One damaged entry does not discard other catalogs.
-        }
+        _restoreEntry(rawEntry);
       }
 
       _trim();
     } catch (_) {
       _entries.clear();
+    }
+  }
+
+  void _restoreEntry(Object? rawEntry) {
+    try {
+      final entry = Map<String, dynamic>.from(rawEntry as Map);
+
+      if (_fitsEntryLimit(entry)) {
+        _decode(entry);
+        _entries[entry['key'] as String] = entry;
+      }
+    } catch (_) {
+      // One damaged entry does not discard other catalogs.
     }
   }
 

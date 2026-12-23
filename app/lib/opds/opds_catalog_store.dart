@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,6 +24,87 @@ class SecureOpdsSecretStorage implements OpdsSecretStorage {
   Future<void> delete(String key) => _storage.delete(key: key);
 }
 
+/// A default that has never been edited has no stored credentials.
+class BuiltInCatalog extends OpdsCatalog {
+  BuiltInCatalog._(String id, String name, String url) : super(id: 'builtin-$id', name: name, uri: Uri.parse(url));
+
+  static final defaults = List<BuiltInCatalog>.unmodifiable([
+    BuiltInCatalog._('gutenberg', 'Project Gutenberg', 'https://www.gutenberg.org/ebooks.opds/'),
+    BuiltInCatalog._('ebooksgratuits', 'Ebooks libres et gratuits', 'https://www.ebooksgratuits.com/opds/'),
+    BuiltInCatalog._('unglue', 'Unglue.it', 'https://unglue.it/api/opds/'),
+    BuiltInCatalog._('emend', 'Modern Classics', 'https://emend.press/opds.atom'),
+  ]);
+
+  bool _matches(Uri other) {
+    String key(Uri uri) =>
+        uri.removeFragment().toString().replaceFirst('https://www.', 'https://').replaceFirst(RegExp(r'/$'), '');
+
+    final saved = key(other);
+    return key(uri) == saved || (id == 'builtin-emend' && saved == 'https://emend.press/opds.xml');
+  }
+}
+
+class _CatalogList {
+  _CatalogList(this.saved, this.removed);
+  final List<OpdsCatalog> saved;
+  final Set<String> removed;
+  static final _defaults = {for (final source in BuiltInCatalog.defaults) source.id: source};
+
+  List<OpdsCatalog> available() {
+    final byId = {for (final catalog in saved) catalog.id: catalog};
+
+    return [
+      for (final catalog in saved)
+        if (!_defaults.containsKey(catalog.id)) catalog,
+      for (final source in _defaults.values)
+        if (byId.containsKey(source.id))
+          byId[source.id]!
+        else if (!removed.contains(source.id) && !saved.any((catalog) => source._matches(catalog.uri)))
+          source,
+    ];
+  }
+
+  OpdsCatalog? upsert(OpdsCatalog catalog) {
+    final index = saved.indexWhere((item) => item.id == catalog.id);
+    if (index < 0) {
+      saved.add(catalog);
+      return null;
+    }
+
+    final previous = saved[index];
+    if (previous.uri != catalog.uri) {
+      _hideMatchingDefaults(previous.uri);
+    }
+    saved[index] = catalog;
+    return previous;
+  }
+
+  void remove(String id) {
+    final index = saved.indexWhere((item) => item.id == id);
+    if (index >= 0) {
+      _hideMatchingDefaults(saved.removeAt(index).uri);
+    }
+    if (_defaults.containsKey(id)) {
+      removed.add(id);
+    }
+  }
+
+  // An existing saved URL can stand in for a default. Keep it hidden when
+  // that saved catalog is removed or pointed elsewhere.
+  void _hideMatchingDefaults(Uri uri) {
+    for (final source in _defaults.values) {
+      if (source._matches(uri)) {
+        removed.add(source.id);
+      }
+    }
+  }
+
+  String encode() {
+    final items = saved.map((item) => item.toJson()).toList();
+    return jsonEncode(removed.isEmpty ? items : {'catalogs': items, 'removed': removed.toList()});
+  }
+}
+
 class OpdsCatalogStore {
   OpdsCatalogStore(this._prefs, {OpdsSecretStorage? secrets}) : _secrets = secrets ?? const SecureOpdsSecretStorage();
   final SharedPreferences _prefs;
@@ -33,17 +113,24 @@ class OpdsCatalogStore {
   String _key(String scope) => 'papyrus.opds.catalogs.${Uri.encodeComponent(scope)}';
   String _secretKey(String scope, String id) => '${_key(scope)}.${Uri.encodeComponent(id)}.credentials';
 
-  List<OpdsCatalog> load(String scope) {
-    final raw = _prefs.getString(_key(scope));
+  List<OpdsCatalog> load(String scope) => _read(scope).saved;
 
+  List<OpdsCatalog> available(String scope) => _read(scope).available();
+
+  _CatalogList _read(String scope) {
+    final raw = _prefs.getString(_key(scope));
     if (raw == null) {
-      return [];
+      return _CatalogList([], {});
     }
 
     try {
-      return (jsonDecode(raw) as List)
-          .map((item) => OpdsCatalog.fromJson(Map<String, dynamic>.from(item as Map)))
-          .toList();
+      final data = jsonDecode(raw);
+      final items = data is List ? data : data['catalogs'] as List;
+      final removed = data is List ? <String>{} : (data['removed'] as List).cast<String>().toSet();
+      return _CatalogList(
+        items.map((item) => OpdsCatalog.fromJson(Map<String, dynamic>.from(item as Map))).toList(),
+        removed,
+      );
     } catch (_) {
       throw const OpdsException('Saved catalogs could not be read.');
     }
@@ -88,7 +175,7 @@ class OpdsCatalogStore {
   /// Omitted credentials preserve the existing secret unless the origin changes.
   Future<void> save(String scope, OpdsCatalog catalog, {OpdsCredentials? credentials, bool clearCredentials = false}) =>
       _serialize(() async {
-        OpdsHttpClient.validateUri(catalog.uri);
+        validateOpdsUri(catalog.uri);
 
         if (catalog.name.trim().isEmpty || catalog.id.isEmpty) {
           throw const OpdsException('Enter a catalog name.');
@@ -96,9 +183,9 @@ class OpdsCatalogStore {
 
         final catalogKey = _key(scope);
         final oldCatalogs = _prefs.getString(catalogKey);
-        final catalogs = load(scope);
-        final index = catalogs.indexWhere((entry) => entry.id == catalog.id);
-        final originChanged = index >= 0 && catalogs[index].uri.origin != catalog.uri.origin;
+        final list = _read(scope);
+        final previous = list.upsert(catalog);
+        final originChanged = previous != null && previous.uri.origin != catalog.uri.origin;
         final key = _secretKey(scope, catalog.id);
         final oldSecret = await _secrets.read(key);
 
@@ -116,13 +203,7 @@ class OpdsCatalogStore {
             await _secrets.delete(key);
           }
 
-          if (index < 0) {
-            catalogs.add(catalog);
-          } else {
-            catalogs[index] = catalog;
-          }
-
-          if (!await _prefs.setString(catalogKey, jsonEncode(catalogs.map((item) => item.toJson()).toList()))) {
+          if (!await _prefs.setString(catalogKey, list.encode())) {
             throw const OpdsException('Could not save this catalog.');
           }
         } catch (_) {
@@ -134,14 +215,14 @@ class OpdsCatalogStore {
   Future<void> remove(String scope, String id) => _serialize(() async {
     final catalogKey = _key(scope);
     final oldCatalogs = _prefs.getString(catalogKey);
-    final catalogs = load(scope)..removeWhere((entry) => entry.id == id);
+    final list = _read(scope)..remove(id);
     final key = _secretKey(scope, id);
     final oldSecret = await _secrets.read(key);
 
     try {
       await _secrets.delete(key);
 
-      if (!await _prefs.setString(catalogKey, jsonEncode(catalogs.map((item) => item.toJson()).toList()))) {
+      if (!await _prefs.setString(catalogKey, list.encode())) {
         throw const OpdsException('Could not remove this catalog.');
       }
     } catch (_) {

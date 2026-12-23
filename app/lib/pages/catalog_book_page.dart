@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:papyrus/opds/opds_browser.dart';
+import 'package:papyrus/opds/opds_gutenberg.dart';
 import 'package:papyrus/opds/opds_catalogs.dart';
 import 'package:papyrus/opds/opds_downloads.dart';
 import 'package:papyrus/opds/opds_http_client.dart';
@@ -11,6 +12,7 @@ import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/opds/opds_parser.dart';
 import 'package:papyrus/opds/opds_resource_cache.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/library/library_page_header.dart';
 import 'package:papyrus/widgets/opds/opds_download_panel.dart';
 import 'package:papyrus/widgets/opds/opds_download_actions.dart';
 import 'package:papyrus/widgets/shared/app_page_bar.dart';
@@ -42,6 +44,8 @@ GoRoute catalogBookRoute() => GoRoute(
       catalogId: state.pathParameters['catalogId']!,
       source: Uri.tryParse(state.uri.queryParameters['feed'] ?? ''),
       publicationId: state.uri.queryParameters['publication'] ?? '',
+      section: state.uri.queryParameters['section'],
+      page: state.uri.queryParameters['page'],
       query: state.uri.queryParameters['q'] ?? '',
       initial: state.extra is CatalogBookSelection ? state.extra as CatalogBookSelection : null,
     ),
@@ -55,6 +59,8 @@ class CatalogBookPage extends StatefulWidget {
     required this.source,
     required this.publicationId,
     this.query = '',
+    this.section,
+    this.page,
     this.initial,
   });
 
@@ -62,6 +68,8 @@ class CatalogBookPage extends StatefulWidget {
   final Uri? source;
   final String publicationId;
   final String query;
+  final String? section;
+  final String? page;
   final CatalogBookSelection? initial;
 
   @override
@@ -76,7 +84,6 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
   OpdsCredentials? _credentials;
   String? _error;
   bool _loading = true;
-  bool _cachedPreview = false;
 
   OpdsBrowser _createBrowser() {
     final browser = OpdsBrowser(httpClient: context.read<OpdsHttpClient>());
@@ -112,7 +119,6 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
     _previewCacheToken = null;
     _credentials = null;
     _publication = null;
-    _cachedPreview = false;
     _error = null;
     _loading = catalog != null;
 
@@ -122,30 +128,38 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
 
     _previewCacheToken = _browser.httpClient.cache?.capture(catalog, catalog.uri);
     final initial = widget.initial;
+    OpdsPublication? publication;
 
     if (initial != null &&
         initial.scope == catalogs.scope &&
         identical(initial.catalog, catalog) &&
         initial.publication.id == widget.publicationId) {
-      _publication = initial.publication;
+      publication = initial.publication;
     }
 
-    final resolveSource = _publication == null || initial?.cached == true;
+    final resolveSource = publication == null || initial?.cached == true;
 
     if (resolveSource) {
-      _publication = _readCachedPublication(catalog) ?? _publication;
-      _cachedPreview = _publication != null;
+      publication = _readCachedPublication(catalog) ?? publication;
     }
 
+    // A complete cached book can stay visible while the catalog refreshes.
+    // Keep partial feed entries local until their details have resolved.
+    if (publication?.unresolvedDetail == null) {
+      _publication = publication;
+    }
+
+    bool isCurrent() => mounted && key == _loadKey && _loading;
+
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || key != _loadKey) {
+      if (!isCurrent()) {
         return;
       }
 
       try {
         final credentials = await catalogs.credentials(catalog.id);
 
-        if (!mounted || key != _loadKey) {
+        if (!isCurrent()) {
           return;
         }
 
@@ -160,12 +174,12 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
 
           await _browser.load(catalog, source, credentials: credentials);
 
-          if (!mounted || key != _loadKey) {
+          if (!isCurrent()) {
             return;
           }
 
           if (_browser.authorizationFailed || _browser.cacheInvalidated) {
-            _publication = null;
+            publication = null;
           }
 
           final feed = _browser.feed;
@@ -178,44 +192,35 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
             _error = 'Showing saved content. ${_browser.error}';
           }
 
-          _publication = [
+          publication = [
             ...feed.publications,
             for (final group in feed.groups) ...group.publications,
           ].where((book) => book.id == widget.publicationId).firstOrNull;
 
-          if (_publication == null) {
+          if (publication == null) {
             throw const OpdsException('This book is no longer available in this catalog feed.');
           }
-
-          setState(() {});
         }
-        // Resolve standalone publication metadata using the existing OPDS parser
-        // and detail-link classification. Multi-edition feeds remain distinct.
 
-        final detail = _publication!.detailLink;
+        final detail = publication!.unresolvedDetail;
 
         if (detail != null && detail.uri != widget.source) {
           await _browser.load(catalog, detail.uri, credentials: credentials);
 
-          if (!mounted || key != _loadKey) {
+          if (!isCurrent()) {
             return;
           }
 
           if (_browser.authorizationFailed || _browser.cacheInvalidated) {
-            _publication = null;
+            publication = null;
             throw OpdsException(_browser.error!);
           }
 
           final books = _browser.feed?.publications ?? <OpdsPublication>[];
-          final type = detail.type?.toLowerCase() ?? '';
+          final resolved = _resolveDetails(publication!, books);
 
-          final standalone =
-              type.startsWith('application/opds-publication+json') || RegExp(r'type\s*=\s*"?entry').hasMatch(type);
-
-          final matching = books.where((book) => book.id == _publication!.id).firstOrNull;
-
-          if (matching != null || (standalone && books.length == 1)) {
-            _publication = matching ?? books.single;
+          if (resolved != null) {
+            publication = resolved;
 
             if (_browser.error != null) {
               _error = 'Showing saved content. ${_browser.error}';
@@ -225,14 +230,17 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
           }
         }
       } catch (error) {
-        if (!mounted || key != _loadKey) {
+        if (!isCurrent()) {
           return;
         }
 
         _error = opdsErrorMessage(error);
       } finally {
-        if (mounted && key == _loadKey) {
-          setState(() => _loading = false);
+        if (isCurrent()) {
+          setState(() {
+            _publication = publication;
+            _loading = false;
+          });
         }
       }
     });
@@ -256,20 +264,27 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
       for (final group in feed.groups) ...group.publications,
     ].where((book) => book.id == widget.publicationId).firstOrNull;
 
-    final detail = publication?.detailLink;
+    final detail = publication?.unresolvedDetail;
 
     if (detail == null || detail.uri == source) {
       return publication;
     }
 
     final books = _readCachedFeed(catalog, detail.uri)?.publications ?? <OpdsPublication>[];
-    final type = detail.type?.toLowerCase() ?? '';
+    return _resolveDetails(publication!, books) ?? publication;
+  }
 
-    final standalone =
-        type.startsWith('application/opds-publication+json') || RegExp(r'type\s*=\s*"?entry').hasMatch(type);
+  OpdsPublication? _resolveDetails(OpdsPublication preview, List<OpdsPublication> books) {
+    if (preview.editionFeed != null) {
+      return Gutenberg.resolve(preview, books);
+    }
 
-    return books.where((book) => book.id == publication!.id).firstOrNull ??
-        (standalone && books.length == 1 ? books.single : publication);
+    final standalone = preview.detailLink?.isPublicationDocument == true;
+
+    final detail =
+        books.where((book) => book.id == preview.id).firstOrNull ??
+        (standalone && books.length == 1 ? books.single : null);
+    return detail?.withPreview(preview);
   }
 
   OpdsFeed? _readCachedFeed(OpdsCatalog catalog, Uri source) {
@@ -304,7 +319,12 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
   void _navigate(Uri? uri, {bool replace = false}) {
     final location = Uri(
       path: '/library/catalogs/${Uri.encodeComponent(widget.catalogId)}',
-      queryParameters: {if (uri != null) 'feed': uri.toString(), if (widget.query.isNotEmpty) 'q': widget.query},
+      queryParameters: {
+        if (uri != null) 'feed': uri.toString(),
+        if (replace) 'section': ?widget.section,
+        if (replace) 'page': ?widget.page,
+        if (widget.query.isNotEmpty) 'q': widget.query,
+      },
     ).toString();
 
     if (replace) {
@@ -367,7 +387,7 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
   Widget build(BuildContext context) {
     final catalogs = context.watch<OpdsCatalogs>();
     final catalog = catalogs.find(widget.catalogId);
-    final downloads = context.watch<OpdsDownloads>();
+    final downloads = context.read<OpdsDownloads>();
     _scheduleLoad(catalogs, catalog);
     final publication = _publication;
 
@@ -382,7 +402,7 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
                 leading: IconButton(tooltip: 'Back to catalog', onPressed: _back, icon: const BackButtonIcon()),
                 content: Text(
                   catalog?.name ?? 'Book details',
-                  style: Theme.of(context).textTheme.titleLarge,
+                  style: LibraryCollectionHeader.titleStyle(context),
                   overflow: TextOverflow.ellipsis,
                 ),
                 actions: [
@@ -407,7 +427,7 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
                           catalog?.name ?? 'Book details',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+                          style: LibraryCollectionHeader.titleStyle(context),
                         ),
                       ),
                       OpdsDownloadsButton(
@@ -423,13 +443,13 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
             ],
             Expanded(
               child: Padding(
-                padding: _publication != null && constraints.maxWidth < Breakpoints.desktopSmall
+                padding: publication != null && constraints.maxWidth < Breakpoints.desktopSmall
                     ? EdgeInsets.zero
                     : EdgeInsets.all(constraints.maxWidth < Breakpoints.tablet ? Spacing.md : Spacing.lg),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_error != null && _publication != null)
+                    if (_error != null && publication != null)
                       Padding(
                         padding: constraints.maxWidth < Breakpoints.desktopSmall
                             ? const EdgeInsets.all(Spacing.md)
@@ -446,20 +466,19 @@ class _CatalogBookPageState extends State<CatalogBookPage> {
                     Expanded(
                       child: switch (catalog) {
                         null => _unavailable(catalogs.error ?? 'This catalog is not saved for the active account.'),
-                        _ when _loading && _publication == null => const Center(
-                          child: AppCircularProgressIndicator(),
+                        _ when _loading && publication == null => const Center(
+                          child: AppCircularProgressIndicator(semanticsLabel: 'Loading book details'),
                         ),
-                        _ when _publication == null => _unavailable(_error ?? 'This book is unavailable.'),
+                        _ when publication == null => _unavailable(_error ?? 'This book is unavailable.'),
                         final catalog => OpdsPublicationDetails(
-                          key: ValueKey('${catalogs.scope}/${catalogs.revision}/${_publication!.id}'),
+                          key: ValueKey('${catalogs.scope}/${catalogs.revision}/${publication.id}'),
                           catalog: catalog,
-                          publication: _publication!,
+                          publication: publication,
                           httpClient: _browser.httpClient,
                           credentials: _credentials,
                           downloads: downloads,
                           onNavigate: _navigate,
-                          resolving: _loading && !_cachedPreview,
-                          onDownload: (link) => unawaited(_download(catalog, publication!, link)),
+                          onDownload: (link) => unawaited(_download(catalog, publication, link)),
                         ),
                       },
                     ),

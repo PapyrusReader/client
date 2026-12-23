@@ -3,10 +3,7 @@ from papyrus.models.acquisition import AcquisitionEndpoint, AcquisitionJob, Acqu
 from papyrus.models.auth import (
     AccountNotification,
     AuthExchangeCode,
-    AuthSession,
     EmailActionToken,
-    PasswordCredential,
-    UserIdentity,
     VerificationDelivery,
     VerificationRecipient,
 )
@@ -25,7 +22,7 @@ from papyrus.models.powersync_demo import PowerSyncDemoItem
 from papyrus.models.reading_timer import SyncReadingTimer
 from papyrus.models.sync import SyncBook
 from papyrus.models.tracking import SyncGoalPeriod, SyncReadingActivity, SyncReadingGoal, SyncStatisticsReset
-from papyrus.models.user import User
+from papyrus.models.user import AuthSession, PasswordCredential, User, UserIdentity
 
 __all__ = [
     "SyncReadingTimer",

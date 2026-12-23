@@ -1,4 +1,4 @@
-"""Projection fixtures shared byte-for-byte with the Dart client."""
+"""Run the same projection cases as the Dart client."""
 
 import json
 from datetime import datetime
@@ -9,7 +9,7 @@ import pytest
 from papyrus.schemas.tracking import Activity, GoalDefinition
 from papyrus.services.goal_progress import project_goal
 
-FIXTURES = json.loads((Path(__file__).parents[1] / "fixtures/tracking_projections.json").read_text())
+FIXTURES = json.loads((Path(__file__).resolve().parents[3] / "app/test/goals/fixtures/projections.json").read_text())
 
 
 @pytest.mark.parametrize("fixture", FIXTURES, ids=lambda value: value["name"])

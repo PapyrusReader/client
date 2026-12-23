@@ -7,7 +7,7 @@ import 'package:papyrus/goals/goal_progress.dart';
 import 'package:papyrus/models/reading_goal.dart';
 import 'package:papyrus/providers/goals_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
-import 'package:papyrus/widgets/goals/activity_pagination.dart';
+import 'package:papyrus/widgets/shared/pagination_controls.dart';
 import 'package:papyrus/widgets/goals/add_goal_sheet.dart';
 import 'package:papyrus/widgets/goals/goal_card.dart';
 import 'package:papyrus/widgets/goals/goal_controls.dart';
@@ -435,11 +435,9 @@ class _GoalsPageState extends State<GoalsPage> {
       ],
       if (pageCount > 1) ...[
         const SizedBox(height: Spacing.md),
-        ActivityPagination(
+        PaginationControls.indexed(
           page: page,
           pageCount: pageCount,
-          previousLabel: 'Previous page',
-          nextLabel: 'Next page',
           onChanged: (value) {
             setState(() => _periodPage = value);
             _historyScroll.jumpTo(0);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
+import 'package:papyrus/reader/reader_book_adapter.dart';
 import 'package:papyrus/widgets/book_details/book_details_sections.dart';
 
 /// Information grid for book metadata.
@@ -26,8 +27,10 @@ class BookInfoGrid extends StatelessWidget {
       entries.add(_InfoEntry('Genre', genre));
     }
 
-    if (book.pageCount != null) {
-      entries.add(_InfoEntry('Pages', '${book.pageCount}'));
+    final count = ReaderBookAdapter.displayPages(book)?.count ?? book.pageCount;
+
+    if (count != null && count > 0) {
+      entries.add(_InfoEntry('Pages', '$count'));
     }
 
     if (book.publisher != null && book.publisher!.isNotEmpty) {

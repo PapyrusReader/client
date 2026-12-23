@@ -248,6 +248,48 @@ void main() {
   );
 
   testWidgets(
+    'a small font can fit the last two book pages on the final screen',
+    (tester) async {
+      final engine = testEpubEngine();
+      await engine.load(
+        ReaderDocument(
+          id: 'final-screen',
+          format: ReaderFormat.epub,
+          loadBytes: () async => syntheticEpub(
+            firstChapterBody: '<p>${'word ' * 294}</p>',
+            secondChapterBody: '<p>Before</p>',
+          ),
+          pagination: (pageCount: null, onReady: (_) {}),
+        ),
+        initialLocator: EpubReaderLocator(
+          spineIndex: 1,
+          localProgression: 0,
+          totalProgression: 0,
+        ),
+        preferences: const ReaderPreferences(
+          fontSize: 8,
+          pageTurnAnimation: false,
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: Builder(builder: engine.buildViewport)),
+      );
+      await tester.pumpAndSettle();
+      expect(engine.snapshot.locationLabel, endsWith('Page 1 of 2'));
+
+      await pumpReaderCommand(tester, engine.goNext());
+      expect(engine.snapshot.atEnd, isTrue);
+      expect(engine.locator.textOffset, 0);
+      expect(engine.locator.totalProgression, 1);
+      expect(engine.snapshot.locationLabel, endsWith('Page 2 of 2'));
+
+      await pumpReaderCommand(tester, engine.goPrevious());
+      expect(engine.snapshot.atEnd, isFalse);
+      expect(engine.snapshot.locationLabel, endsWith('Page 1 of 2'));
+    },
+  );
+
+  testWidgets(
     'prefetch reports completion when the entire book fits on one page',
     (tester) async {
       final engine = testEpubEngine();

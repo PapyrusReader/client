@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -273,7 +274,7 @@ void main() {
 
     testWidgets('metadata search leaves source configuration in Settings', (tester) async {
       await pumpPage(tester, size: const Size(1000, 1200), contentWidth: 640);
-      final searchField = find.ancestor(of: find.text('Search'), matching: find.byType(TextFormField)).first;
+      final searchField = find.widgetWithText(SearchField, 'Search');
       expect(searchField, findsOneWidget);
       expect(find.text('Source'), findsNothing);
       expect(find.text('Open Library'), findsNothing);
@@ -306,7 +307,7 @@ void main() {
         () => client,
       );
 
-      final search = find.widgetWithText(TextFormField, 'Search');
+      final search = find.byType(SearchField);
 
       for (final (source, query, host, result) in [
         ('Google Books', 'Alice', 'localhost', 'Google result'),
@@ -316,6 +317,7 @@ void main() {
       ]) {
         preferences.metadataSource = source;
         await tester.enterText(search, query);
+        await tester.pump();
         await tester.tap(find.byTooltip('Search book metadata'));
         await tester.pumpAndSettle();
         expect(requests.last.host, host);
@@ -376,7 +378,7 @@ void main() {
           () => client,
         );
 
-        final search = find.widgetWithText(TextFormField, 'Search');
+        final search = find.byType(SearchField);
 
         if (width < 840) {
           await tester.scrollUntilVisible(search, 500, scrollable: find.byType(Scrollable).first);
@@ -393,9 +395,6 @@ void main() {
         final previous = find.widgetWithText(TextButton, 'Previous');
         expect(tester.widget<TextButton>(previous).onPressed, isNull);
 
-        // Unsubmitted edits must not change the query used by pagination.
-        await tester.enterText(search, 'Dune');
-        await tester.pumpAndSettle();
         await tester.ensureVisible(next);
         await tester.pumpAndSettle();
         await tester.tap(next);
@@ -425,7 +424,8 @@ void main() {
         expect(requests.last.queryParameters['offset'], '0');
         await tester.ensureVisible(search);
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Search book metadata'));
+        await tester.enterText(search, 'Dune');
+        await tester.pump(SearchField.debounce);
         await tester.pumpAndSettle();
         expect(requests.last.queryParameters['q'], 'Dune');
         expect(requests.last.queryParameters['offset'], '0');

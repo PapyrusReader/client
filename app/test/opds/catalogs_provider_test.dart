@@ -21,6 +21,99 @@ class DelayedSecrets extends MemorySecrets {
 }
 
 void main() {
+  final defaultCount = BuiltInCatalog.defaults.length;
+
+  test('updated defaults keep edited former sources and avoid duplicate Emend feeds', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = OpdsCatalogStore(await SharedPreferences.getInstance(), secrets: MemorySecrets());
+    final saved = OpdsCatalog(
+      id: 'builtin-textos',
+      name: 'My Spanish books',
+      uri: Uri.parse('https://www.textos.info/catalogo.atom'),
+    );
+    await store.save('existing', saved);
+    await store.save(
+      'existing',
+      OpdsCatalog(id: 'mine', name: 'My classics', uri: Uri.parse('https://emend.press/opds.xml')),
+    );
+    expect(store.available('existing').map((item) => item.name), [
+      saved.name,
+      'My classics',
+      'Project Gutenberg',
+      'Ebooks libres et gratuits',
+      'Unglue.it',
+    ]);
+    expect(store.available('new').map((item) => item.name), [
+      'Project Gutenberg',
+      'Ebooks libres et gratuits',
+      'Unglue.it',
+      'Modern Classics',
+    ]);
+  });
+
+  test('preloaded catalogs can be edited and removed independently per profile', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final secrets = DelayedSecrets();
+    OpdsCatalogs open() {
+      final catalogs = OpdsCatalogs(OpdsCatalogStore(prefs, secrets: secrets));
+      addTearDown(catalogs.dispose);
+      return catalogs;
+    }
+
+    final catalogs = open();
+    expect(catalogs.catalogs, isEmpty);
+    catalogs.setScope('first');
+    final source = catalogs.catalogs.first;
+    secrets.nextRead = Completer<String?>();
+    expect(await catalogs.credentials(source.id), isNull);
+    expect(secrets.nextRead, isNotNull);
+    secrets.nextRead = null;
+
+    final edited = OpdsCatalog(id: source.id, name: 'Private', uri: Uri.parse('https://my.test/feed'));
+    await catalogs.save(
+      edited,
+      credentials: const OpdsCredentials(username: 'user', password: 'secret'),
+    );
+    await prefs.reload();
+    final restored = open()..setScope('first');
+    expect(restored.catalogs, hasLength(defaultCount));
+    expect(restored.catalogs.first.name, edited.name);
+    expect(restored.catalogs.first.uri, edited.uri);
+    expect((await restored.credentials(source.id))?.username, 'user');
+
+    await restored.remove(source.id);
+    expect(secrets.values, isEmpty);
+    await prefs.reload();
+    final reopened = open()..setScope('first');
+    expect(reopened.find(source.id), isNull);
+    expect(reopened.catalogs, hasLength(defaultCount - 1));
+    reopened.setScope('second');
+    expect(reopened.catalogs, hasLength(defaultCount));
+    expect(reopened.find(source.id)!.uri, source.uri);
+    expect(await reopened.credentials(source.id), isNull);
+    reopened.setScope('first');
+    expect(reopened.find(source.id), isNull);
+  });
+
+  test('an existing equivalent takes precedence and stays gone after removal', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = OpdsCatalogStore(await SharedPreferences.getInstance(), secrets: MemorySecrets());
+    await store.save(
+      'first',
+      OpdsCatalog(id: 'saved', name: 'Custom', uri: Uri.parse('https://gutenberg.org/ebooks.opds')),
+    );
+    final catalogs = OpdsCatalogs(store)..setScope('first');
+    addTearDown(catalogs.dispose);
+    expect(catalogs.catalogs, hasLength(defaultCount));
+    expect(catalogs.catalogs.first.name, 'Custom');
+    expect(catalogs.find('builtin-gutenberg'), isNull);
+    await catalogs.remove('saved');
+    catalogs.reload();
+    expect(catalogs.catalogs, hasLength(defaultCount - 1));
+    expect(catalogs.find('builtin-gutenberg'), isNull);
+  });
+
   test('credential lookups are invalidated by edits and scope changes', () async {
     SharedPreferences.setMockInitialValues({});
     final secrets = DelayedSecrets();

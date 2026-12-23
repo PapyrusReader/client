@@ -9,6 +9,7 @@ from sqlalchemy import BigInteger, Boolean, DateTime, Float, Integer, String, Uu
 from sqlalchemy.dialects.postgresql import JSONB
 
 from papyrus.core.exceptions import ValidationError
+from papyrus.services.reader_location_validation import validate_reader_locator, validate_reader_selection
 
 
 def uuid_value(value: object, name: str) -> UUID:
@@ -29,8 +30,6 @@ def finite_number(value: Any) -> bool:
 
 
 def validate_location(value: dict[str, Any]) -> dict[str, Any]:
-    from papyrus.services.reader_location_validation import validate_reader_locator, validate_reader_selection
-
     if value.keys() - {"chapter", "chapter_title", "page_number", "percentage", "reader_locator", "selection"}:
         raise ValidationError("Unsupported location fields")
 
@@ -125,8 +124,6 @@ def convert_value(column: Any, value: Any) -> Any:
             raise ValidationError(f"{key} must be an object")
 
         if key == "reader_locator":
-            from papyrus.services.reader_location_validation import validate_reader_locator
-
             return validate_reader_locator(value)
 
         return validate_location(value) if key == "location" else value

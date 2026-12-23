@@ -35,6 +35,50 @@ void main() {
       expect(engine.currentChapterHtml, contains('Chapter Three'));
     });
 
+    test('resumes the same text when a mixed spine gains a chapter', () async {
+      final engine = testEpubEngine();
+      const preferences = ReaderPreferences();
+      final filtered = document(
+        syntheticEpub(
+          spineItems: '<itemref idref="chapter1"/><itemref idref="chapter3"/>',
+        ),
+      );
+      final complete = document(
+        syntheticEpub(
+          spineItems: '''
+            <itemref idref="chapter1"/>
+            <itemref idref="chapter2" linear="yes"/>
+            <itemref idref="chapter3"/>''',
+        ),
+      );
+
+      await engine.load(filtered, preferences: preferences);
+      await engine.goNext();
+      engine.viewportPositionChanged(5 / engine.contentLength, textOffset: 5);
+      final saved = ReaderLocator.fromJson(engine.locator.toJson());
+
+      await engine.load(
+        complete,
+        initialLocator: saved,
+        preferences: preferences,
+      );
+      expect(engine.currentChapterHtml, contains('Chapter Three'));
+      expect(engine.locator.spineIndex, 2);
+      expect(engine.locator.textOffset, 5);
+
+      await engine.goPrevious();
+      engine.viewportPositionChanged(5 / engine.contentLength, textOffset: 5);
+      final current = engine.locator;
+
+      await engine.load(
+        complete,
+        initialLocator: current,
+        preferences: preferences,
+      );
+      expect(engine.currentChapterHtml, contains('Chapter Two'));
+      expect(engine.locator, current);
+    });
+
     test('TOC fragment anchors restore a position inside the chapter', () async {
       final engine = testEpubEngine();
       await engine.load(

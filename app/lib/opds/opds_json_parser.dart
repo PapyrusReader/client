@@ -32,6 +32,9 @@ class OpdsJsonParser {
     return OpdsFeed(
       uri: uri,
       title: title,
+      currentPage: _integer(metadata['currentPage']),
+      totalItems: _integer(metadata['numberOfItems'], minimum: 0),
+      itemsPerPage: _integer(metadata['itemsPerPage']),
       links: isPublication ? const [] : links,
       navigation: _links(decoded['navigation'], uri),
       publications: isPublication
@@ -41,6 +44,8 @@ class OpdsJsonParser {
       facets: _objects(decoded['facets']).map((group) => _group(group, uri)).toList(),
     );
   }
+
+  static int? _integer(Object? value, {int minimum = 1}) => value is int && value >= minimum ? value : null;
 
   static OpdsGroup _group(Map<String, dynamic> json, Uri uri) => OpdsGroup(
     title: _text(_object(json['metadata'])['title']) ?? 'Untitled group',
@@ -69,9 +74,7 @@ class OpdsJsonParser {
       isbn: opdsIsbn(identifier),
       published: _text(metadata['published']),
       subjects: _names(metadata['subject']).toSet().toList(),
-      numberOfPages: metadata['numberOfPages'] is int && (metadata['numberOfPages'] as int) > 0
-          ? metadata['numberOfPages'] as int
-          : null,
+      numberOfPages: _integer(metadata['numberOfPages']),
       links: links,
       images: _links(json['images'], uri),
     );
@@ -97,6 +100,7 @@ class OpdsJsonParser {
         OpdsLink(
           uri: uri.resolve(href),
           title: _text(json['title']),
+          length: json['length'] is int ? json['length'] as int : null,
           description: _text(json['description']),
           imageUri: imageHref is String && imageHref.isNotEmpty ? uri.resolve(imageHref) : null,
           type: json['type'] is String ? json['type'] as String : null,
@@ -104,6 +108,7 @@ class OpdsJsonParser {
               ? (json['rel'] as String).split(RegExp(r'\s+'))
               : (json['rel'] is List ? (json['rel'] as List).whereType<String>().toList() : const []),
           templated: json['templated'] == true,
+          activeFacet: properties['activeFacet'] == true,
           indirect: indirect != null && (indirect is! List || indirect.isNotEmpty),
         ),
       );

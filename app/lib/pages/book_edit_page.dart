@@ -1,6 +1,7 @@
 import 'package:papyrus/config/page_history.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/widgets/shared/app_page_bar.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -588,22 +589,19 @@ class _BookEditPageState extends State<BookEditPage> {
   Widget _buildMetadataSection(BuildContext context, BookEditProvider provider) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    final searchField = TextFormField(
+    final searchField = SearchField(
       controller: _metadataSearchController,
-      decoration: InputDecoration(
-        labelText: 'Search',
-        hintText: 'Title, author, or ISBN',
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppRadius.md)),
-        prefixIcon: const Icon(Icons.search),
-        suffixIcon: IconButton(
-          tooltip: 'Search book metadata',
-          icon: provider.isFetching
-              ? const SizedBox(width: 20, height: 20, child: AppCircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.arrow_forward),
-          onPressed: provider.isFetching ? null : () => _searchMetadata(provider),
-        ),
-      ),
-      onFieldSubmitted: (_) => _searchMetadata(provider),
+      labelText: 'Search',
+      hintText: 'Title, author, or ISBN',
+      submitTooltip: provider.isFetching ? null : 'Search book metadata',
+      trailing: provider.isFetching
+          ? const Padding(
+              padding: EdgeInsets.all(Spacing.sm),
+              child: SizedBox.square(dimension: 20, child: AppCircularProgressIndicator(strokeWidth: 2)),
+            )
+          : null,
+      onChanged: (query) => _searchMetadata(provider, query),
+      onClear: provider.clearFetchedResults,
     );
 
     return Column(
@@ -796,13 +794,7 @@ class _BookEditPageState extends State<BookEditPage> {
     );
   }
 
-  void _searchMetadata(BookEditProvider provider) {
-    final query = _metadataSearchController.text.trim();
-
-    if (query.isEmpty) {
-      return;
-    }
-
+  void _searchMetadata(BookEditProvider provider, String query) {
     final cleanQuery = query.replaceAll(RegExp(r'[-\s]'), '');
 
     final source = context.read<PreferencesProvider>().metadataSource == 'Google Books'

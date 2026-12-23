@@ -65,6 +65,7 @@ class _ShelfCardState extends State<ShelfCard> {
         onLongPress: widget.onLongPress,
         onFocusChange: (focused) => setState(() => _titleFocused = focused),
         child: CollectionGridCardBody(
+          maxTitleLines: 1,
           title: widget.shelf.name,
           subtitle: widget.shelf.bookCountLabel,
           compact: widget.compact,

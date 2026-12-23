@@ -1,4 +1,4 @@
-enum CollectionGridSection { books, shelves }
+enum CollectionGridSection { books, shelves, catalogs }
 
 /// Preferred cover width, in logical pixels. The grid adapts to available space.
 abstract final class CollectionGridSize {

@@ -1,5 +1,6 @@
 import 'package:papyrus/widgets/shared/app_drawer.dart';
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/note.dart';
 import 'package:papyrus/providers/notes_provider.dart';
@@ -126,25 +127,10 @@ class _NotesPageState extends State<NotesPage> {
   }
 
   Widget _buildSearchField(NotesProvider provider) {
-    return TextField(
+    return SearchField(
       controller: _searchController,
+      hintText: 'Search notes...',
       onChanged: provider.setSearchQuery,
-      decoration: InputDecoration(
-        hintText: 'Search notes...',
-        prefixIcon: const Icon(Icons.search),
-        suffixIcon: _searchController.text.isNotEmpty
-            ? IconButton(
-                icon: const Icon(Icons.clear),
-                onPressed: () {
-                  _searchController.clear();
-                  provider.clearSearch();
-                },
-              )
-            : null,
-        border: const OutlineInputBorder(),
-        contentPadding: const EdgeInsets.symmetric(vertical: Spacing.sm),
-        isDense: true,
-      ),
     );
   }
 

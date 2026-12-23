@@ -4,13 +4,11 @@ import 'package:papyrus/utils/book_actions.dart';
 import 'package:flutter/material.dart';
 import 'package:papyrus/acquisition/acquisition_models.dart';
 import 'package:papyrus/models/book.dart';
-import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/providers/book_storage_status_controller.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/library/acquisition_placeholder_card.dart';
-import 'package:papyrus/widgets/library/acquisition_status_text.dart';
 import 'package:papyrus/widgets/library/book_card.dart';
 import 'package:papyrus/widgets/library/collection_grid.dart';
 import 'package:provider/provider.dart';
@@ -89,15 +87,10 @@ class BookGrid extends StatelessWidget {
       orphanJobs.add(job);
     }
 
-    final hasTransferDetails = linkedJobsByBookId.values
-        .followedBy(orphanJobs)
-        .any((job) => acquisitionTransferDetails(job) != null);
-
     return CollectionGrid(
       preferredWidth: libraryProvider.gridDensity.width,
       padding: padding ?? const EdgeInsets.only(left: Spacing.md, right: Spacing.md, bottom: Spacing.md),
       itemCount: books.length + orphanJobs.length,
-      hasDetailLabel: hasTransferDetails || books.any((book) => book.readingStatus == LibraryReadingStatus.completed),
       itemBuilder: (context, index, metrics) {
         if (index >= books.length) {
           final job = orphanJobs[index - books.length];
@@ -105,7 +98,7 @@ class BookGrid extends StatelessWidget {
 
           return AcquisitionPlaceholderCard(
             compact: metrics.compact,
-            detailLineHeight: metrics.detailLineHeight,
+            metadataHeight: metrics.metadataHeight,
             job: job,
             onTap: onAcquisitionTap == null ? null : () => onAcquisitionTap!(job),
             isSelectionMode: canSelect && selectedAcquisitionJobIds.isNotEmpty,
@@ -129,7 +122,7 @@ class BookGrid extends StatelessWidget {
 
         return BookCard(
           compact: metrics.compact,
-          detailLineHeight: metrics.detailLineHeight,
+          metadataHeight: metrics.metadataHeight,
           book: book,
           onRemoveFromShelf: onRemoveFromShelf == null ? null : () => onRemoveFromShelf!(book),
           isFavorite: isFavorite,

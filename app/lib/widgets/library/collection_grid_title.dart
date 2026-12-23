@@ -3,10 +3,11 @@ import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 
 class CollectionGridTitle extends StatefulWidget {
-  const CollectionGridTitle({super.key, required this.title, this.style, this.focused = false});
+  const CollectionGridTitle({super.key, required this.title, this.style, this.maxLines = 1, this.focused = false});
 
   final String title;
   final TextStyle? style;
+  final int maxLines;
   final bool focused;
 
   @override
@@ -87,7 +88,7 @@ class _CollectionGridTitleState extends State<CollectionGridTitle> {
           text: TextSpan(text: widget.title, style: style),
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
-          maxLines: 1,
+          maxLines: widget.maxLines,
           ellipsis: '…',
         )..layout(maxWidth: constraints.maxWidth);
 
@@ -102,7 +103,7 @@ class _CollectionGridTitleState extends State<CollectionGridTitle> {
           shortened ?? widget.title,
           semanticsLabel: shortened == null ? null : widget.title,
           style: widget.style,
-          maxLines: 1,
+          maxLines: widget.maxLines,
           overflow: TextOverflow.ellipsis,
         );
 

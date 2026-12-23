@@ -7,7 +7,7 @@ import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
-import 'package:papyrus/widgets/goals/activity_pagination.dart';
+import 'package:papyrus/widgets/shared/pagination_controls.dart';
 import 'package:papyrus/widgets/library/library_page_header.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 import 'package:provider/provider.dart';
@@ -193,11 +193,9 @@ class _DirectoryState extends State<_Directory> {
                     for (final user in directory.users) _compactAccount(context, user, directory.quotaBytes),
                   if (directory.lastPage > 1) ...[
                     const SizedBox(height: Spacing.md),
-                    ActivityPagination(
+                    PaginationControls.indexed(
                       page: directory.page - 1,
                       pageCount: directory.lastPage,
-                      previousLabel: 'Previous page',
-                      nextLabel: 'Next page',
                       onChanged: (index) => _showPage(index + 1, _column, _descending),
                     ),
                   ],

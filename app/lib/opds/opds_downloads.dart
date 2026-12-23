@@ -18,14 +18,11 @@ class OpdsDownloadJob {
   final OpdsLink link;
   final cancellation = OpdsCancellation();
   OpdsDownloadStatus status = OpdsDownloadStatus.downloading;
-  int received = 0;
-  int? total;
   String? error;
   bool networkFailure = false;
   String? bookId;
   bool get isCancellable => status == OpdsDownloadStatus.downloading || status == OpdsDownloadStatus.importing;
   bool get isActive => isCancellable || status == OpdsDownloadStatus.committing;
-  double? get progress => total != null && total! > 0 ? received / total! : null;
 }
 
 class OpdsDownloads extends ChangeNotifier {
@@ -48,8 +45,35 @@ class OpdsDownloads extends ChangeNotifier {
   static bool supports(OpdsLink link) =>
       (kIsWeb ? bookImportWebExtensions : bookImportNativeExtensions).contains(link.supportedExtension);
 
+  static List<OpdsLink> options(OpdsPublication publication) {
+    final seen = <(String, Uri, String?, bool)>{};
+    final buckets = List.generate(6, (_) => <OpdsLink>[]);
+    for (final link in publication.acquisitions.where(supports)) {
+      // Some feeds advertise the same file under both acquisition and open-access.
+      if (!seen.add((publication.sourceId(link), link.uri, link.supportedExtension, link.isSample))) {
+        continue;
+      }
+
+      final priority = switch (link) {
+        _ when link.isSample => 5,
+        _ when link.format != 'EPUB' => 4,
+        _ => (link.isEpub3 ? 0 : 2) + (link.withoutImages ? 1 : 0),
+      };
+
+      buckets[priority].add(link);
+    }
+
+    return buckets.expand((bucket) => bucket).toList();
+  }
+
+  OpdsDownloadJob? jobFor(OpdsCatalog catalog, OpdsPublication publication, OpdsLink link) =>
+      _jobs[jobKey(catalog, publication, link)];
+
+  String? importedId(OpdsDownloadJob job) =>
+      library == null ? job.bookId : libraryBookId(job.catalog, job.publication, link: job.link);
+
   static String jobKey(OpdsCatalog catalog, OpdsPublication publication, OpdsLink link) =>
-      '${catalog.id}\n${publication.id}\n${link.uri}';
+      '${catalog.id}\n${publication.sourceId(link)}\n${link.uri}';
 
   Future<void> start(OpdsCatalog catalog, OpdsPublication publication, OpdsLink link, {OpdsCredentials? credentials}) {
     final key = jobKey(catalog, publication, link);
@@ -114,11 +138,6 @@ class OpdsDownloads extends ChangeNotifier {
         credentials: credentials,
         cancellation: job.cancellation,
         maxBytes: 256 * 1024 * 1024,
-        onProgress: (received, total) {
-          job.received = received;
-          job.total = total;
-          _notify();
-        },
       );
 
       check();
@@ -154,7 +173,7 @@ class OpdsDownloads extends ChangeNotifier {
         try {
           final response = await httpClient.get(
             job.catalog,
-            job.publication.images.first.uri,
+            job.publication.coverLink!.uri,
             credentials: credentials,
             cancellation: job.cancellation,
           );

@@ -1,8 +1,8 @@
 # Reader journeys and recovery tests
 
-Pull requests that change the sync contract run the disposable offline recovery tests.
+Pull requests that change the sync contract run the disposable offline recovery tests. A manual **CI** run includes them as well.
 
-The **Reader journeys and recovery** workflow runs nightly and on demand. It exercises Chrome history, Android and iPhone navigation, highlight selection, PDF zoom and pan, native Live Activity tests, Android process recovery, and 1,000 Android Monkey events. The optional workflow seed repeats a sequence on the same OS image, app revision, and starting library.
+The **Reader journeys and recovery** workflow runs on Mondays and on demand. It exercises Chrome history, Android and iPhone navigation, highlight selection, PDF zoom and pan, native Live Activity tests, Android process recovery, and 1,000 Android Monkey events. The optional workflow seed repeats a sequence on the same OS image, app revision, and starting library.
 
 ## Chrome history
 

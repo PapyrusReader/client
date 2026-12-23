@@ -7,12 +7,8 @@ import sys
 from pathlib import Path
 
 
-def test_export_ignores_environment_and_dev_routes(tmp_path: Path) -> None:
-    output = tmp_path / "api.json"
-    command = [sys.executable, "scripts/export_openapi.py", str(output)]
-    subprocess.run(command, check=True)
-    baseline = output.read_text()
-
+def test_export_matches_public_snapshot_despite_local_settings() -> None:
+    snapshot = Path(__file__).resolve().parents[2] / "docs/_static/openapi.json"
     environment = {
         **os.environ,
         "DEBUG": "true",
@@ -21,8 +17,8 @@ def test_export_ignores_environment_and_dev_routes(tmp_path: Path) -> None:
         "SECRET_KEY": "private-environment-secret",
     }
 
-    subprocess.run(command, env=environment, check=True)
-    assert output.read_text() == baseline
+    subprocess.run([sys.executable, "scripts/export_openapi.py", str(snapshot), "--check"], env=environment, check=True)
+    baseline = snapshot.read_text()
     assert "private-environment" not in baseline
     schema = json.loads(baseline)
     assert all(not path.startswith("/__dev") for path in schema["paths"])
@@ -31,4 +27,3 @@ def test_export_ignores_environment_and_dev_routes(tmp_path: Path) -> None:
     assert registration["content"]["application/json"]["schema"]["$ref"].endswith("/PendingVerificationResponse")
     assert "access_token" not in schema["components"]["schemas"]["PendingVerificationResponse"]["properties"]
     assert schema["info"]["contact"]["url"] == "https://github.com/PapyrusReader/client"
-    subprocess.run([*command, "--check"], check=True)
