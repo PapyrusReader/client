@@ -24,13 +24,17 @@ void main() {
   });
 
   test('JSON pagination requires both a valid total and page size', () {
-    OpdsFeed parse(int size) => OpdsParser.parse('''
-      {"metadata":{"title":"Books","currentPage":2,"numberOfItems":100,"itemsPerPage":$size},
+    OpdsFeed parse(int size, {int total = 100}) => OpdsParser.parse('''
+      {"metadata":{"title":"Books","currentPage":2,"numberOfItems":$total,"itemsPerPage":$size},
        "publications":[]}
       ''', uri);
+
     expect(parse(25).currentPage, 2);
     expect(parse(25).pageCount, 4);
     expect(parse(0).pageCount, isNull);
+
+    expect(parse(25, total: 0).totalItems, 0);
+    expect(parse(25, total: -1).totalItems, isNull);
   });
 
   test('details prefer a full cover even when a thumbnail is listed first', () {

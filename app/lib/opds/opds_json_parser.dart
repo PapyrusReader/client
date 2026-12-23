@@ -32,9 +32,9 @@ class OpdsJsonParser {
     return OpdsFeed(
       uri: uri,
       title: title,
-      currentPage: _positiveInt(metadata['currentPage']),
-      totalItems: _positiveInt(metadata['numberOfItems']),
-      itemsPerPage: _positiveInt(metadata['itemsPerPage']),
+      currentPage: _integer(metadata['currentPage']),
+      totalItems: _integer(metadata['numberOfItems'], minimum: 0),
+      itemsPerPage: _integer(metadata['itemsPerPage']),
       links: isPublication ? const [] : links,
       navigation: _links(decoded['navigation'], uri),
       publications: isPublication
@@ -45,7 +45,7 @@ class OpdsJsonParser {
     );
   }
 
-  static int? _positiveInt(Object? value) => value is int && value > 0 ? value : null;
+  static int? _integer(Object? value, {int minimum = 1}) => value is int && value >= minimum ? value : null;
 
   static OpdsGroup _group(Map<String, dynamic> json, Uri uri) => OpdsGroup(
     title: _text(_object(json['metadata'])['title']) ?? 'Untitled group',
@@ -74,7 +74,7 @@ class OpdsJsonParser {
       isbn: opdsIsbn(identifier),
       published: _text(metadata['published']),
       subjects: _names(metadata['subject']).toSet().toList(),
-      numberOfPages: _positiveInt(metadata['numberOfPages']),
+      numberOfPages: _integer(metadata['numberOfPages']),
       links: links,
       images: _links(json['images'], uri),
     );

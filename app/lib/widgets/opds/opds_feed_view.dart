@@ -56,7 +56,8 @@ class OpdsFeedView extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final entries = OpdsPageEntries(feed, pageFilter, pageOrder);
-    final placeholder = contentOverride ?? (entries.isEmpty ? _emptyState() : null);
+    final pagination = _pagination();
+    final placeholder = contentOverride ?? (entries.isEmpty ? _emptyState(pagination) : null);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -103,11 +104,11 @@ class OpdsFeedView extends StatelessWidget {
                         ),
                         ..._entries(group.navigation, group.publications, grid),
                       ],
-                      if (feed.previousLink != null || feed.nextLink != null)
+                      if (pagination != null)
                         SliverToBoxAdapter(
                           child: Padding(
                             padding: const EdgeInsets.only(top: Spacing.md),
-                            child: _pagination(),
+                            child: pagination,
                           ),
                         ),
                       const SliverToBoxAdapter(child: SizedBox(height: Spacing.md)),
@@ -120,26 +121,32 @@ class OpdsFeedView extends StatelessWidget {
     );
   }
 
-  Widget _emptyState() {
+  Widget _emptyState(Widget? pagination) {
     final local = pageFilter.trim();
     final term = local.isEmpty ? query.trim() : local;
-    final scope = local.isEmpty ? 'in this catalog' : 'on this page';
-    final sectionsOnly = local.isNotEmpty && !feed.hasBooks;
+    // A zero total rules out other matches. A missing total tells us nothing
+    // about the linked pages, even when the current one is empty.
+    final controls = feed.totalItems == 0 ? null : pagination;
+    final sectionsOnly = local.isNotEmpty && !feed.hasBooks && (feed.navigation.isNotEmpty || feed.groups.isNotEmpty);
+    final scope = local.isEmpty && controls == null ? 'in this catalog' : 'on this page';
+    final noun = sectionsOnly ? 'sections' : 'books';
 
     return EmptyState(
       icon: Icons.search_off,
-      title: sectionsOnly ? 'No sections found' : 'No books found',
-      subtitle: term.isEmpty
-          ? 'This page has no books or sections.'
-          : sectionsOnly
-          ? 'No sections on this page match “$term”.'
-          : 'No books $scope match “$term”.',
+      title: 'No $noun found',
+      subtitle: term.isEmpty ? 'This page has no books or sections.' : 'No $noun $scope match “$term”.',
+      action: controls,
     );
   }
 
-  Widget _pagination() {
+  Widget? _pagination() {
     final previous = feed.previousLink;
     final next = feed.nextLink;
+
+    if (previous == null && next == null) {
+      return null;
+    }
+
     // Cursor links can be opaque. Only carry a position from a known page.
     final position = feed.currentPage ?? page;
     final current = position != null && position > 0 ? position : (previous == null ? 1 : null);

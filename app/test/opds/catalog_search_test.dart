@@ -202,8 +202,8 @@ void main() {
     await tester.pump();
     expect(find.text('No books found'), findsOneWidget);
     expect(find.text('No books on this page match “missing”.'), findsOneWidget);
-    expect(find.byTooltip('Previous page'), findsNothing);
-    expect(find.byTooltip('Next page'), findsNothing);
+    expect(find.byTooltip('Previous page'), findsOneWidget);
+    expect(find.byTooltip('Next page'), findsOneWidget);
     await tester.tap(find.byTooltip('Clear search'));
     await tester.pumpAndSettle();
     expect(zebraFirst(), isTrue);
@@ -422,6 +422,8 @@ void main() {
     expect(find.text('Second book'), findsNothing);
   });
 
+  testWidgets('a local search keeps its query when paging past an empty feed', _pageThroughEmptyFeed);
+
   testWidgets('Unglue debounces live catalog searches and centers empty results without paging', (tester) async {
     final harness = await CatalogPageHarness.mount(
       tester,
@@ -430,7 +432,7 @@ void main() {
           <title>Books</title>
           <link rel="previous" href="?page=1"/>
           <link rel="next" href="?page=3"/>
-          ${uri.path.endsWith('/s.missing/') ? '' : '''
+          ${uri.path.endsWith('/s.missing/') ? '<totalResults xmlns="http://a9.com/-/spec/opensearch/1.1/">0</totalResults>' : '''
             <entry>
               <title>${uri.path.contains('s.math') ? 'Algebra' : 'Warbreaker'}</title>
               <link rel="http://opds-spec.org/acquisition" href="book.epub" type="application/epub+zip"/>
@@ -600,7 +602,7 @@ void main() {
 
         return feedResponse(
           pageTwo ? 'Search page two' : 'Search results',
-          publications: [catalogBook()],
+          publications: pageTwo ? [] : [catalogBook()],
           links: [
             {'rel': pageTwo ? 'previous' : 'next', 'href': (pageTwo ? searchUri : pageTwoUri).toString()},
           ],
@@ -628,6 +630,7 @@ void main() {
     await tester.tap(find.byTooltip('Next page'));
     await settleNetwork(tester);
     expect(find.text('Search page two'), findsOneWidget);
+    expect(find.text('No books on this page match “$query”.'), findsOneWidget);
     expect(harness.router.routeInformationProvider.value.uri.queryParameters['q'], query);
     await tester.tap(find.byTooltip('Previous page'));
     await settleNetwork(tester);
@@ -651,4 +654,48 @@ void main() {
     expect(harness.requests.last.queryParameters, {'query': query});
     expect(tester.takeException(), isNull);
   });
+}
+
+Future<void> _pageThroughEmptyFeed(WidgetTester tester) async {
+  final harness = await CatalogPageHarness.mount(
+    tester,
+    (uri) => feedResponse(
+      'Books',
+      publications: switch (uri.path) {
+        '/feed' => [catalogBook()],
+        '/empty' => [],
+        _ => [
+          {
+            ...catalogBook(),
+            'metadata': {'title': 'Zebra', 'identifier': 'two'},
+          },
+        ],
+      },
+      links: [
+        if (uri.path != '/feed') {'rel': 'previous', 'href': uri.path == '/last' ? '/empty' : '/feed'},
+        if (uri.path != '/last') {'rel': 'next', 'href': uri.path == '/feed' ? '/empty' : '/last'},
+      ],
+    ),
+  );
+  tester.view.physicalSize = const Size(375, 667);
+  final field = find.byType(TextField);
+  await tester.enterText(field, 'zebra');
+  await tester.pump(SearchField.debounce);
+
+  Future<void> turn(String direction) async {
+    await tester.tap(find.byTooltip('$direction page'));
+    await settleNetwork(tester);
+    expect(tester.widget<TextField>(field).controller!.text, 'zebra');
+  }
+
+  final noMatches = find.text('No books on this page match “zebra”.');
+  expect(noMatches, findsOneWidget);
+  await turn('Next');
+  expect(noMatches, findsOneWidget);
+  await turn('Next');
+  expect(find.text('Zebra'), findsOneWidget);
+  await turn('Previous');
+  await turn('Previous');
+  expect(harness.requests.map((uri) => uri.path), ['/feed', '/empty', '/last', '/empty', '/feed']);
+  expect(noMatches, findsOneWidget);
 }

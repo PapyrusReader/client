@@ -280,7 +280,7 @@ class OpdsFeed {
     required this.title,
     int? currentPage,
     int? startIndex,
-    int? totalItems,
+    this.totalItems,
     int? itemsPerPage,
     List<OpdsLink> links = const [],
     List<OpdsLink> navigation = const [],
@@ -298,6 +298,7 @@ class OpdsFeed {
   final Uri uri;
   final String title;
   final int? currentPage;
+  final int? totalItems;
   final int? pageCount;
   final List<OpdsLink> links;
   final List<OpdsLink> navigation;
