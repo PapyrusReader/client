@@ -10,9 +10,11 @@ import 'package:papyrus/media/media_upload_queue.dart';
 import 'package:papyrus/media/media_storage_scope.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/pages/book_details_page.dart';
+import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/services/book_download_service.dart';
 import 'package:papyrus/services/book_import_service_stub.dart'
     if (dart.library.js_interop) 'package:papyrus/services/book_import_service.dart';
+import 'package:papyrus/utils/bulk_book_actions.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -69,13 +71,28 @@ void main() {
     );
 
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.more_vert));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete'));
-    await tester.pumpAndSettle();
-    expect(find.text('Delete book?'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
-    await tester.pumpAndSettle();
+
+    Future<void> confirmDelete() async {
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete book?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+    }
+
+    dataStore.beforeBookDelete = (_) async => throw StateError('Write failed');
+    await confirmDelete();
+    expect(find.text('Could not delete this book. Please try again.'), findsOneWidget);
+    expect(find.text('Library books'), findsNothing);
+    expect(importService.deletedBookIds, isEmpty);
+    expect(importService.deletedPendingCovers, isEmpty);
+    expect(importService.deletedCachedCovers, isEmpty);
+    expect(mediaUploadQueue.pendingTasks.single.bookId, book.id);
+    expect(await repository.getById(book.id), isNotNull);
+    dataStore.beforeBookDelete = null;
+    await confirmDelete();
     expect(importService.deletedBookIds, [book.id]);
     expect(importService.deletedPendingCovers, ['official--user-1:${book.id}']);
     expect(importService.deletedGuestCovers, isEmpty);
@@ -83,6 +100,72 @@ void main() {
     expect(mediaUploadQueue.pendingTasks, isEmpty);
     expect(await repository.getById(book.id), isNull);
     expect(find.text('Library books'), findsOneWidget);
+  });
+
+  testWidgets('bulk deletion keeps failed books, their uploads and their selection for retry', (tester) async {
+    final store = DataStore();
+    final queue = MediaUploadQueue(await SharedPreferences.getInstance());
+    await queue.activateScope(MediaStorageScope(profileKey: 'official', userId: 'user-1'));
+    final files = _RecordingBookImportService();
+    final library = LibraryProvider()..enterSelectionMode();
+    addTearDown(library.dispose);
+
+    for (final id in ['failed', 'deleted']) {
+      final book = Book(id: id, title: id, author: 'Author', addedAt: DateTime.utc(2026), coverMediaId: 'cover-$id');
+      await store.addBookAndWait(book);
+      await queue.enqueueBookFile(book: book, filename: '$id.epub', contentType: 'application/epub+zip');
+      library.toggleBookSelection(id);
+    }
+
+    store.beforeBookDelete = (book) async {
+      if (book.id == 'failed') {
+        throw StateError('Write failed');
+      }
+    };
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<DataStore>.value(value: store),
+          ChangeNotifierProvider<MediaUploadQueue>.value(value: queue),
+          Provider<BookImportService>.value(value: files),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => handleBulkDelete(context, library),
+                child: const Text('Delete selection'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Delete selection'));
+    await tester.pumpAndSettle();
+    final originalScope = queue.activeScope;
+    await queue.activateScope(MediaStorageScope(profileKey: 'official', userId: 'user-2'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(store.books, hasLength(2));
+    expect(files.deletedBookIds, isEmpty);
+    await queue.activateScope(originalScope);
+
+    await tester.tap(find.text('Delete selection'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not delete 1 of 2 books. Please try again.'), findsOneWidget);
+    expect(library.selectedBookIds, {'failed'});
+    expect(store.getBook('failed'), isNotNull);
+    expect(store.getBook('deleted'), isNull);
+    expect(queue.pendingTasks.single.bookId, 'failed');
+    expect(files.deletedBookIds, ['deleted']);
+    expect(files.deletedPendingCovers, ['official--user-1:deleted']);
+    expect(files.deletedCachedCovers, ['official--user-1:cover-deleted']);
+    expect(files.deletedGuestCovers, isEmpty);
   });
 
   testWidgets('guest deletion removes only the permanent guest cover', (tester) async {

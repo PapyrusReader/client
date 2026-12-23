@@ -1,13 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
-import 'package:papyrus/media/media_upload_queue.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/providers/library_provider.dart';
-import 'package:papyrus/services/book_delete_cleanup_service.dart';
-import 'package:papyrus/services/book_import_service_stub.dart'
-    if (dart.library.js_interop) 'package:papyrus/services/book_import_service.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/utils/book_actions.dart';
 import 'package:papyrus/widgets/library/bulk_action_bar.dart';
 import 'package:papyrus/widgets/library/bulk_status_sheet.dart';
 import 'package:papyrus/widgets/shelves/move_to_shelf_sheet.dart';
@@ -89,13 +86,6 @@ Future<void> bulkToggleFavorite(LibraryProvider libraryProvider, DataStore dataS
   await Future.wait(writes);
 }
 
-/// Delete all selected books.
-void bulkDelete(DataStore dataStore, Set<String> bookIds) {
-  for (final bookId in bookIds) {
-    dataStore.deleteBook(bookId);
-  }
-}
-
 /// Show the move-to-shelf sheet for selected books.
 void handleBulkAddToShelf(BuildContext context, LibraryProvider libraryProvider) {
   final dataStore = context.read<DataStore>();
@@ -160,11 +150,12 @@ Future<void> handleBulkToggleFavorite(BuildContext context, LibraryProvider libr
 }
 
 /// Show a confirmation dialog and delete all selected books.
-void handleBulkDelete(BuildContext context, LibraryProvider libraryProvider) {
-  final dataStore = context.read<DataStore>();
-  final count = libraryProvider.selectedCount;
+Future<void> handleBulkDelete(BuildContext context, LibraryProvider libraryProvider) async {
+  final deleteScope = captureBookDeleteScope(context);
+  final selectedBookIds = libraryProvider.selectedBookIds;
+  final count = selectedBookIds.length;
 
-  showDialog(
+  final confirmed = await showDialog<bool>(
     animationStyle: AppMotion.animationStyle(context),
     context: context,
     builder: (context) => AlertDialog(
@@ -174,38 +165,31 @@ void handleBulkDelete(BuildContext context, LibraryProvider libraryProvider) {
         'This action cannot be undone.',
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
         FilledButton(
-          onPressed: () async {
-            final selectedBookIds = libraryProvider.selectedBookIds.toSet();
-            final mediaUploadQueue = context.read<MediaUploadQueue>();
-            final importService = context.read<BookImportService>();
-            final mediaScope = mediaUploadQueue.activeScope;
-            Navigator.pop(context);
-
-            for (final bookId in selectedBookIds) {
-              final book = dataStore.getBook(bookId);
-
-              await deleteBookWithMediaCleanup(
-                dataStore: dataStore,
-                mediaUploadQueue: mediaUploadQueue,
-                bookId: bookId,
-                coverMediaId: book?.coverMediaId,
-                deleteBookFile: importService.deleteBookFile,
-                deleteCoverFile: mediaScope == null
-                    ? null
-                    : (mediaId) => importService.deleteCoverFile(mediaScope, mediaId),
-              );
-            }
-
-            libraryProvider.exitSelectionMode();
-          },
+          onPressed: () => Navigator.pop(context, true),
           style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
           child: const Text('Delete'),
         ),
       ],
     ),
   );
+
+  if (confirmed != true || !context.mounted) {
+    return;
+  }
+
+  final deleted = await deleteLibraryBooks(context, deleteScope, selectedBookIds);
+
+  if (!context.mounted || deleted.isEmpty) {
+    return;
+  }
+
+  if (deleted.containsAll(libraryProvider.selectedBookIds)) {
+    libraryProvider.exitSelectionMode();
+  } else {
+    libraryProvider.deselectBooks(deleted);
+  }
 }
 
 Widget buildBookSelectionBar(

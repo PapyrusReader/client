@@ -8,7 +8,6 @@ import 'package:go_router/go_router.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
 import 'package:papyrus/media/media_cache_service.dart';
-import 'package:papyrus/media/media_upload_queue.dart';
 import 'package:papyrus/models/annotation.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/bookmark.dart';
@@ -18,11 +17,11 @@ import 'package:papyrus/providers/book_details_provider.dart';
 import 'package:papyrus/providers/book_storage_status_controller.dart';
 import 'package:papyrus/reader/reader_book_adapter.dart';
 import 'package:papyrus/reader/reader_navigation.dart';
-import 'package:papyrus/services/book_delete_cleanup_service.dart';
 import 'package:papyrus/services/book_download_service.dart';
 import 'package:papyrus/services/book_import_service_stub.dart'
     if (dart.library.js_interop) 'package:papyrus/services/book_import_service.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/utils/book_actions.dart';
 import 'package:papyrus/widgets/book/book_annotations.dart';
 import 'package:papyrus/widgets/book/book_bookmarks.dart';
 import 'package:papyrus/widgets/book/book_details.dart';
@@ -846,6 +845,8 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
       return;
     }
 
+    final deleteScope = captureBookDeleteScope(context);
+
     final confirmed = await showDialog<bool>(
       animationStyle: AppMotion.animationStyle(context),
       context: context,
@@ -870,29 +871,13 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
       return;
     }
 
-    final dataStore = context.read<DataStore>();
-    final mediaUploadQueue = context.read<MediaUploadQueue>();
-    final importService = context.read<BookImportService>();
-    final mediaScope = mediaUploadQueue.activeScope;
-    final messenger = ScaffoldMessenger.of(context);
+    final deleted = await deleteLibraryBooks(context, deleteScope, {book.id});
 
-    await deleteBookWithMediaCleanup(
-      dataStore: dataStore,
-      mediaUploadQueue: mediaUploadQueue,
-      bookId: book.id,
-      coverMediaId: book.coverMediaId,
-      deleteBookFile: importService.deleteBookFile,
-      deletePendingCover: mediaScope == null
-          ? null
-          : (bookId) => importService.deletePendingCoverFile(mediaScope, bookId),
-      deleteGuestCover: mediaScope == null ? importService.deleteGuestCoverFile : null,
-      deleteCoverFile: mediaScope == null ? null : (mediaId) => importService.deleteCoverFile(mediaScope, mediaId),
-    );
-
-    if (!mounted) {
+    if (!mounted || deleted.isEmpty) {
       return;
     }
 
+    final messenger = ScaffoldMessenger.of(context);
     context.go('/library/books');
 
     messenger.showSnackBar(
