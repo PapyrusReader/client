@@ -6,6 +6,7 @@ Uint8List syntheticEpub({
   bool malicious = false,
   bool longChapter = false,
   bool singleSpine = false,
+  String? spineItems,
   String? firstChapterBody,
   String? pageList,
   String? secondChapterBody,
@@ -52,6 +53,13 @@ Uint8List syntheticEpub({
   final layoutMeta = fixedLayout
       ? '<meta name="rendition:layout" content="pre-paginated"/>'
       : '';
+  final spine =
+      spineItems ??
+      [
+        '<itemref idref="chapter1"/>',
+        if (!singleSpine) '<itemref idref="chapter2"/>',
+        if (!singleSpine) '<itemref idref="chapter3"/>',
+      ].join();
 
   return _zip({
     'mimetype': utf8.encode('application/epub+zip'),
@@ -83,8 +91,7 @@ Uint8List syntheticEpub({
   <item id="image" href="images/pixel.png" media-type="image/png"/>
  </manifest>
  <spine toc="ncx">
-  <itemref idref="chapter1"/>
-  ${singleSpine ? '' : '<itemref idref="chapter2"/><itemref idref="chapter3"/>'}
+  $spine
  </spine>
 </package>'''),
     if (pageList != null)

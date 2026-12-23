@@ -6,6 +6,11 @@ import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/opds/opds_resource_cache.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/book/cover_loading_placeholder.dart';
+import 'package:papyrus/widgets/library/book_cover_stack.dart';
+import 'package:papyrus/widgets/library/collection_book_row.dart';
+import 'package:papyrus/widgets/library/collection_grid.dart';
+import 'package:papyrus/widgets/library/collection_grid_card.dart';
+import 'package:papyrus/widgets/library/collection_grid_card_body.dart';
 
 class OpdsPublicationTile extends StatelessWidget {
   const OpdsPublicationTile({
@@ -15,7 +20,7 @@ class OpdsPublicationTile extends StatelessWidget {
     required this.onOpen,
     required this.httpClient,
     this.credentials,
-    this.isGridView = false,
+    this.grid,
     this.inLibrary = false,
   });
 
@@ -24,12 +29,12 @@ class OpdsPublicationTile extends StatelessWidget {
   final VoidCallback onOpen;
   final OpdsHttpClient httpClient;
   final OpdsCredentials? credentials;
-  final bool isGridView;
+  final CollectionGridCardMetrics? grid;
   final bool inLibrary;
 
   Widget _cover({double width = double.infinity, double height = double.infinity}) => OpdsCover(
     catalog: catalog,
-    uri: publication.images.isEmpty ? null : publication.images.first.uri,
+    uri: publication.thumbnail?.uri,
     credentials: credentials,
     httpClient: httpClient,
     width: width,
@@ -39,66 +44,57 @@ class OpdsPublicationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final acquisition = publication.links.where((link) => link.isAcquisition);
+    final formats = publication.formats;
+    final available = [
+      ...formats,
+      if (formats.isEmpty && publication.acquisitions.any((link) => link.isSample)) 'Sample',
+    ].join(', ');
+    final author = publication.authors.join(', ');
 
-    final formats = acquisition
-        .map((link) => link.supportedExtension?.toUpperCase())
-        .whereType<String>()
-        .toSet()
-        .join(' · ');
-
-    final edition = acquisition.isEmpty ? null : acquisition.first.title;
-    final formatCaption = edition ?? (formats.isEmpty ? 'View details' : formats);
-    final caption = inLibrary ? 'In library · $formatCaption' : formatCaption;
-
-    final info = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(publication.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
-        const SizedBox(height: Spacing.xs),
-        Text(
-          publication.authors.isEmpty ? 'Unknown author' : publication.authors.join(', '),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-        ),
-        const SizedBox(height: Spacing.xs),
-        Text(
-          caption,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.primary),
-        ),
-      ],
-    );
-
-    return Material(
-      color: theme.colorScheme.surface,
-      borderRadius: BorderRadius.circular(AppRadius.md),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onOpen,
-        child: isGridView
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  AspectRatio(aspectRatio: 2 / 3, child: _cover()),
-                  Padding(padding: const EdgeInsets.all(Spacing.sm), child: info),
-                ],
-              )
-            : Padding(
-                padding: const EdgeInsets.all(Spacing.md),
-                child: Row(
-                  children: [
-                    ClipRRect(borderRadius: BorderRadius.circular(AppRadius.sm), child: _cover(width: 60, height: 90)),
-                    const SizedBox(width: Spacing.md),
-                    Expanded(child: info),
-                    const SizedBox(width: Spacing.sm),
-                    const Icon(Icons.chevron_right, size: IconSizes.small),
-                  ],
-                ),
+    if (grid case final metrics?) {
+      final badge = metrics.compact && formats.length > 1 ? '${formats.first} +${formats.length - 1}' : available;
+      return CollectionGridCard(
+        child: InkWell(
+          onTap: onOpen,
+          child: Builder(
+            builder: (context) => CollectionGridCardBody(
+              preview: BookCoverStack(
+                cover: _cover(),
+                formatLabel: badge.isEmpty ? null : badge,
               ),
-      ),
+              title: publication.title,
+              titleFocused: Focus.of(context).hasFocus,
+              subtitle: author,
+              compact: metrics.compact,
+              metadataHeight: metrics.metadataHeight,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final caption = switch ((inLibrary, available)) {
+      (false, _) => available,
+      (true, '') => 'In library',
+      _ => 'In library ($available)',
+    };
+
+    return CollectionBookRow(
+      title: publication.title,
+      author: author,
+      cover: _cover(width: ComponentSizes.bookCoverWidthList, height: ComponentSizes.bookCoverHeightList),
+      onTap: onOpen,
+      details: [
+        if (caption.isNotEmpty) ...[
+          const SizedBox(height: Spacing.xs),
+          Text(
+            caption,
+            style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ],
     );
   }
 }

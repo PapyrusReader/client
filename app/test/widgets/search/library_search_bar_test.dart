@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/widgets/search/library_search_bar.dart';
 
 void main() {
@@ -40,12 +41,28 @@ void main() {
       expect(find.byIcon(Icons.tune_rounded), findsOneWidget);
     });
 
-    testWidgets('calls onQueryChanged when text is entered', (tester) async {
+    testWidgets('waits for typing to pause before updating the book list', (tester) async {
       String? lastQuery;
       await tester.pumpWidget(buildSearchBar(onQueryChanged: (q) => lastQuery = q));
       await tester.enterText(find.byType(TextField), 'tolkien');
       await tester.pump();
+      expect(lastQuery, isNull);
+      await tester.pump(SearchField.debounce);
       expect(lastQuery, 'tolkien');
+    });
+
+    testWidgets('resumes a pending search when returning from another page', (tester) async {
+      final queries = <String>[];
+      await tester.pumpWidget(buildSearchBar(onQueryChanged: queries.add));
+      final field = find.byType(TextField);
+      await tester.enterText(field, 'fly');
+      final navigator = Navigator.of(tester.element(field));
+      navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold()));
+      await tester.pumpAndSettle();
+      expect(queries, isEmpty);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(queries, ['fly']);
     });
 
     testWidgets('calls onFilterTap when filter button is tapped', (tester) async {

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/models/book.dart';
+import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/reader/reader_book_adapter.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
@@ -38,7 +39,9 @@ class BookProgressBar extends StatelessWidget {
                 child: AppLinearProgressIndicator(
                   value: progress,
                   backgroundColor: colorScheme.surfaceContainerHighest,
-                  color: colorScheme.primary,
+                  color: book.readingStatus == LibraryReadingStatus.completed
+                      ? colorScheme.tertiary
+                      : colorScheme.primary,
                   minHeight: barHeight,
                 ),
               ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/themes/app_theme.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/widgets/library/online_books_header.dart';
 import 'package:papyrus/widgets/library/selection_header.dart';
 import 'package:papyrus/widgets/search/library_search_bar.dart';
@@ -132,7 +133,7 @@ void main() {
     expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
   });
 
-  testWidgets('typing does not search and enables search for non-empty input', (tester) async {
+  testWidgets('typing searches after a pause and clearing restores the empty query immediately', (tester) async {
     final controller = TextEditingController();
     addTearDown(controller.dispose);
     final submitted = <String>[];
@@ -142,8 +143,15 @@ void main() {
     await tester.pump();
     expect(submitted, isEmpty);
     expect(searchButton(tester).onPressed, isNotNull);
-    await tester.enterText(find.byType(TextField), '   ');
+    await tester.pump(SearchField.debounce);
+    expect(submitted, ['Dune']);
+    await tester.enterText(find.byType(TextField), 'Dune Messiah');
+    await tester.tap(find.byTooltip('Clear search'));
     await tester.pump();
+    expect(submitted, ['Dune', '']);
+    expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
+    await tester.pump(SearchField.debounce);
+    expect(submitted, ['Dune', '']);
     expect(searchButton(tester).onPressed, isNull);
   });
 
@@ -154,6 +162,7 @@ void main() {
     await tester.pumpWidget(buildHeader(controller: controller, onBack: () {}, onSearch: submitted.add));
     await tester.enterText(find.byType(TextField), '  The Left Hand of Darkness  ');
     await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump(SearchField.debounce);
     expect(submitted, ['The Left Hand of Darkness']);
   });
 

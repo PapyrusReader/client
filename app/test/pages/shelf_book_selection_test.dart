@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:go_router/go_router.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
@@ -208,6 +209,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, 'Second');
+      await tester.pump(SearchField.debounce);
       await tester.pumpAndSettle();
       expect(find.text('Add 1 book'), findsOneWidget);
       await tester.tap(find.byTooltip('Select all'));
@@ -316,6 +318,7 @@ void main() {
         final searchRect = tester.getRect(find.byType(TextField));
         final filterRect = tester.getRect(find.byType(LibraryFilterChips));
         await tester.enterText(find.byType(TextField), 'First');
+        await tester.pump(SearchField.debounce);
         await tester.pumpAndSettle();
         final searchState = tester.state(find.byType(TextField));
         expect(find.byTooltip('Select all').hitTestable(), findsNothing);
@@ -351,6 +354,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(selection.selectedBookIds, {'one'});
         await tester.enterText(find.byType(TextField), 'Second');
+        await tester.pump(SearchField.debounce);
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Select all'));
         await tester.pumpAndSettle();

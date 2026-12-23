@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/media/media_cache_service.dart';
+import 'package:papyrus/media/media_storage_scope.dart';
 import 'package:papyrus/media/media_upload_queue.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/providers/auth_provider.dart';
@@ -30,6 +32,7 @@ void showBookContextMenu({
   VoidCallback? onRemoveFromShelf,
 }) {
   final libraryProvider = context.read<LibraryProvider>();
+  final deleteScope = captureBookDeleteScope(context);
   final isFavorite = libraryProvider.isBookFavorite(book.id, book.isFavorite);
 
   BookContextMenu.show(
@@ -66,23 +69,89 @@ void showBookContextMenu({
     onDownload: () {
       unawaited(_downloadBookFile(context, book));
     },
-    onDelete: () {
-      final mediaUploadQueue = context.read<MediaUploadQueue>();
-      final importService = context.read<BookImportService>();
-      final mediaScope = mediaUploadQueue.activeScope;
-
-      unawaited(
-        deleteBookWithMediaCleanup(
-          dataStore: context.read<DataStore>(),
-          mediaUploadQueue: mediaUploadQueue,
-          bookId: book.id,
-          coverMediaId: book.coverMediaId,
-          deleteBookFile: importService.deleteBookFile,
-          deleteCoverFile: mediaScope == null ? null : (mediaId) => importService.deleteCoverFile(mediaScope, mediaId),
-        ),
-      );
+    onDelete: () async {
+      if (context.mounted) {
+        await deleteLibraryBooks(context, deleteScope, {book.id});
+      }
     },
   );
+}
+
+typedef BookDeleteScope = ({BookRepository repository, MediaStorageScope? mediaScope});
+
+BookDeleteScope? captureBookDeleteScope(BuildContext context) {
+  final store = context.read<DataStore?>();
+  final queue = context.read<MediaUploadQueue?>();
+
+  if (store == null || queue == null) {
+    return null;
+  }
+
+  try {
+    return (repository: store.requireBookRepository(), mediaScope: queue.activeScope);
+  } on StateError {
+    // The library may be closing while the menu opens.
+    return null;
+  }
+}
+
+Future<Set<String>> deleteLibraryBooks(BuildContext context, BookDeleteScope? deleteScope, Set<String> bookIds) async {
+  if (deleteScope == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      snackBarAnimationStyle: AppMotion.animationStyle(context),
+      const SnackBar(content: Text('Your library is unavailable. Please try again.')),
+    );
+
+    return {};
+  }
+
+  final dataStore = context.read<DataStore>();
+  final queue = context.read<MediaUploadQueue>();
+  final importService = context.read<BookImportService>();
+  final scope = deleteScope.mediaScope;
+  final deleted = <String>{};
+
+  bool isCurrent() => dataStore.isBookRepositoryCurrent(deleteScope.repository) && queue.activeScope == scope;
+
+  for (final bookId in bookIds) {
+    if (!isCurrent()) {
+      return {};
+    }
+
+    try {
+      await deleteBookWithMediaCleanup(
+        dataStore: dataStore,
+        mediaUploadQueue: queue,
+        bookId: bookId,
+        coverMediaId: dataStore.getBook(bookId)?.coverMediaId,
+        deleteBookFile: importService.deleteBookFile,
+        deletePendingCover: scope == null ? null : (id) => importService.deletePendingCoverFile(scope, id),
+        deleteGuestCover: scope == null ? importService.deleteGuestCoverFile : null,
+        deleteCoverFile: scope == null ? null : (id) => importService.deleteCoverFile(scope, id),
+      );
+
+      deleted.add(bookId);
+    } catch (_) {
+      // Continue deleting the other books and report failures together.
+    }
+  }
+
+  if (!isCurrent()) {
+    return {};
+  }
+
+  final failed = bookIds.length - deleted.length;
+
+  if (failed > 0 && context.mounted) {
+    final description = bookIds.length == 1 ? 'this book' : '$failed of ${bookIds.length} books';
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      snackBarAnimationStyle: AppMotion.animationStyle(context),
+      SnackBar(content: Text('Could not delete $description. Please try again.')),
+    );
+  }
+
+  return deleted;
 }
 
 Future<void> toggleBookFavorite(BuildContext context, String bookId, bool currentFavorite) async {

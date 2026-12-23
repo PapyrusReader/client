@@ -6,6 +6,7 @@ import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/themes/card_overlay_colors.dart';
 import 'package:papyrus/utils/book_actions.dart';
+import 'package:papyrus/widgets/library/book_cover_stack.dart';
 import 'package:papyrus/widgets/library/collection_cover_preview.dart';
 import 'package:papyrus/widgets/library/acquisition_status_text.dart';
 import 'package:papyrus/widgets/library/collection_grid_layout.dart';
@@ -32,7 +33,7 @@ class BookCard extends StatefulWidget {
   final AcquisitionJob? acquisitionJob;
   final BookDeviceStatus? deviceStatus;
   final bool compact;
-  final double? detailLineHeight;
+  final double? metadataHeight;
 
   const BookCard({
     super.key,
@@ -49,7 +50,7 @@ class BookCard extends StatefulWidget {
     this.acquisitionJob,
     this.deviceStatus,
     this.compact = false,
-    this.detailLineHeight,
+    this.metadataHeight,
   });
 
   @override
@@ -109,22 +110,24 @@ class _BookCardState extends State<BookCard> {
               subtitle: widget.book.author,
               compact: widget.compact,
               titleFocused: _titleFocused,
-              detailLabel: job == null && widget.book.readingStatus == LibraryReadingStatus.completed
-                  ? widget.book.readingStatus.label
-                  : transferDetails,
-              detailLineHeight: widget.detailLineHeight,
+              detailLabel: transferDetails,
+              metadataHeight: widget.metadataHeight,
               progress: progress == null
                   ? null
                   : AppLinearProgressIndicator(
                       value: progress,
                       backgroundColor: colorScheme.surfaceContainerHighest,
-                      color: job?.requiresAttention == true ? colorScheme.error : colorScheme.primary,
+                      color: switch (job) {
+                        final job? when job.requiresAttention => colorScheme.error,
+                        null when widget.book.readingStatus == LibraryReadingStatus.completed => colorScheme.tertiary,
+                        _ => colorScheme.primary,
+                      },
                       minHeight: collectionGridProgressHeight,
                     ),
-              preview: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ExcludeSemantics(child: _buildCover()),
+              preview: BookCoverStack(
+                cover: _buildCover(),
+                formatLabel: widget.acquisitionJob == null ? widget.book.formatLabel : null,
+                overlays: [
                   // Selection tint overlay
                   if (inSelection && widget.isSelected) Container(color: colorScheme.primary.withValues(alpha: 0.15)),
                   if (!inSelection && widget.acquisitionJob == null)
@@ -194,37 +197,6 @@ class _BookCardState extends State<BookCard> {
                             ],
                           ],
                         ),
-                      ),
-                    ),
-                  // Format badge
-                  if (widget.acquisitionJob == null)
-                    Positioned(
-                      bottom: Spacing.xs,
-                      left: Spacing.xs,
-                      child: Container(
-                        padding: widget.compact
-                            ? const EdgeInsets.all(5)
-                            : const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
-                          borderRadius: BorderRadius.circular(AppRadius.sm),
-                        ),
-                        child: widget.compact
-                            ? Tooltip(
-                                message: widget.book.formatLabel,
-                                child: Icon(
-                                  widget.book.isPhysical ? Icons.menu_book_outlined : Icons.description_outlined,
-                                  size: 14,
-                                  color: colorScheme.onSurfaceVariant,
-                                ),
-                              )
-                            : Text(
-                                widget.book.formatLabel,
-                                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                  color: colorScheme.onSurfaceVariant,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
                       ),
                     ),
                   if (widget.acquisitionJob case final job?)

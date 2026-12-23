@@ -1,11 +1,9 @@
 import 'package:xml/xml.dart';
 
 import 'opds_models.dart';
-import 'opds_xml_parser.dart' show xmlBase;
+import 'opds_xml_parser.dart' show openSearchNamespace, xmlBase;
 
 class OpdsSearch {
-  static const _openSearchNamespace = 'http://a9.com/-/spec/opensearch/1.1/';
-
   static String expand(String template, String query) {
     final decoded = template
         .replaceAll(RegExp('%7b', caseSensitive: false), '{')
@@ -110,14 +108,14 @@ class OpdsSearch {
       throw const FormatException('The OpenSearch description is malformed.');
     }
 
-    if (root.name.local != 'OpenSearchDescription' || root.name.namespaceUri != _openSearchNamespace) {
+    if (root.name.local != 'OpenSearchDescription' || root.name.namespaceUri != openSearchNamespace) {
       throw const FormatException('The response is not an OpenSearch description.');
     }
 
     final base = xmlBase(root, uri);
 
     for (final element in root.childElements) {
-      if (element.name.local != 'Url' || element.name.namespaceUri != _openSearchNamespace) {
+      if (element.name.local != 'Url' || element.name.namespaceUri != openSearchNamespace) {
         continue;
       }
 

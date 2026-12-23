@@ -34,7 +34,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     store = DataStore();
     await store.waitUntilLoaded();
-    store.replaceBooksFromSync([book]);
+    await store.addBookAndWait(book);
     library = OpdsLibrary(prefs, dataStore: store)..setScope('guest');
     await library.record(library.capture(catalog, publication, epub)!, book.id);
     library.dispose();
@@ -74,8 +74,9 @@ void main() {
             ),
           ),
           GoRoute(
-            path: '/library/details/:id',
-            builder: (_, state) => Scaffold(body: Text('Local ${state.pathParameters['id']}')),
+            name: 'BOOK_READER',
+            path: '/library/read/:bookId',
+            builder: (_, state) => Scaffold(body: Text('Local ${state.pathParameters['bookId']}')),
           ),
         ],
       );
@@ -97,37 +98,39 @@ void main() {
       expect(find.text('In library'), findsNothing);
       expect(find.text('Open book'), findsOneWidget);
       expect(find.text('Add to library'), findsNothing);
-      await tester.tap(find.text('Download options'));
+      await tester.tap(find.byTooltip('Choose format'));
       await tester.pumpAndSettle();
-      final sheetOpen = find.descendant(of: find.byType(BottomSheet), matching: find.text('Open book'));
-      expect(sheetOpen, findsOneWidget);
-      final formatRect = tester.getRect(find.text('EPUB'));
-      final detailRect = tester.getRect(find.text(epub.title!));
-      final openRect = tester.getRect(find.ancestor(of: sheetOpen, matching: find.byType(FilledButton)));
-
-      if (scale == 1) {
-        expect(openRect.center.dy, closeTo((formatRect.top + detailRect.bottom) / 2, 0.1));
-        expect(openRect.left, greaterThan(detailRect.right));
-      } else {
-        expect(openRect.top, greaterThan(detailRect.bottom));
-      }
-
-      expect(find.text('Download PDF'), findsOneWidget);
-      expect(find.text('Download EPUB'), findsNothing);
-      await tester.tap(sheetOpen);
+      expect(find.byType(BottomSheet), findsNothing);
+      final owned = find.widgetWithText(MenuItemButton, 'EPUB');
+      expect(find.descendant(of: owned, matching: find.textContaining('Open book')), findsNothing);
+      expect(find.descendant(of: owned, matching: find.byIcon(Icons.menu_book_outlined)), findsOneWidget);
+      expect(find.descendant(of: owned, matching: find.textContaining(epub.title!)), findsOneWidget);
+      expect(find.widgetWithText(MenuItemButton, 'PDF'), findsOneWidget);
+      await tester.tap(owned);
+      await tester.pumpAndSettle();
+      expect(find.text('Local local'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open book'));
       await tester.pumpAndSettle();
       expect(find.text('Local local'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       // A completed job must not override a later deletion from the real library.
       await downloads.start(catalog, publication, epub);
-      store.replaceBooksFromSync([]);
+      await tester.tap(find.byTooltip('Choose format'));
       await tester.pumpAndSettle();
+      final openFormat = tester.widget<MenuItemButton>(owned).onPressed!;
+      final openPrimary = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Open book')).onPressed!;
+      await store.deleteBookAndWait(book.id);
+      openFormat();
+      openPrimary();
+      await tester.pumpAndSettle();
+      expect(find.text('Local local'), findsNothing);
       expect(find.text('In library'), findsNothing);
       expect(find.text('Add to library'), findsOneWidget);
-      await tester.tap(find.text('Add to library'));
-      await tester.pumpAndSettle();
-      expect(find.text('Download EPUB'), findsOneWidget);
+      expect(find.byType(MenuItemButton), findsNWidgets(2));
+      expect(find.descendant(of: owned, matching: find.byIcon(Icons.add)), findsOneWidget);
       expect(find.text('Open book'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -135,7 +138,7 @@ void main() {
   }
 
   for (final grid in [true, false]) {
-    testWidgets('publication ${grid ? 'grid' : 'list'} distinguishes owned and other editions', (tester) async {
+    testWidgets(grid ? 'grid omits ownership labels' : 'list distinguishes owned and other editions', (tester) async {
       final feed = OpdsFeed(
         uri: catalog.uri,
         title: 'Books',
@@ -155,12 +158,10 @@ void main() {
                 catalog: catalog,
                 feed: feed,
                 httpClient: OpdsHttpClient(),
-                onNavigate: (_) {},
+                onNavigate: (_, _) {},
                 onOpenPublication: (_) {},
-                onRefresh: () {},
                 isGridView: grid,
-                onViewChanged: (_) {},
-                onPage: (_) {},
+                onPage: (_, _) {},
                 libraryBookId: (entry) => downloads.libraryBookId(catalog, entry),
               ),
             ),
@@ -169,7 +170,7 @@ void main() {
       );
 
       await tester.pumpAndSettle();
-      expect(find.textContaining('In library'), findsOneWidget);
+      expect(find.textContaining('In library'), grid ? findsNothing : findsOneWidget);
       store.replaceBooksFromSync([]);
       await tester.pumpAndSettle();
       expect(find.textContaining('In library'), findsNothing);

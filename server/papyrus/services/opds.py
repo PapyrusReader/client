@@ -58,8 +58,12 @@ def _parse_url(value: str) -> SplitResult:
         raise OpdsRelayError("Enter an HTTP or HTTPS URL without embedded credentials.") from exc
 
 
+def _default_port(parts: SplitResult) -> int:
+    return 443 if parts.scheme == "https" else 80
+
+
 def _origin(parts: SplitResult) -> tuple[str, str | None, int]:
-    return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+    return parts.scheme, parts.hostname, parts.port or _default_port(parts)
 
 
 def _resolve_public(parts: SplitResult, deadline: float) -> str:
@@ -103,6 +107,8 @@ class _PinnedConnection(http.client.HTTPConnection):
     """Connect to the validated IP while retaining the original Host and TLS identity."""
 
     def __init__(self, parts: SplitResult, address: str) -> None:
+        # HTTPConnection uses default_port when formatting the Host header.
+        self.default_port = _default_port(parts)
         super().__init__(parts.hostname or "", port=_origin(parts)[2], timeout=_TIMEOUT)
         self._address = address
         self._tls = parts.scheme == "https"

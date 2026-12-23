@@ -9,10 +9,10 @@ class OpdsException implements Exception {
   String toString() => message;
 }
 
-Uri validateOpdsUri(Uri uri) {
-  final hasHttpOrigin = const {'http', 'https'}.contains(uri.scheme) && uri.host.isNotEmpty;
+bool isOpdsUri(Uri uri) => const {'http', 'https'}.contains(uri.scheme) && uri.host.isNotEmpty && uri.userInfo.isEmpty;
 
-  if (!hasHttpOrigin || uri.userInfo.isNotEmpty) {
+Uri validateOpdsUri(Uri uri) {
+  if (!isOpdsUri(uri)) {
     throw const OpdsException('Enter an HTTP or HTTPS URL without embedded credentials.');
   }
 
@@ -58,6 +58,8 @@ class OpdsLink {
     List<String> rels = const [],
     this.templated = false,
     this.indirect = false,
+    this.activeFacet = false,
+    this.length,
   }) : rels = List.unmodifiable(rels);
 
   final Uri uri;
@@ -68,6 +70,24 @@ class OpdsLink {
   final List<String> rels;
   final bool templated;
   final bool indirect;
+  final bool activeFacet;
+  final int? length;
+
+  bool get isSample => hasRel('preview') || hasRel('http://opds-spec.org/acquisition/sample');
+
+  bool get isThumbnail =>
+      hasRel('http://opds-spec.org/image/thumbnail') || hasRel('http://opds-spec.org/thumbnail') || hasRel('thumbnail');
+  bool get isCover => hasRel('http://opds-spec.org/image') || hasRel('http://opds-spec.org/cover') || hasRel('cover');
+
+  String? get format => supportedExtension?.toUpperCase();
+
+  bool get isEpub3 =>
+      format == 'EPUB' &&
+      (RegExp(r'\bepub\s*3\b', caseSensitive: false).hasMatch(title ?? '') || uri.path.endsWith('.epub3.images'));
+
+  bool get withoutImages =>
+      uri.path.endsWith('.noimages') ||
+      RegExp(r'\b(no images|without images|text only)\b', caseSensitive: false).hasMatch(title ?? '');
 
   /// Uri escapes braces; leave other escaped bytes intact when expanding.
   String get template => uri
@@ -76,6 +96,23 @@ class OpdsLink {
       .replaceAll(RegExp('%7d', caseSensitive: false), '}');
 
   bool hasRel(String rel) => rels.contains(rel);
+
+  bool get isPublicationDocument {
+    final media = type?.toLowerCase() ?? '';
+    if (!hasRel('alternate') && !hasRel('self')) {
+      return false;
+    }
+
+    return media.startsWith('application/opds-publication+json') ||
+        (media.startsWith('application/atom+xml') && RegExp(r'type\s*=\s*"?entry').hasMatch(media));
+  }
+
+  bool get isEditionFeed {
+    final media = type?.toLowerCase() ?? '';
+    return hasRel('alternate') &&
+        media.split(';').first.trim() == 'application/atom+xml' &&
+        RegExp(r';\s*kind\s*=\s*"?acquisition"?\s*(?:;|$)').hasMatch(media);
+  }
 
   bool get isAcquisition => rels.any(
     (rel) =>
@@ -95,7 +132,7 @@ class OpdsLink {
       'preview',
     };
 
-    if (indirect || templated || !rels.any(directRelations.contains)) {
+    if (indirect || templated || !rels.any(directRelations.contains) || !isOpdsUri(uri)) {
       return null;
     }
 
@@ -117,7 +154,7 @@ class OpdsLink {
       return extensions[mime];
     }
 
-    if (mime != null && mime.isNotEmpty && mime != 'application/octet-stream') {
+    if (!const {null, '', 'application/octet-stream'}.contains(mime)) {
       return null;
     }
 
@@ -141,6 +178,8 @@ class OpdsPublication {
     List<String> subjects = const [],
     List<OpdsLink> links = const [],
     List<OpdsLink> images = const [],
+    this.editions = const [],
+    this.editionFeed,
   }) : subjects = List.unmodifiable(subjects),
        authors = List.unmodifiable(authors),
        links = List.unmodifiable(links),
@@ -160,39 +199,62 @@ class OpdsPublication {
   final List<OpdsLink> links;
   final List<OpdsLink> images;
 
+  final List<OpdsPublication> editions;
+  final OpdsLink? editionFeed;
+
+  String sourceId(OpdsLink link) => editions.where((book) => book.links.contains(link)).firstOrNull?.id ?? id;
+
+  Iterable<OpdsLink> get acquisitions => links.where((link) => link.isAcquisition);
+  Iterable<String> get formats =>
+      acquisitions.where((link) => !link.isSample).map((link) => link.format).whereType<String>().toSet();
+  OpdsLink? get thumbnail => images.where((image) => image.isThumbnail).firstOrNull ?? images.firstOrNull;
+
   /// Prefer a full cover over a thumbnail regardless of feed link ordering.
   OpdsLink? get coverLink =>
-      images.where((image) => image.hasRel('http://opds-spec.org/image')).firstOrNull ??
-      images.where((image) => !image.hasRel('http://opds-spec.org/image/thumbnail')).firstOrNull ??
+      images.where((image) => image.isCover).firstOrNull ??
+      images.where((image) => !image.isThumbnail).firstOrNull ??
       images.firstOrNull;
 
+  // Alternate links may be shared across a whole feed. A self link
+  // identifies this publication even when the preview offers a download.
+  OpdsLink? get _self => links.where((link) => link.hasRel('self') && link.isPublicationDocument).firstOrNull;
+
+  OpdsLink? get unresolvedDetail =>
+      acquisitions.any((link) => !link.isSample && link.supportedExtension != null) ? _self : detailLink;
+
+  OpdsPublication withPreview(OpdsPublication preview) {
+    final offered = acquisitions.map((link) => (link.uri, link.format, link.isSample)).toSet();
+    return OpdsPublication(
+      id: id,
+      title: title,
+      authors: authors.isEmpty ? preview.authors : authors,
+      description: description ?? preview.description,
+      publisher: publisher ?? preview.publisher,
+      language: language ?? preview.language,
+      isbn: isbn ?? preview.isbn,
+      published: published ?? preview.published,
+      rights: rights ?? preview.rights,
+      numberOfPages: numberOfPages ?? preview.numberOfPages,
+      subjects: subjects.isEmpty ? preview.subjects : subjects,
+      images: images.isEmpty ? preview.images : images,
+      links: [
+        ...links,
+        for (final link in preview.acquisitions)
+          if (link.format != null && offered.add((link.uri, link.format, link.isSample))) link,
+      ],
+      editions: editions,
+      editionFeed: editionFeed,
+    );
+  }
+
   OpdsLink? get detailLink {
-    for (final link in links) {
-      final type = link.type?.toLowerCase() ?? '';
-
-      if ((link.hasRel('alternate') || link.hasRel('self')) &&
-          (type.startsWith('application/opds-publication+json') ||
-              (type.startsWith('application/atom+xml') && RegExp(r'type\s*=\s*"?entry').hasMatch(type)))) {
-        return link;
-      }
-    }
-    // Some catalogs represent a book's editions in an acquisition feed rather
-    // than a standalone entry. Author metadata distinguishes these partial
-    // publications from category links with decorative thumbnails.
-
-    if (authors.isNotEmpty) {
-      for (final link in links) {
-        final type = link.type?.toLowerCase() ?? '';
-
-        if (link.hasRel('alternate') &&
-            type.split(';').first.trim() == 'application/atom+xml' &&
-            RegExp(r';\s*kind\s*=\s*"?acquisition"?\s*(?:;|$)').hasMatch(type)) {
-          return link;
-        }
-      }
+    final standalone = editionFeed ?? _self ?? links.where((link) => link.isPublicationDocument).firstOrNull;
+    if (standalone != null || authors.isEmpty) {
+      return standalone;
     }
 
-    return null;
+    // Only authored partial records can point to an acquisition feed.
+    return links.where((link) => link.isEditionFeed).firstOrNull;
   }
 }
 
@@ -216,12 +278,18 @@ class OpdsFeed {
   OpdsFeed({
     required this.uri,
     required this.title,
+    int? currentPage,
+    int? startIndex,
+    this.totalItems,
+    int? itemsPerPage,
     List<OpdsLink> links = const [],
     List<OpdsLink> navigation = const [],
     List<OpdsPublication> publications = const [],
     List<OpdsGroup> groups = const [],
     List<OpdsGroup> facets = const [],
-  }) : links = List.unmodifiable(links),
+  }) : currentPage = currentPage ?? _pageFor(startIndex, itemsPerPage),
+       pageCount = _pageFor(totalItems, itemsPerPage),
+       links = List.unmodifiable(links),
        navigation = List.unmodifiable(navigation),
        publications = List.unmodifiable(publications),
        groups = List.unmodifiable(groups),
@@ -229,11 +297,27 @@ class OpdsFeed {
 
   final Uri uri;
   final String title;
+  final int? currentPage;
+  final int? totalItems;
+  final int? pageCount;
   final List<OpdsLink> links;
   final List<OpdsLink> navigation;
   final List<OpdsPublication> publications;
   final List<OpdsGroup> groups;
   final List<OpdsGroup> facets;
+
+  static int? _pageFor(int? item, int? size) {
+    if (item == null || item <= 0 || size == null || size <= 0) {
+      return null;
+    }
+    return (item - 1) ~/ size + 1;
+  }
+
+  late final bool hasBooks = publications.isNotEmpty || groups.any((group) => group.publications.isNotEmpty);
+
+  late final bool hasCovers =
+      publications.any((book) => book.images.isNotEmpty) ||
+      groups.any((group) => group.publications.any((book) => book.images.isNotEmpty));
 
   OpdsLink? _link(String rel) {
     for (final link in links) {

@@ -64,10 +64,16 @@ final class EpubProcessor {
         item.id: item,
     };
     final spine = <EpubChapterRef>[];
+    final filteredSpine = <int>[];
+
+    // Keep the entire spine in publication order, including auxiliary covers.
+    // epub_pro reports explicit linear="yes" as false. Only use its filtered
+    // order to identify saved positions that skipped those chapters.
     for (final item in package?.spine?.items ?? <EpubSpineItemRef>[]) {
-      if (!item.isLinear) continue;
       final path = manifest[item.idRef]?.href;
       if (path == null) continue;
+      if (item.isLinear) filteredSpine.add(spine.length);
+
       // Keep missing manifest resources in order: opening that chapter should
       // fail explicitly rather than silently skipping durable locator indices.
       final content = html[path];
@@ -183,6 +189,9 @@ final class EpubProcessor {
 
     return {
       'count': spine.length,
+      if (filteredSpine.isNotEmpty &&
+          filteredSpine.last >= filteredSpine.length)
+        'filteredSpine': filteredSpine,
       'toc': tableOfContents,
       'lengths': lengths,
       'pages': pages,

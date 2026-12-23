@@ -136,6 +136,17 @@ http.Response directory(int page, {int total = 21}) {
   );
 }
 
+void _expectPageControls(WidgetTester tester, int page) {
+  bool enabled(String label) {
+    final button = find.byWidgetPredicate((widget) => widget is IconButton && widget.tooltip == label);
+    return tester.widget<IconButton>(button).onPressed != null;
+  }
+
+  expect(find.text('Page $page of 2'), findsOneWidget);
+  expect(enabled('Previous page'), page > 1);
+  expect(enabled('Next page'), page < 2);
+}
+
 void main() {
   test('absent and unknown roles grant ordinary access', () {
     final user = <String, dynamic>{'user_id': 'reader', 'connected_providers': []};
@@ -249,6 +260,7 @@ void main() {
     expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator).first).value, .25);
     await tester.scrollUntilVisible(find.byTooltip('Next page'), 500, scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
+    _expectPageControls(tester, 1);
     final tableElement = tester.element(find.byType(DataTable));
     final pagerPosition = tester.getTopLeft(find.byTooltip('Next page'));
     await tester.tap(find.byTooltip('Next page'));
@@ -260,7 +272,7 @@ void main() {
     nextPage.complete(directory(2));
     await tester.pumpAndSettle();
     expect(find.text('21 of 21 users'), findsOneWidget);
-    expect(find.text('Page 2 of 2'), findsOneWidget);
+    _expectPageControls(tester, 2);
     expect(find.text('Reader 21'), findsOneWidget);
     expect(find.text('Reader 1'), findsNothing);
     expect(find.text('No sign-in recorded'), findsOneWidget);

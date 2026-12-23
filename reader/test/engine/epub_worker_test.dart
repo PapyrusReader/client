@@ -11,6 +11,26 @@ import '../support/synthetic_epub.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('a non-linear cover does not hide explicitly linear chapters', () async {
+    final worker = await createEpubWorker();
+    addTearDown(worker.dispose);
+    final book = await worker.open(
+      syntheticEpub(
+        reversedToc: true,
+        firstChapterBody: '<img src="../images/pixel.png"/>',
+        spineItems: '''
+          <itemref idref="chapter1" linear="no"/>
+          <itemref idref="chapter2" linear="yes"/>
+          <itemref idref="chapter3" linear="yes"/>''',
+      ),
+    );
+
+    expect(book['count'], 3);
+    expect((await worker.chapter(0))['html'], contains('data:image/'));
+    expect((await worker.chapter(1))['html'], contains('Second chapter body.'));
+    expect((await worker.chapter(2))['html'], contains('Third chapter body.'));
+  });
+
   test(
     'indexes inline page markers and page list links in normalized spine order',
     () async {

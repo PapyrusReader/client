@@ -9,6 +9,34 @@ void main() {
   final uri = Uri.parse('https://books.example/catalog/index');
   const acquisition = 'http://opds-spec.org/acquisition';
 
+  test('OpenSearch positions do not imply a total for Gutenberg-style feeds', () {
+    OpdsFeed parse(String extra) => OpdsParser.parse('''
+      <feed xmlns="http://www.w3.org/2005/Atom" xmlns:os="http://a9.com/-/spec/opensearch/1.1/">
+        <title>All Books</title>
+        <os:startIndex>26</os:startIndex><os:itemsPerPage>25</os:itemsPerPage>
+        <link rel="next" href="?start_index=51"/>
+        $extra
+      </feed>''', uri);
+
+    expect(parse('').currentPage, 2);
+    expect(parse('').pageCount, isNull);
+    expect(parse('<os:totalResults>51</os:totalResults>').pageCount, 3);
+  });
+
+  test('JSON pagination requires both a valid total and page size', () {
+    OpdsFeed parse(int size, {int total = 100}) => OpdsParser.parse('''
+      {"metadata":{"title":"Books","currentPage":2,"numberOfItems":$total,"itemsPerPage":$size},
+       "publications":[]}
+      ''', uri);
+
+    expect(parse(25).currentPage, 2);
+    expect(parse(25).pageCount, 4);
+    expect(parse(0).pageCount, isNull);
+
+    expect(parse(25, total: 0).totalItems, 0);
+    expect(parse(25, total: -1).totalItems, isNull);
+  });
+
   test('details prefer a full cover even when a thumbnail is listed first', () {
     final thumbnail = OpdsLink(uri: uri.resolve('small.jpg'), rels: ['http://opds-spec.org/image/thumbnail']);
     final cover = OpdsLink(uri: uri.resolve('cover.jpg'), rels: ['http://opds-spec.org/image']);

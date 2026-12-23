@@ -1,21 +1,92 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/shared/app_motion_control.dart';
+
+class CollectionFilterChip extends StatelessWidget {
+  final String label;
+  final String semanticLabel;
+  final IconData icon;
+  final bool isSelected;
+  final String? tooltip;
+  final double? maxLabelWidth;
+  final VoidCallback onPressed;
+
+  const CollectionFilterChip({
+    super.key,
+    required this.label,
+    required this.semanticLabel,
+    required this.icon,
+    required this.isSelected,
+    required this.onPressed,
+    this.tooltip,
+    this.maxLabelWidth,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final foregroundColor = isSelected ? colorScheme.onSecondaryContainer : colorScheme.onSurfaceVariant;
+
+    return AppMotionControl(
+      value: null,
+      builder: (focusNode) => ListenableBuilder(
+        listenable: focusNode,
+        builder: (context, child) => Semantics(
+          button: true,
+          selected: isSelected,
+          label: '$semanticLabel: $label',
+          focusable: true,
+          focused: focusNode.hasFocus,
+          onFocus: focusNode.requestFocus,
+          onTap: onPressed,
+          excludeSemantics: true,
+          child: child,
+        ),
+        child: ActionChip(
+          focusNode: focusNode,
+          chipAnimationStyle: appChipAnimationStyle(context),
+          tooltip: tooltip,
+          avatar: Icon(icon, size: 18, color: foregroundColor),
+          label: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (maxLabelWidth case final width?)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: width),
+                  child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                )
+              else
+                Text(label),
+              const SizedBox(width: 2),
+              Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: foregroundColor),
+            ],
+          ),
+          labelStyle: TextStyle(color: foregroundColor, fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal),
+          backgroundColor: isSelected ? colorScheme.secondaryContainer : colorScheme.surfaceContainerLow,
+          side: BorderSide(color: isSelected ? colorScheme.secondaryContainer : colorScheme.outlineVariant),
+          shape: const StadiumBorder(),
+          onPressed: onPressed,
+        ),
+      ),
+    );
+  }
+}
 
 class CollectionFilterRow extends StatelessWidget {
   const CollectionFilterRow({
     super.key,
     required this.chips,
-    required this.height,
-    required this.gridAvailableWidth,
+    this.height,
+    this.gridAvailableWidth,
     this.horizontalPadding,
     this.onClear,
     this.clearButtonShape,
   });
 
   final List<({String id, Widget child})> chips;
-  final double height;
-  final ValueNotifier<double> gridAvailableWidth;
+  final double? height;
+  final ValueNotifier<double>? gridAvailableWidth;
   final double? horizontalPadding;
   final VoidCallback? onClear;
   final OutlinedBorder? clearButtonShape;
@@ -24,6 +95,10 @@ class CollectionFilterRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final padding = EdgeInsets.symmetric(horizontal: horizontalPadding ?? Spacing.md);
 
+    final gridAvailableWidth = this.gridAvailableWidth;
+    if (gridAvailableWidth == null) {
+      return _buildRow(context, padding);
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = (constraints.maxWidth - padding.horizontal).clamp(0.0, double.infinity);
@@ -40,6 +115,18 @@ class CollectionFilterRow extends StatelessWidget {
         return _buildRow(context, padding);
       },
     );
+  }
+
+  double _chipHeight(BuildContext context) {
+    final labelPainter = TextPainter(
+      text: TextSpan(text: 'Filter', style: Theme.of(context).textTheme.labelLarge),
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
+    )..layout();
+
+    final chipHeight = (labelPainter.height + 24).clamp(48.0, double.infinity);
+    labelPainter.dispose();
+    return chipHeight;
   }
 
   Widget _buildRow(BuildContext context, EdgeInsets padding) {
@@ -67,7 +154,7 @@ class CollectionFilterRow extends StatelessWidget {
     ];
 
     return SizedBox(
-      height: height,
+      height: height ?? _chipHeight(context),
       child: AnimatedSwitcher(
         key: ValueKey(AppMotion.disabled(context)),
         duration: AppMotion.duration(context, AnimationDurations.standard),

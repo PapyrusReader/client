@@ -375,7 +375,7 @@ void main() {
       expect(tester.getSemantics(slider).getSemanticsData().value, '3 columns');
     });
 
-    testWidgets('aligns covers and metadata for short, long, and downloading titles', (tester) async {
+    testWidgets('aligns covers while a wrapped title moves only its author down', (tester) async {
       const screenSize = Size(560, 900);
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = screenSize;
@@ -397,7 +397,7 @@ void main() {
       final covers = find.byType(CoverImage);
       expect(tester.getBottomLeft(covers.first).dy, tester.getBottomLeft(covers.last).dy);
       final bylineOffset = tester.getTopLeft(find.text('First')).dy;
-      expect(tester.getTopLeft(find.text('Second')).dy, bylineOffset);
+      expect(tester.getTopLeft(find.text('Second')).dy, greaterThan(bylineOffset));
       expect(tester.getTopLeft(find.text('Downloading 42%')).dy, bylineOffset);
     });
 
@@ -511,7 +511,7 @@ void main() {
         await tester.pumpWidget(
           _buildGrid(
             books: [_book(id: 'book-1', title: 'A long book title that uses two lines')],
-            placeholderJobs: [_job(id: 'job-1', bookId: null, title: 'A pending book')],
+            placeholderJobs: [_job(id: 'job-1', bookId: null, title: 'A pending book', transferSpeed: 1024)],
             libraryProvider: provider,
             screenSize: Size(width, 1000),
             textScaler: TextScaler.linear(scale),

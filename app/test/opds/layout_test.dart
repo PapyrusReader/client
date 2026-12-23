@@ -21,7 +21,6 @@ import 'package:papyrus/opds/opds_library.dart';
 import 'package:papyrus/opds/opds_resource_cache.dart';
 import 'package:papyrus/widgets/opds/opds_publication_details.dart';
 import 'package:papyrus/widgets/shell/mobile_bottom_nav.dart';
-import 'package:papyrus/widgets/book_details/book_details_tab_rail.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/pages/catalog_book_page.dart';
 import 'package:papyrus/pages/catalogs_page.dart';
@@ -180,7 +179,7 @@ Future<(GoRouter, _CatalogFeed, OpdsDownloads, OpdsCatalogs)> _pumpCatalog(
 
   await store.save(
     'local--guest',
-    OpdsCatalog(id: 'gutenberg', name: 'Project Gutenberg', uri: Uri.parse('https://www.gutenberg.org/feed')),
+    OpdsCatalog(id: 'gutenberg', name: 'Project Gutenberg', uri: Uri.parse('https://www.gutenberg.org/ebooks.opds/')),
   );
 
   await store.save(
@@ -262,6 +261,7 @@ class _CatalogFeed {
       jsonEncode({
         'metadata': {
           'title': editions ? 'Pride and Prejudice by Jane Austen' : 'Popular books',
+          'currentPage': 2,
         },
         'links': [
           {'rel': 'previous', 'href': '/feed?page=1'},
@@ -315,6 +315,7 @@ class _CatalogFeed {
                   'rel': 'download',
                   'href': '/$id.epub',
                   'type': 'application/epub+zip',
+                  'length': 546816,
                   'title': switch ((editions, id)) {
                     (false, _) => 'EPUB with illustrations',
                     (true, 'pride') => 'EPUB (no images, older E-readers)',
@@ -442,7 +443,7 @@ Future<void> _checkKeyboardAndDetails(WidgetTester tester, GoRouter router, doub
   router.go(
     Uri(
       path: '/library/catalogs/gutenberg/book',
-      queryParameters: {'feed': 'https://www.gutenberg.org/feed', 'publication': 'pride'},
+      queryParameters: {'feed': 'https://www.gutenberg.org/ebooks.opds/', 'publication': 'pride'},
     ).toString(),
   );
 
@@ -523,11 +524,12 @@ Future<void> _browseFeed(WidgetTester tester, String label, double width, _Catal
   );
 
   await tester.scrollUntilVisible(
-    find.text('Next'),
+    find.byTooltip('Next page'),
     200,
     scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
   );
 
+  expect(find.text('Page 2'), findsOneWidget);
   await _snapshot(tester, '$label-pagination');
 
   tester
@@ -565,7 +567,7 @@ Future<void> _checkDownloadOptions(WidgetTester tester, String label, double wid
   await _expectDetailsLayout(tester, width, scale);
   await _snapshot(tester, '$label-details-scrolled');
 
-  expect(find.text('Details'), findsOneWidget);
+  expect(find.byType(TabBar), findsNothing);
   await tester.ensureVisible(find.text('Description'));
   await _snapshot(tester, '$label-details-content');
 
@@ -574,26 +576,27 @@ Future<void> _checkDownloadOptions(WidgetTester tester, String label, double wid
     await tester.pumpAndSettle();
   }
 
-  await tester.ensureVisible(find.text('Add to library'));
+  await tester.ensureVisible(find.byTooltip('Choose format'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Add to library'));
+  await tester.tap(find.byTooltip('Choose format'));
   await _snapshot(tester, '$label-formats');
-  await tester.ensureVisible(find.textContaining('Other catalog options'));
-  await tester.tap(find.textContaining('Other catalog options'));
-  await _snapshot(tester, '$label-formats-expanded');
+  expect(find.textContaining('Other catalog options'), findsNothing);
+  expect(find.text('DAISY'), findsNothing);
+  expect(find.byType(MenuItemButton), findsNWidgets(2));
 
   if (_capture && width >= 840) {
     await _captureOptionsHover(tester, label);
   }
 
-  await tester.tap(find.text('Close'));
+  await tester.tapAt(const Offset(4, 4));
   await tester.pumpAndSettle();
+  expect(find.byType(MenuItemButton), findsNothing);
 }
 
 Future<void> _captureOptionsHover(WidgetTester tester, String label) async {
   final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
   await mouse.addPointer(location: Offset.zero);
-  await mouse.moveTo(tester.getCenter(find.textContaining('Other catalog options')));
+  await mouse.moveTo(tester.getCenter(find.byType(MenuItemButton).first));
   await _snapshot(tester, '$label-formats-hover');
   await mouse.removePointer();
 }
@@ -613,9 +616,9 @@ Future<void> _downloadBook(WidgetTester tester, String label, OpdsDownloads down
   await _snapshot(tester, '$label-owned-details');
   expect(find.text('In library'), findsNothing);
   expect(find.text('Open book'), findsOneWidget);
-  await tester.tap(find.text('Download options'));
+  await tester.tap(find.byTooltip('Choose format'));
   await _snapshot(tester, '$label-owned-formats');
-  await tester.tap(find.text('Close'));
+  await tester.tapAt(const Offset(4, 4));
 }
 
 Future<void> _openCatalogEditor(WidgetTester tester, String label) async {
@@ -636,11 +639,8 @@ Future<void> _expectDetailsLayout(WidgetTester tester, double width, double scal
     final header = find.byKey(const Key('catalog-book-mobile-header'));
     expect(tester.getSize(header).height, scale == 1 ? 64 : 80);
     expect(find.byKey(const Key('catalog-book-header-divider')), findsNothing);
-    final rail = find.byType(BookDetailsTabRail);
-    await tester.dragFrom(Offset(width / 2, 700), const Offset(0, -1600));
+    await tester.ensureVisible(find.text('Description'));
     await tester.pumpAndSettle();
-    expect(tester.getRect(rail).left, 0);
-    expect(tester.getRect(rail).width, width);
-    expect(tester.getTopLeft(rail).dy, tester.getBottomLeft(header).dy);
+    expect(tester.getTopLeft(find.text('Description')).dy, greaterThanOrEqualTo(tester.getBottomLeft(header).dy));
   }
 }

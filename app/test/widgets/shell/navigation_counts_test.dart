@@ -16,7 +16,7 @@ import '../../opds/catalog_store_test.dart' show MemorySecrets;
 
 void main() {
   for (final width in [390.0, 1280.0]) {
-    testWidgets('navigation hides empty counts and tracks saved catalogs at $width', (tester) async {
+    testWidgets('navigation hides empty counts and tracks visible catalogs at $width', (tester) async {
       tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -97,31 +97,40 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      expect(find.text('Catalogs'), findsOneWidget);
-      expect(find.byType(NavItemCount), findsNothing);
-      expect(find.text('0'), findsNothing);
-      await catalogs.save(OpdsCatalog(id: 'one', name: 'One', uri: Uri.parse('https://one.test/feed')));
-      await tester.pumpAndSettle();
-      expect(tester.widget<NavItemCount>(find.byType(NavItemCount)).count, 1);
-      expect(tester.widget<NavItemCount>(find.byType(NavItemCount)).selected, isTrue);
-      await catalogs.save(OpdsCatalog(id: 'two', name: 'Two', uri: Uri.parse('https://two.test/feed')));
-      await tester.pumpAndSettle();
-      expect(tester.widget<NavItemCount>(find.byType(NavItemCount)).count, 2);
-      await catalogs.remove('one');
-      await tester.pumpAndSettle();
-      expect(tester.widget<NavItemCount>(find.byType(NavItemCount)).count, 1);
-      catalogs.setScope('another-account');
-      await tester.pumpAndSettle();
-      expect(find.byType(NavItemCount), findsNothing);
-      catalogs.setScope('guest');
-      await tester.pumpAndSettle();
-      expect(tester.widget<NavItemCount>(find.byType(NavItemCount)).count, 1);
-      await catalogs.remove('two');
-      await tester.pumpAndSettle();
-      expect(find.byType(NavItemCount), findsNothing);
-      expect(find.text('0'), findsNothing);
+      await _checkCatalogCounts(tester, catalogs);
       expect(tester.takeException(), isNull);
       semantics.dispose();
     });
   }
+}
+
+Future<void> _checkCatalogCounts(WidgetTester tester, OpdsCatalogs catalogs) async {
+  expect(find.text('Catalogs'), findsOneWidget);
+  expect(tester.widget<NavItemCount>(find.byType(NavItemCount)).count, BuiltInCatalog.defaults.length);
+  for (final catalog in catalogs.catalogs) {
+    await catalogs.remove(catalog.id);
+  }
+  await tester.pumpAndSettle();
+  expect(find.byType(NavItemCount), findsNothing);
+  expect(find.text('0'), findsNothing);
+  await catalogs.save(OpdsCatalog(id: 'one', name: 'One', uri: Uri.parse('https://one.test/feed')));
+  await tester.pumpAndSettle();
+  expect(tester.widget<NavItemCount>(find.byType(NavItemCount)).count, 1);
+  expect(tester.widget<NavItemCount>(find.byType(NavItemCount)).selected, isTrue);
+  await catalogs.save(OpdsCatalog(id: 'two', name: 'Two', uri: Uri.parse('https://two.test/feed')));
+  await tester.pumpAndSettle();
+  expect(tester.widget<NavItemCount>(find.byType(NavItemCount)).count, 2);
+  await catalogs.remove('one');
+  await tester.pumpAndSettle();
+  expect(tester.widget<NavItemCount>(find.byType(NavItemCount)).count, 1);
+  catalogs.setScope('another-account');
+  await tester.pumpAndSettle();
+  expect(tester.widget<NavItemCount>(find.byType(NavItemCount)).count, BuiltInCatalog.defaults.length);
+  catalogs.setScope('guest');
+  await tester.pumpAndSettle();
+  expect(tester.widget<NavItemCount>(find.byType(NavItemCount)).count, 1);
+  await catalogs.remove('two');
+  await tester.pumpAndSettle();
+  expect(find.byType(NavItemCount), findsNothing);
+  expect(find.text('0'), findsNothing);
 }

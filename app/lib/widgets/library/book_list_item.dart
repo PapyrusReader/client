@@ -7,6 +7,7 @@ import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/utils/book_actions.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
 import 'package:papyrus/widgets/library/acquisition_status_text.dart';
+import 'package:papyrus/widgets/library/collection_book_row.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 import 'package:papyrus/widgets/shared/app_motion_control.dart';
 
@@ -93,157 +94,117 @@ class _BookListItemState extends State<BookListItem> {
           );
         },
       },
-      child: Material(
+      child: CollectionBookRow(
+        title: widget.book.title,
+        author: widget.book.author,
+        cover: _buildCover(context),
+        onTap: onTap,
         color: switch (inSelection && isSelected) {
           true => colorScheme.primary.withValues(alpha: 0.08),
           false when isUnavailable => colorScheme.surfaceContainerLow,
           false => Colors.transparent,
         },
-        child: InkWell(
-          onTap: onTap,
-          child: Container(
-            // The list owns the horizontal page gutter.
-            padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: colorScheme.outlineVariant)),
+        leading: !inSelection
+            ? null
+            : AppMotionControl(
+                value: isSelected,
+                builder: (focusNode) => Checkbox(
+                  focusNode: focusNode,
+                  semanticLabel: 'Select ${widget.book.title}',
+                  value: isSelected,
+                  onChanged: (_) => onSelectionToggle?.call(),
+                ),
+              ),
+        details: [
+          if (widget.acquisitionJob case final job?) ...[
+            const SizedBox(height: Spacing.xs),
+            Text(
+              acquisitionStatusLabel(job),
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: job.requiresAttention ? colorScheme.error : colorScheme.onSurfaceVariant,
+                fontWeight: job.requiresAttention ? FontWeight.w600 : null,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-            child: Row(
+            if (acquisitionTransferDetails(job) case final details?) ...[
+              const SizedBox(height: 2),
+              Text(
+                details,
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+            if (job.progress case final progress?) ...[
+              const SizedBox(height: Spacing.xs),
+              AppLinearProgressIndicator(
+                value: progress,
+                backgroundColor: colorScheme.surfaceContainerHighest,
+                color: job.requiresAttention ? colorScheme.error : colorScheme.primary,
+                minHeight: 3,
+              ),
+            ],
+          ] else if (completed && progress == null) ...[
+            const SizedBox(height: Spacing.xs),
+            Text(widget.book.readingStatus.label, style: Theme.of(context).textTheme.labelSmall),
+          ] else if (progress != null) ...[
+            const SizedBox(height: Spacing.xs),
+            Row(
               children: [
-                // Selection checkbox (leading)
-                if (inSelection) ...[
-                  AppMotionControl(
-                    value: isSelected,
-                    builder: (focusNode) => Checkbox(
-                      focusNode: focusNode,
-                      semanticLabel: 'Select ${widget.book.title}',
-                      value: isSelected,
-                      onChanged: (_) => onSelectionToggle?.call(),
-                    ),
-                  ),
-                  const SizedBox(width: Spacing.sm),
-                ],
-                // Cover thumbnail
-                SizedBox(
-                  width: ComponentSizes.bookCoverWidthList,
-                  height: ComponentSizes.bookCoverHeightList,
-                  child: ClipRRect(borderRadius: BorderRadius.circular(AppRadius.sm), child: _buildCover(context)),
-                ),
-                const SizedBox(width: Spacing.md),
-
-                // Book info
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        widget.book.title,
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: Spacing.xs),
-                      Text(
-                        widget.book.author,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      if (widget.acquisitionJob case final job?) ...[
-                        const SizedBox(height: Spacing.xs),
-                        Text(
-                          acquisitionStatusLabel(job),
-                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: job.requiresAttention ? colorScheme.error : colorScheme.onSurfaceVariant,
-                            fontWeight: job.requiresAttention ? FontWeight.w600 : null,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (acquisitionTransferDetails(job) case final details?) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            details,
-                            style: Theme.of(
-                              context,
-                            ).textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                        if (job.progress case final progress?) ...[
-                          const SizedBox(height: Spacing.xs),
-                          AppLinearProgressIndicator(
-                            value: progress,
-                            backgroundColor: colorScheme.surfaceContainerHighest,
-                            color: job.requiresAttention ? colorScheme.error : colorScheme.primary,
-                            minHeight: 3,
-                          ),
-                        ],
-                      ] else if (completed && progress == null) ...[
-                        const SizedBox(height: Spacing.xs),
-                        Text(widget.book.readingStatus.label, style: Theme.of(context).textTheme.labelSmall),
-                      ] else if (progress != null) ...[
-                        const SizedBox(height: Spacing.xs),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: AppLinearProgressIndicator(
-                                value: progress,
-                                backgroundColor: colorScheme.surfaceContainerHighest,
-                                color: colorScheme.primary,
-                                minHeight: 3,
-                              ),
-                            ),
-                            const SizedBox(width: Spacing.sm),
-                            Text(
-                              completed ? widget.book.readingStatus.label : widget.book.progressLabel,
-                              style: Theme.of(
-                                context,
-                              ).textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
+                  child: AppLinearProgressIndicator(
+                    value: progress,
+                    backgroundColor: colorScheme.surfaceContainerHighest,
+                    color: completed ? colorScheme.tertiary : colorScheme.primary,
+                    minHeight: 3,
                   ),
                 ),
-
-                if (!inSelection && !isAcquisition)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(width: Spacing.xs),
-                      IconButton(
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size.square(TouchTargets.mobileRecommended),
-                        ),
-                        onPressed: widget.onToggleFavorite == null
-                            ? null
-                            : () => widget.onToggleFavorite!(widget.isFavorite),
-                        tooltip: widget.isFavorite ? 'Remove from favorites' : 'Add to favorites',
-                        isSelected: widget.isFavorite,
-                        icon: const Icon(Icons.favorite_border),
-                        selectedIcon: const Icon(Icons.favorite),
-                        color: widget.isFavorite ? colorScheme.error : colorScheme.onSurfaceVariant,
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.more_vert),
-                        iconSize: IconSizes.action,
-                        onPressed: () => showBookContextMenu(
-                          context: context,
-                          book: widget.book,
-                          onRemoveFromShelf: widget.onRemoveFromShelf,
-                        ),
-                        tooltip: 'More options',
-                        style: IconButton.styleFrom(minimumSize: const Size.square(TouchTargets.mobileRecommended)),
-                      ),
-                    ],
-                  ),
+                const SizedBox(width: Spacing.sm),
+                Text(
+                  completed ? widget.book.readingStatus.label : widget.book.progressLabel,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                ),
               ],
             ),
-          ),
-        ),
+          ],
+        ],
+        trailing: inSelection || isAcquisition
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(width: Spacing.xs),
+                  IconButton(
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size.square(TouchTargets.mobileRecommended),
+                    ),
+                    onPressed: widget.onToggleFavorite == null
+                        ? null
+                        : () => widget.onToggleFavorite!(widget.isFavorite),
+                    tooltip: widget.isFavorite ? 'Remove from favorites' : 'Add to favorites',
+                    isSelected: widget.isFavorite,
+                    icon: const Icon(Icons.favorite_border),
+                    selectedIcon: const Icon(Icons.favorite),
+                    color: widget.isFavorite ? colorScheme.error : colorScheme.onSurfaceVariant,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.more_vert),
+                    iconSize: IconSizes.action,
+                    onPressed: () => showBookContextMenu(
+                      context: context,
+                      book: widget.book,
+                      onRemoveFromShelf: widget.onRemoveFromShelf,
+                    ),
+                    tooltip: 'More options',
+                    style: IconButton.styleFrom(minimumSize: const Size.square(TouchTargets.mobileRecommended)),
+                  ),
+                ],
+              ),
       ),
     );
   }

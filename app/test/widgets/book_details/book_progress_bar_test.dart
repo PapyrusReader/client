@@ -94,23 +94,21 @@ void main() {
       });
 
       testWidgets('marking a book complete displays the last page even with a partial resume position', (tester) async {
-        await tester.pumpWidget(
+        for (final widget in [
           buildWidget(
             format: BookFormat.epub,
             status: LibraryReadingStatus.completed,
-            progress: 0.5,
             metadata: {
               'reader_pages': {'number': 13, 'count': 25, 'estimated': false},
             },
           ),
-        );
-
-        expect(find.text('25 / 25 (100%)'), findsOneWidget);
-
-        await tester.pumpWidget(
           buildWidget(format: BookFormat.pdf, status: LibraryReadingStatus.completed, currentPage: 13, totalPages: 25),
-        );
-        expect(find.text('25 / 25 (100%)'), findsOneWidget);
+        ]) {
+          await tester.pumpWidget(widget);
+          expect(find.text('25 / 25 (100%)'), findsOneWidget);
+          final bar = find.byType(LinearProgressIndicator);
+          expect(tester.widget<LinearProgressIndicator>(bar).color, Theme.of(tester.element(bar)).colorScheme.tertiary);
+        }
       });
 
       testWidgets('falls back to percentage for invalid page numbers', (tester) async {
