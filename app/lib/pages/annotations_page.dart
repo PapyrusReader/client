@@ -1,5 +1,6 @@
 import 'package:papyrus/widgets/shared/app_drawer.dart';
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/reader/reader_navigation.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
@@ -127,25 +128,10 @@ class _AnnotationsPageState extends State<AnnotationsPage> {
   }
 
   Widget _buildSearchField(AnnotationsProvider provider) {
-    return TextField(
+    return SearchField(
       controller: _searchController,
+      hintText: 'Search annotations...',
       onChanged: provider.setSearchQuery,
-      decoration: InputDecoration(
-        hintText: 'Search annotations...',
-        prefixIcon: const Icon(Icons.search),
-        suffixIcon: _searchController.text.isNotEmpty
-            ? IconButton(
-                icon: const Icon(Icons.clear),
-                onPressed: () {
-                  _searchController.clear();
-                  provider.clearSearch();
-                },
-              )
-            : null,
-        border: const OutlineInputBorder(),
-        contentPadding: const EdgeInsets.symmetric(vertical: Spacing.sm),
-        isDense: true,
-      ),
     );
   }
 

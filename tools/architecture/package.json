@@ -1,0 +1,7 @@
+{
+  "name": "papyrus-architecture",
+  "private": true,
+  "dependencies": {
+    "@ast-grep/cli": "0.51.4"
+  }
+}

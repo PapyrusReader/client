@@ -685,13 +685,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     final location = engine.locator;
-    for (
-      var frame = 0;
-      frame < 100 && engine.snapshot.locationLabel!.contains('≈');
-      frame++
-    ) {
+    for (var frame = 0; frame < 100 && engine.pageCountEstimated; frame++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
+    expect(engine.pageCountEstimated, isFalse);
     expect(
       engine.snapshot.locationLabel,
       matches(r'Chapter 1 of 3 · Page 1 of [0-9]+$'),
@@ -700,7 +697,7 @@ void main() {
     expect(labels, isNotEmpty);
     expect(
       labels.every(
-        (label) => RegExp(r' · Page [0-9]+ of ≈?[0-9]+$').hasMatch(label),
+        (label) => RegExp(r' · Page [0-9]+ of [0-9]+$').hasMatch(label),
       ),
       isTrue,
     );
@@ -716,13 +713,13 @@ void main() {
     );
     expect(
       engine.snapshot.locationLabel,
-      matches(r'Chapter 2 of 3 · Page 1 of ≈?[0-9]+$'),
+      matches(r'Chapter 2 of 3 · Page 1 of [0-9]+$'),
     );
     await engine.updatePreferences(const ReaderPreferences(fontSize: 28));
     await tester.pumpAndSettle();
     expect(
       engine.snapshot.locationLabel,
-      matches(r'Chapter 2 of 3 · Page 1 of ≈?[0-9]+$'),
+      matches(r'Chapter 2 of 3 · Page 1 of [0-9]+$'),
     );
     expect(tester.takeException(), isNull);
   });

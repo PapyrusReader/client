@@ -187,9 +187,7 @@ class BookHeader extends StatelessWidget {
   Widget _buildProgressBar() => ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 320),
     child: BookProgressBar(
-      progress: book.displayProgress ?? 0,
-      currentPage: book.currentPage,
-      totalPages: book.pageCount,
+      book: book,
       onTap: book.isPhysical ? onUpdateProgress : null,
     ),
   );

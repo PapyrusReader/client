@@ -327,7 +327,12 @@ class _PapyrusState extends State<Papyrus> {
 
     _opdsLibrary = OpdsLibrary(widget.prefs, dataStore: _dataStore);
     final opdsCache = OpdsResourceCache(widget.prefs);
-    _opdsCatalogs = OpdsCatalogs(OpdsCatalogStore(widget.prefs), library: _opdsLibrary, cache: opdsCache);
+    _opdsCatalogs = OpdsCatalogs(
+      OpdsCatalogStore(widget.prefs),
+      library: _opdsLibrary,
+      cache: opdsCache,
+      preferences: _preferencesProvider,
+    );
     _opdsHttpClient = OpdsHttpClient(apiConfig: () => _syncSettingsProvider.activeApiConfig, cache: opdsCache);
 
     _opdsDownloads = OpdsDownloads(
@@ -353,6 +358,10 @@ class _PapyrusState extends State<Papyrus> {
       acquisitionAvailabilityProvider: _acquisitionAvailabilityProvider,
     );
 
+    if (urlStrategy case final AppPageHistory history) {
+      history.routeInformationProvider = _appRouter.router.routeInformationProvider;
+    }
+
     _readingTimer = ReadingTimerProvider(_dataStore);
     _timerNotifications = ReadingTimerNotifications(
       _readingTimer,
@@ -366,6 +375,10 @@ class _PapyrusState extends State<Papyrus> {
 
   @override
   void dispose() {
+    if (urlStrategy case final AppPageHistory history) {
+      history.routeInformationProvider = null;
+    }
+
     _timerNotifications.dispose();
     _readingTimer.dispose();
     _dataStore.removeListener(_handleFolderLibraryReady);

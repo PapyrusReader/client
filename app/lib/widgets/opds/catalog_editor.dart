@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/opds/opds_browser.dart';
 import 'package:papyrus/opds/opds_catalogs.dart';
-import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/acquisition/guarded_bottom_sheet_route.dart';
@@ -82,7 +81,7 @@ class _CatalogEditorState extends State<CatalogEditor> {
         throw const OpdsException('The active account changed. Close this editor and try again.');
       }
 
-      final uri = OpdsHttpClient.validateUri(Uri.parse(_url.text.trim()));
+      final uri = validateOpdsUri(Uri.parse(_url.text.trim()));
       final changedOrigin = widget.catalog != null && widget.catalog!.uri.origin != uri.origin;
 
       final credentials = !_clearCredentials && _username.text.isNotEmpty
@@ -139,7 +138,7 @@ class _CatalogEditorState extends State<CatalogEditor> {
               decoration: const InputDecoration(labelText: 'Catalog URL', hintText: 'https://example.com/opds'),
               validator: (value) {
                 try {
-                  OpdsHttpClient.validateUri(Uri.parse(value?.trim() ?? ''));
+                  validateOpdsUri(Uri.parse(value?.trim() ?? ''));
                   return null;
                 } catch (_) {
                   return 'Enter an HTTP(S) URL without credentials';
@@ -167,11 +166,21 @@ class _CatalogEditorState extends State<CatalogEditor> {
             ),
             if (widget.catalog != null) ...[
               const SizedBox(height: Spacing.sm),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Remove saved credentials'),
-                value: _clearCredentials,
-                onChanged: _saving ? null : (value) => setState(() => _clearCredentials = value!),
+              Theme(
+                data: Theme.of(context).copyWith(
+                  splashFactory: NoSplash.splashFactory,
+                  highlightColor: Colors.transparent,
+                  hoverColor: Colors.transparent,
+                ),
+                child: CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Remove saved credentials'),
+                  value: _clearCredentials,
+                  onChanged: _saving ? null : (value) => setState(() => _clearCredentials = value!),
+                  overlayColor: WidgetStateProperty.resolveWith(
+                    (states) => states.contains(WidgetState.focused) ? null : Colors.transparent,
+                  ),
+                ),
               ),
             ],
             if (_error != null)

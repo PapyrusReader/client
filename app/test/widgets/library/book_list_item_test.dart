@@ -291,7 +291,7 @@ void main() {
       expect(find.text('Completed'), findsOneWidget);
       final bar = find.byType(LinearProgressIndicator);
       expect(tester.widget<LinearProgressIndicator>(bar).value, 1);
-      expect(tester.widget<LinearProgressIndicator>(bar).color, Theme.of(tester.element(bar)).colorScheme.primary);
+      expect(tester.widget<LinearProgressIndicator>(bar).color, Theme.of(tester.element(bar)).colorScheme.tertiary);
       await tester.pumpWidget(
         buildListItem(book: finishedBook.copyWith(readingStatus: LibraryReadingStatus.inProgress)),
       );

@@ -111,7 +111,14 @@ void main() {
     addTearDown(provider.dispose);
     provider.setOfflineMode(true);
     final cleanup = Completer<void>();
-    final deletion = provider.deleteGuestAccount(() => cleanup.future);
+    final started = Completer<void>();
+
+    final deletion = provider.deleteGuestAccount(() {
+      started.complete();
+      return cleanup.future;
+    });
+
+    await started.future;
     provider.setOfflineMode(false);
     final repository = FakeAuthRepository()..bootstrapResult = _tokens('new-user');
     await provider.replaceRepository(repository);

@@ -51,8 +51,7 @@ The package scan can only see references in its analysis scope. [Ciach options](
 Run focused tests and `tools/papyrus check client`; for platform adapter changes,
 also compile web or the affected available native target. Run the full suite when
 the change spans shared composition/persistence. Distinguish analyzer warnings,
-formatting debt, actual failures, and unrun targets. The OPDS network smoke test
-needs `OPDS_SMOKE_URL`; it is not part of an ordinary offline test run.
+formatting debt, actual failures, and unrun targets.
 
 If wire payloads, auth flows, or sync fields change, also read the workspace
 `papyrus-sync-contract` skill. Do not broaden a client-only task into a backend

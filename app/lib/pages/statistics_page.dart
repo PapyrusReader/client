@@ -223,7 +223,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
           children: [
             for (final metric in [
               (_provider.totalReadingLabel, 'Reading time'),
-              ('${_provider.pagesRead}', _provider.hasEstimatedPages ? 'Pages read (estimated)' : 'Pages read'),
+              ('${_provider.pagesRead}', 'Pages read'),
               ('${_provider.totalBooks}', 'Books finished'),
               ('${_provider.daysRead}', 'Days read'),
             ])

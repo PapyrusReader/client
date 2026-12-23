@@ -94,8 +94,8 @@ void main() {
       expect(find.text('J.R.R. Tolkien'), findsOneWidget);
     });
 
-    testWidgets('compact card uses a single title line and exposes the full title to accessibility', (tester) async {
-      final book = testBook.copyWith(title: 'The Hobbit, or There and Back Again');
+    testWidgets('compact card allows two title lines and exposes the full title to accessibility', (tester) async {
+      final book = testBook.copyWith(title: 'The Hobbit, or There and Back Again, an illustrated edition');
 
       await tester.pumpWidget(
         buildCard(book: book, compact: true, cardSize: const Size(82, 150), theme: AppTheme.dark),
@@ -104,7 +104,7 @@ void main() {
       final title = find.text(book.title);
       final titleWidget = tester.widget<Text>(title);
       expect(titleWidget.style?.fontSize, lessThan(AppTheme.dark.textTheme.titleSmall!.fontSize!));
-      expect(titleWidget.maxLines, 1);
+      expect(titleWidget.maxLines, 2);
       expect(titleWidget.overflow, TextOverflow.ellipsis);
       expect(tester.renderObject<RenderParagraph>(title).didExceedMaxLines, isTrue);
       expect(tester.getSemantics(title).label, contains(book.title));
@@ -124,7 +124,7 @@ void main() {
     });
 
     testWidgets('a regular card reveals its truncated title on hover and keyboard focus', (tester) async {
-      final book = testBook.copyWith(title: 'The Hobbit, or There and Back Again');
+      final book = testBook.copyWith(title: 'The Hobbit, or There and Back Again, an illustrated edition');
 
       await tester.pumpWidget(
         buildCard(
@@ -137,7 +137,7 @@ void main() {
       );
 
       final gridTitle = find.text(book.title).last;
-      expect(tester.widget<Text>(gridTitle).maxLines, 1);
+      expect(tester.widget<Text>(gridTitle).maxLines, 2);
       final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await pointer.addPointer(location: tester.getCenter(gridTitle));
       await tester.pumpAndSettle();
@@ -156,7 +156,7 @@ void main() {
     });
 
     testWidgets('the truncated title tooltip opens and closes without animation in e-ink', (tester) async {
-      final book = testBook.copyWith(title: 'The Hobbit, or There and Back Again');
+      final book = testBook.copyWith(title: 'The Hobbit, or There and Back Again, an illustrated edition');
 
       await tester.pumpWidget(
         buildCard(book: book, compact: true, cardSize: const Size(82, 160), theme: AppTheme.eink, onTap: () {}),
@@ -213,7 +213,7 @@ void main() {
         ),
       );
 
-      expect(find.byTooltip('Physical'), findsOneWidget);
+      expect(find.text('Physical'), findsOneWidget);
       expect(find.byTooltip('Saved'), findsNothing);
       expect(find.text('J.R.R. Tolkien'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -242,12 +242,12 @@ void main() {
               );
 
               final formatIcon = find.byIcon(physical ? Icons.menu_book_outlined : Icons.description_outlined);
-              expect(formatIcon, findsOneWidget);
+              expect(formatIcon, findsNothing);
               expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
-              expect(find.text('Completed'), findsOneWidget);
+              expect(find.text('Completed'), findsNothing);
               final bar = tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
-              expect(bar.color, theme.colorScheme.primary);
-              expect(find.byTooltip(book.formatLabel), findsOneWidget);
+              expect(bar.color, theme.colorScheme.tertiary);
+              expect(find.text(book.formatLabel), findsOneWidget);
               expect(tester.takeException(), isNull);
             },
           );

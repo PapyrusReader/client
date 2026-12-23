@@ -181,13 +181,7 @@ class AppRouter {
                     routes: [catalogBookRoute()],
                     pageBuilder: (context, state) => NoTransitionPage(
                       key: state.pageKey,
-                      child: CatalogsPage(
-                        catalogId: state.pathParameters['catalogId'],
-                        feedUri: Uri.tryParse(state.uri.queryParameters['feed'] ?? '')?.hasScheme == true
-                            ? Uri.tryParse(state.uri.queryParameters['feed']!)
-                            : null,
-                        query: state.uri.queryParameters['q'] ?? '',
-                      ),
+                      child: CatalogsPage.fromRoute(state),
                     ),
                   ),
                 ],

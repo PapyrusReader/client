@@ -48,7 +48,6 @@ final _link = OpdsLink(
 
 class _PendingHttp extends OpdsHttpClient {
   final response = Completer<OpdsResponse>();
-  void Function(int, int?)? progress;
 
   @override
   Future<OpdsResponse> get(
@@ -59,15 +58,12 @@ class _PendingHttp extends OpdsHttpClient {
     void Function(int, int?)? onProgress,
     int maxBytes = 8 * 1024 * 1024,
   }) {
-    progress = onProgress;
-
     cancellation?.addListener(() {
       if (!response.isCompleted) {
         response.completeError(const OpdsCancelled());
       }
     });
 
-    onProgress?.call(20, 100);
     return response.future;
   }
 }
@@ -240,7 +236,6 @@ void main() {
     final gateway = _PendingHttp();
     final downloads = OpdsDownloads(httpClient: gateway, captureImport: _unusedSession);
     final operation = downloads.start(_catalog, _publication, _link);
-    gateway.progress!(20, null);
 
     await tester.pumpWidget(
       MaterialApp(
@@ -263,9 +258,9 @@ void main() {
 
     await tester.tap(find.byTooltip('Downloads'));
     await tester.pump();
-    final progress = find.byType(AppLinearProgressIndicator);
+    final progress = find.byType(AppCircularProgressIndicator);
     expect(AppMotion.disabled(tester.element(progress)), isTrue);
-    expect(tester.widget<AppLinearProgressIndicator>(progress).value, isNull);
+    expect(tester.widget<AppCircularProgressIndicator>(progress).value, isNull);
     await tester.pumpAndSettle();
     expect(tester.binding.hasScheduledFrame, isFalse);
     expect(tester.takeException(), isNull);
@@ -358,7 +353,7 @@ void main() {
     expect(find.text('Save').hitTestable(), findsOneWidget);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(catalogs.catalogs.single.name, 'My catalog');
+    expect(catalogs.catalogs.map((catalog) => catalog.name), contains('My catalog'));
     expect(find.byType(BottomSheet), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -375,10 +370,10 @@ void main() {
     await tester.tap(find.byTooltip('Downloads'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('opds-sheet-header')), findsOneWidget);
-    expect(find.text('Downloading · 20%'), findsOneWidget);
-    gateway.progress!(70, 100);
-    await tester.pumpAndSettle();
-    expect(tester.widget<AppLinearProgressIndicator>(find.byType(AppLinearProgressIndicator)).value, .7);
+    expect(find.text('Adding to library…'), findsOneWidget);
+    final stop = find.byTooltip('Cancel download');
+    expect(tester.getSize(stop), const Size.square(48));
+    expect(tester.getCenter(stop), tester.getCenter(find.byType(AppCircularProgressIndicator)));
     expect(find.byTooltip('Dismiss download'), findsNothing);
     await tester.tap(find.byTooltip('Cancel download'));
     await operation;
@@ -418,19 +413,23 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final gateway = _PendingHttp();
+    final importing = Completer<void>();
     final finish = Completer<Book>();
 
     final downloads = OpdsDownloads(
       httpClient: gateway,
       captureImport: () => BookImportSession(
-        process: (_, _) async => const BookImportResult(
-          bookId: 'imported',
-          title: 'Book',
-          author: 'Author',
-          fileSize: 4,
-          fileHash: 'hash',
-          fileExtension: 'epub',
-        ),
+        process: (_, _) async {
+          await importing.future;
+          return const BookImportResult(
+            bookId: 'imported',
+            title: 'Book',
+            author: 'Author',
+            fileSize: 4,
+            fileHash: 'hash',
+            fileExtension: 'epub',
+          );
+        },
         deleteFile: (_) async {},
         commit: (_, _) => finish.future,
         isCurrent: () => true,
@@ -448,8 +447,9 @@ void main() {
           ),
         ),
         GoRoute(
-          path: '/library/details/:id',
-          builder: (_, state) => Scaffold(body: Text('Opened ${state.pathParameters['id']}')),
+          name: 'BOOK_READER',
+          path: '/library/read/:bookId',
+          builder: (_, state) => Scaffold(body: Text('Opened ${state.pathParameters['bookId']}')),
         ),
       ],
     );
@@ -467,9 +467,25 @@ void main() {
 
     await tester.tap(find.byTooltip('Downloads'));
     await tester.pumpAndSettle();
+    final ring = find.byType(AppCircularProgressIndicator);
+    final element = tester.element(ring);
+    final position = tester.getRect(ring);
+    void expectStableProgress() {
+      expect(find.text('Adding to library…'), findsOneWidget);
+      expect(tester.element(ring), same(element));
+      expect(tester.getRect(ring), position);
+    }
+
+    expectStableProgress();
     gateway.response.complete(OpdsResponse(uri: _link.uri, bytes: Uint8List.fromList([1, 2, 3]), headers: const {}));
     await tester.pumpAndSettle();
-    expect(find.text('Adding to library…'), findsOneWidget);
+    expect(downloads.jobs.single.status, OpdsDownloadStatus.importing);
+    expectStableProgress();
+    expect(find.byTooltip('Cancel download'), findsOneWidget);
+    importing.complete();
+    await tester.pumpAndSettle();
+    expect(downloads.jobs.single.status, OpdsDownloadStatus.committing);
+    expectStableProgress();
     expect(find.byTooltip('Cancel download'), findsNothing);
     expect(find.byTooltip('Dismiss download'), findsNothing);
     finish.complete(Book(id: 'imported', title: 'Book', author: 'Author', addedAt: DateTime(2026)));

@@ -1,9 +1,12 @@
 import 'package:xml/xml.dart';
 
+import 'opds_gutenberg.dart';
 import 'opds_models.dart';
+import 'opds_unglue.dart';
 
 const _atom = 'http://www.w3.org/2005/Atom';
-const _opds = 'http://opds-spec.org/2010/catalog';
+const _opds = {'http://opds-spec.org/2010/catalog', 'http://opds-spec.org/'};
+const openSearchNamespace = 'http://a9.com/-/spec/opensearch/1.1/';
 const _dc = {'http://purl.org/dc/terms/', 'http://purl.org/dc/elements/1.1/'};
 
 class OpdsXmlParser {
@@ -27,19 +30,25 @@ class OpdsXmlParser {
       return OpdsFeed(uri: uri, title: title, publications: [_publication(root, base)]);
     }
 
-    final links = _links(root, base);
+    final links = _links(root, base).map((link) => Gutenberg.searchLink(uri, link)).toList();
+    if (!links.any((link) => link.hasRel('search'))) {
+      if (Unglue.searchLink(uri) case final search?) {
+        links.add(search);
+      }
+    }
+
     final navigation = <OpdsLink>[];
     final publications = <OpdsPublication>[];
     final groups = <String, _GroupBuilder>{};
 
     for (final entry in _children(root, 'entry')) {
-      final book = _publication(entry, xmlBase(entry, base));
+      final book = Gutenberg.preview(uri, _publication(entry, xmlBase(entry, base)));
       final isPublication = book.links.any((link) => link.isAcquisition) || book.detailLink != null;
 
       final entryNavigation = isPublication
           ? <OpdsLink>[]
           : book.links
-                .where(_isNavigation)
+                .where((link) => _isNavigation(link) && !Gutenberg.isSocialLink(uri, link))
                 .map(
                   (link) => OpdsLink(
                     uri: link.uri,
@@ -86,13 +95,16 @@ class OpdsXmlParser {
         continue;
       }
 
-      final group = element.getAttribute('facetGroup', namespace: _opds) ?? 'Filters';
+      final group = _opdsAttribute(element, 'facetGroup') ?? 'Filters';
       facets.putIfAbsent(group, () => []).add(link);
     }
 
     return OpdsFeed(
       uri: uri,
       title: title,
+      startIndex: _searchNumber(root, 'startIndex'),
+      totalItems: _searchNumber(root, 'totalResults'),
+      itemsPerPage: _searchNumber(root, 'itemsPerPage'),
       links: links,
       navigation: navigation,
       publications: publications,
@@ -101,11 +113,13 @@ class OpdsXmlParser {
     );
   }
 
+  static int? _searchNumber(XmlElement root, String name) {
+    final element = root.getElement(name, namespace: openSearchNamespace);
+    return int.tryParse(element?.innerText.trim() ?? '');
+  }
+
   static bool _isNavigation(OpdsLink link) {
-    if (link.hasRel('collection') ||
-        link.hasRel('self') ||
-        link.hasRel('http://opds-spec.org/image') ||
-        link.hasRel('http://opds-spec.org/image/thumbnail')) {
+    if (link.hasRel('collection') || link.hasRel('self') || link.isCover || link.isThumbnail) {
       return false;
     }
 
@@ -151,7 +165,7 @@ class OpdsXmlParser {
       links: links,
       images: links
           .where(
-            (link) => link.hasRel('http://opds-spec.org/image/thumbnail') || link.hasRel('http://opds-spec.org/image'),
+            (link) => link.isThumbnail || link.isCover,
           )
           .toList(),
     );
@@ -160,6 +174,9 @@ class OpdsXmlParser {
   static List<OpdsLink> _links(XmlElement parent, Uri base) =>
       _children(parent, 'link').map((element) => _link(element, base)).whereType<OpdsLink>().toList();
 
+  static String? _opdsAttribute(XmlElement element, String name) =>
+      _opds.map((namespace) => element.getAttribute(name, namespace: namespace)).nonNulls.firstOrNull;
+
   static OpdsLink? _link(XmlElement element, Uri base) {
     final href = element.getAttribute('href');
 
@@ -167,14 +184,18 @@ class OpdsXmlParser {
       return null;
     }
 
+    final uri = xmlBase(element, base).resolve(href);
+
     return OpdsLink(
-      uri: xmlBase(element, base).resolve(href),
+      uri: uri,
       title: element.getAttribute('title'),
-      type: element.getAttribute('type'),
+      type: Gutenberg.mediaType(uri, element.getAttribute('type')),
+      length: int.tryParse(element.getAttribute('length') ?? ''),
       rels: (element.getAttribute('rel') ?? 'alternate').split(RegExp(r'\s+')),
       templated: href.contains('{'),
+      activeFacet: const {'true', '1'}.contains(_opdsAttribute(element, 'activeFacet')),
       indirect: element.descendantElements.any(
-        (child) => child.name.local == 'indirectAcquisition' && child.name.namespaceUri == _opds,
+        (child) => child.name.local == 'indirectAcquisition' && _opds.contains(child.name.namespaceUri),
       ),
     );
   }

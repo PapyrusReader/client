@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/acquisition/acquisition_models.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
@@ -199,6 +200,7 @@ void main() {
         final search = find.byType(TextField);
         final searchState = tester.state(search);
         await tester.enterText(search, 'Dune');
+        await tester.pump(SearchField.debounce);
         await tester.pumpAndSettle();
 
         if (viewMode == LibraryViewMode.grid) {
@@ -229,6 +231,7 @@ void main() {
         expect(libraryProvider.selectedBookIds, {'book-2'});
 
         await tester.enterText(search, '1984');
+        await tester.pump(SearchField.debounce);
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Select all'));
         await tester.pumpAndSettle();
@@ -1604,7 +1607,7 @@ void main() {
         await tester.pump();
         expect(tester.takeException(), isNull);
         await tester.enterText(find.byType(TextField).first, 'Missing title');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.text('Search online for “Missing title”'), findsOneWidget);
         expect(tester.takeException(), isNull);
         downloadsProvider.dispose();

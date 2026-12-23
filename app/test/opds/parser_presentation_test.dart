@@ -94,12 +94,25 @@ void main() {
     expect(feed.navigation.first.imageUri, uri.resolve('fiction.jpg'));
   });
 
-  test('Gutenberg-style book navigation retains its author label and thumbnail', () {
+  test('Gutenberg keeps catalog sections and books while skipping social profiles', () {
     // Minimal shape observed at https://www.gutenberg.org/ebooks/search.opds/:
     // book links are subsections, with an author label in text content and a
-    // data URI placeholder image. Keep their metadata without guessing a type.
+    // data URI placeholder image. Only the known work URL identifies this as a book.
     final feed = OpdsParser.parse('''
       <feed xmlns="http://www.w3.org/2005/Atom"><title>All Books</title>
+        <link rel="search" type="application/opensearchdescription+xml" href="/catalog/osd-books.xml"/>
+        <entry><title>Facebook</title>
+          <link rel="subsection" type="application/atom+xml;profile=opds-catalog" href="https://www.facebook.com/gutenberg.new"/>
+        </entry>
+        <entry><title>Bluesky</title>
+          <link rel="subsection" type="application/atom+xml;profile=opds-catalog" href="https://bsky.app/profile/new.gutenberg.org"/>
+        </entry>
+        <entry><title>Mastodon</title>
+          <link rel="subsection" type="application/atom+xml;profile=opds-catalog" href="https://mastodon.social/@gutenberg_new"/>
+        </entry>
+        <entry><title>Popular</title>
+          <link rel="subsection" type="application/atom+xml;profile=opds-catalog" href="/ebooks/search.opds/?sort_order=downloads"/>
+        </entry>
         <entry><id>https://www.gutenberg.org/ebooks/1342.opds</id>
           <title>Pride and Prejudice</title><content type="text">Jane Austen</content>
           <link rel="subsection" type="application/atom+xml;profile=opds-catalog" href="/ebooks/1342.opds"/>
@@ -107,12 +120,13 @@ void main() {
         </entry>
       </feed>''', Uri.parse('https://www.gutenberg.org/ebooks/search.opds/'));
 
-    expect(feed.publications, isEmpty);
-    final link = feed.navigation.single;
-    expect(link.title, 'Pride and Prejudice');
-    expect(link.description, 'Jane Austen');
-    expect(link.uri.toString(), 'https://www.gutenberg.org/ebooks/1342.opds');
-    expect(link.imageUri!.scheme, 'data');
+    expect(feed.navigation.single.title, 'Popular');
+    expect(feed.searchLink!.template, 'https://www.gutenberg.org/ebooks/search.opds/?query={searchTerms}');
+    final book = feed.publications.single;
+    expect(book.title, 'Pride and Prejudice');
+    expect(book.authors, ['Jane Austen']);
+    expect(book.detailLink!.uri.toString(), 'https://www.gutenberg.org/ebooks/1342.opds');
+    expect(book.thumbnail!.uri.path, '/cache/epub/1342/pg1342.cover.medium.jpg');
   });
 
   test('JSON navigation retains optional descriptions and image links', () {

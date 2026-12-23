@@ -78,6 +78,77 @@ test database named `*_test` or `test_*`. The CLI validates the target and
 serializes runs. Run direct pytest commands one at a time against that database.
 Provider-backed auth tests require separate credentials and are opt-in.
 
+### Continuous integration
+
+| When | What runs |
+| --- | --- |
+| PR to `development` or `master` | [CI](.github/workflows/ci.yml) runs [affected checks](.github/scripts/affected.py). Unknown paths select every job. The required **Code quality checks** status fails if any selected job group fails, is cancelled or is skipped. |
+| Manual **CI** run | All component, platform, packaging and sync checks. |
+| Merge to either branch | [Client CI](.github/workflows/client-ci.yml) refreshes Codecov coverage when client inputs change. |
+| Monday or manual **Reader journeys and recovery** | [Browser history, native journeys](docs/JOURNEY_TESTING.md), architecture explorer and reader measurements. |
+| Production | [Release preparation, publication and retry](RELEASING.md) have separate controls. [Pages](.github/workflows/docs-deploy.yml) publishes documentation changes from `master`. |
+
+Changes confined to reader tests or browser scripts run the reader and web tests
+without building the three desktop examples. Android checks both distributions
+on one runner. The app and server share the [goal projection cases](app/test/goals/fixtures/projections.json).
+Changing those cases selects both suites.
+
+To preview the selected jobs after committing a change, run
+`git diff --no-renames --name-only -z origin/development...HEAD | python3 .github/scripts/affected.py`.
+Before adding a job, identify the failure it catches and check whether an existing
+component command already covers it. Put repeatable checks in the owning suite.
+Keep one-off investigations out of the default run.
+
+### Architecture and code health
+
+Use Python 3.12 and Node.js 22. Install the locked ast-grep CLI once per
+checkout and after changes to its lockfile. The combined `tools/papyrus check`
+also runs the architecture check.
+
+```sh
+npm ci --prefix tools/architecture
+tools/papyrus check architecture
+tools/papyrus architecture
+```
+
+Open `.local/papyrus-architecture.html` in a browser. Rebuild it after source
+changes. The runtime overview is maintained in `tools/architecture/explorer.html`.
+The dependency graph is generated from Dart directives and Python imports,
+including conditional branches and type-only imports. It cannot infer dynamic
+calls. Follow a file link to see its direct dependencies and the files that
+reference it. The graph includes local edits and works with a shallow clone.
+
+CI checks the reader public API, package independence, EPUB processor
+dependencies, storage and HTTP boundaries, and cycles. Each exception in
+`tools/architecture/baseline.txt` identifies one directed edge. Remove resolved
+entries with the fix. Explain any new exception in the PR and request human
+review. The CI summary flags sensitive areas for review. The client schema
+test separately compares replicated columns with PowerSync projections.
+
+Use [Papyrus in CodeScene](https://codescene.io/projects/89497) for code health,
+hotspots and files that change together. CodeScene analyzes `development`
+weekly and posts findings as annotations on GitHub pull request checks.
+
+In the Technical Debt system map, use **Search by path or glob** to review
+production and test code separately without removing tests from the analysis.
+
+| Scope | Search pattern |
+| --- | --- |
+| App, web, reader and server source | `client/{app/lib,app/web,server/papyrus,reader/lib}/**` |
+| Unit, widget, integration and Patrol tests | `**/{test,tests,integration_test,patrol_test}/**` |
+
+The [reader workflow](.github/workflows/resilience.yml) publishes the explorer
+in the `papyrus-architecture` artifact. When reader results are available,
+it includes `reader-stress.json` with measurements only. Keep raw screenshots, book paths and extracted text local.
+
+Compare [browser stress runs](reader/docs/VALIDATION.md#large-book-stress-checks)
+on the same hardware and books. Both options accept raw results or saved
+measurements. The current measurements are saved in `.local/reader-stress.json`.
+
+```sh
+tools/papyrus architecture --stress-results RESULTS.json --compare-stress previous/reader-stress.json
+```
+
 ### Rebuild the web database worker
 
 The web app includes a compiled PowerSync worker. Rebuild it after updating

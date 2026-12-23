@@ -58,12 +58,14 @@ void main() {
     for (var chapter = 1; chapter < 3; chapter++) {
       controller().jumpTo(controller().position.maxScrollExtent);
       await tester.pumpAndSettle();
+      expect(engine.snapshot.coverage.last.end, 1);
       await wheel(1, x: 1420);
       expect(engine.locator.spineIndex, chapter);
       expect(controller().offset, closeTo(0, 1));
     }
     controller().jumpTo(controller().position.maxScrollExtent);
     await tester.pumpAndSettle();
+    expect(engine.snapshot.coverage.last.end, 1);
     await wheel(1);
     expect(engine.locator.spineIndex, 2);
     for (var chapter = 1; chapter >= 0; chapter--) {

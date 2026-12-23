@@ -83,6 +83,25 @@ test('cover worker dispatches scoped storage, promotion, deletion and rejects un
   assert.ok(locks.length > 0);
 });
 
+test('EPUB container and cover attributes accept either XML quote style', () => {
+  const worker = vm.createContext({self: {}});
+  vm.runInContext(readFileSync(resolve(__dirname, '../../web/book_worker.js'), 'utf8'), worker);
+
+  for (const quote of ["'", '"']) {
+    const container = `<rootfiles><rootfile full-path=${quote}OEBPS/book.opf${quote}/></rootfiles>`;
+    assert.equal(worker.parseContainerXml(container), 'OEBPS/book.opf');
+
+    const cover = `<item id="front" href=${quote}art/cover.jpg${quote} media-type='image/jpeg'/>`;
+    const fallback = "<item properties='illustration cover-image' href='fallback.png' media-type='image/png'/>";
+    const meta = `<meta content='front' name=${quote}cover${quote}/>`;
+    const selected = worker.findCoverPath(meta + fallback + cover);
+    assert.equal(selected.coverPath, 'art/cover.jpg');
+    assert.equal(selected.coverMimeType, 'image/jpeg');
+    assert.equal(worker.findCoverPath(meta.replace('name=', 'NAME=') + cover).coverPath, 'art/cover.jpg');
+    assert.equal(worker.findCoverPath(fallback).coverPath, 'fallback.png');
+  }
+});
+
 test('remaining book formats retain their bytes, extension and checksum in OPFS', async () => {
   const root = directory();
   const responses = [];
@@ -102,9 +121,12 @@ test('remaining book formats retain their bytes, extension and checksum in OPFS'
   assert.equal(await usage(), 0);
   for (const format of ['mobi', 'azw3', 'txt', 'cbz', 'cbr']) {
     const bytes = new Uint8Array([1, 2, 3, 4]);
-    await context.self.onmessage({data: {type: 'process', bookId: format, format, fileData: bytes.buffer, metadata: {title: 'Book'}}});
+    await context.self.onmessage({data: {
+      type: 'process', requestId: 'import-' + format, bookId: format, format, fileData: bytes.buffer, metadata: {title: 'Book'},
+    }});
     const result = responses.at(-1);
     assert.equal(result.type, 'success');
+    assert.equal(result.requestId, 'import-' + format);
     assert.equal(result.fileHash, require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
     const books = await root.getDirectoryHandle('books', {create: false});
     const stored = await books.getFileHandle(`${format}.${format}`, {create: false});
@@ -115,6 +137,7 @@ test('remaining book formats retain their bytes, extension and checksum in OPFS'
     await context.self.onmessage({data: {
       type: 'clearCachedBookFiles', requestId: 'clear', bookIds: ['mobi', 'txt', 'missing'],
     }});
+    assert.equal(responses.at(-1).requestId, 'clear');
     return responses.at(-1);
   };
   const books = await root.getDirectoryHandle('books', {create: false});

@@ -115,6 +115,22 @@ void main() {
       expect(tester.getRect(find.text('List')).left, lessThan(tester.getRect(find.text('Status · 2')).left));
     });
 
+    testWidgets('sort sheet marks the current order and applies one selection', (tester) async {
+      await pumpChips(tester);
+      await tester.tap(find.byTooltip('Sort books'));
+      await tester.pumpAndSettle();
+
+      final current = find.widgetWithText(ListTile, LibrarySortOption.lastRead.label);
+      expect(tester.widget<ListTile>(current).selected, isTrue);
+      expect(find.descendant(of: current, matching: find.byIcon(Icons.check_rounded)), findsOneWidget);
+      await tester.tap(find.widgetWithText(ListTile, LibrarySortOption.titleAZ.label));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(libraryProvider.sortOption, LibrarySortOption.titleAZ);
+      expect(find.text(LibrarySortOption.titleAZ.label), findsOneWidget);
+    });
+
     testWidgets('favorite selection sheet updates the shared filter model', (tester) async {
       await pumpChips(tester);
       await tester.tap(find.text('Favorites'));

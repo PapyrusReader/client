@@ -35,6 +35,7 @@ class PreferencesProvider extends ChangeNotifier {
   // Library
   static const _keyDefaultViewMode = 'default_view_mode';
   static const _keyBooksGridItemWidth = 'library_grid_item_width';
+  static const _keyCatalogsGridItemWidth = 'catalogs_grid_item_width';
   static const _keyShelvesGridItemWidth = 'shelves_grid_item_width';
   static const _keyDefaultSortOrder = 'default_sort_order';
   static const _keyMetadataSource = 'metadata_source';
@@ -196,6 +197,7 @@ class PreferencesProvider extends ChangeNotifier {
 
   String _gridItemWidthKey(CollectionGridSection section) => switch (section) {
     CollectionGridSection.books => _keyBooksGridItemWidth,
+    CollectionGridSection.catalogs => _keyCatalogsGridItemWidth,
     CollectionGridSection.shelves => _keyShelvesGridItemWidth,
   };
 

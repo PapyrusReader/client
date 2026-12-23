@@ -24,7 +24,7 @@ jobs:
         run: flutter test --no-pub test/folders test/updates
       - name: Prepare preview version and endpoints
         run: |
-          python ../tools/release/version.py client --endpoints
+          python ../tools/release/version.py --endpoints
           if ($LASTEXITCODE -ne 0) { throw 'Invalid preview endpoints' }
           $Manifest = Get-Content pubspec.yaml -Raw
           if ($Manifest -notmatch '(?m)^version: ([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]*)\s*$') { throw 'Invalid client version' }

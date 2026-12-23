@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from papyrus import main
+from papyrus.config import Settings
 from papyrus.services import account_deletion, acquisition_monitor
 
 
@@ -17,6 +18,10 @@ def isolated_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
         await asyncio.Event().wait()
 
     monkeypatch.setattr(account_deletion, "run_cleanup", run_cleanup)
+
+
+def test_monitor_has_no_import_directory_by_default() -> None:
+    assert Settings.model_fields["acquisition_import_root"].default is None
 
 
 async def test_lifespan_starts_and_stops_configured_acquisition_monitor(

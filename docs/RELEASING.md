@@ -185,7 +185,7 @@ The host serves `/srv/apps/papyrus/deploy/web/current` through its existing Cadd
 container. Keep the parent `web` directory mounted; mounting the symlink target
 would prevent activation of subsequent releases.
 
-1. Configure the [web host layout](../server/deploy/README.md#updating-the-web-delivery-layout). The server guide includes conversion of an existing flat directory and Caddy validation.
+1. Configure the [web host layout](../server/deploy/README.md#web-delivery-layout) with the verified web ZIP on first installation.
 2. Install `tools/client/install_web.py` as root-owned
    `/usr/local/lib/papyrus-web/install_web.py` on the host. Give a dedicated
    `papyrus-web-deploy` user write access only to the web artifact directory;

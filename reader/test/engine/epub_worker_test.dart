@@ -4,12 +4,57 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:papyrus_reader/papyrus_reader.dart';
 import 'package:papyrus_reader/src/engine/epub/worker/epub_worker.dart';
+import 'package:papyrus_reader/src/engine/epub/worker/epub_worker_factory.dart';
 import 'package:papyrus_reader/src/engine/epub/worker/epub_content.dart';
 
 import '../support/synthetic_epub.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('a non-linear cover does not hide explicitly linear chapters', () async {
+    final worker = await createEpubWorker();
+    addTearDown(worker.dispose);
+    final book = await worker.open(
+      syntheticEpub(
+        reversedToc: true,
+        firstChapterBody: '<img src="../images/pixel.png"/>',
+        spineItems: '''
+          <itemref idref="chapter1" linear="no"/>
+          <itemref idref="chapter2" linear="yes"/>
+          <itemref idref="chapter3" linear="yes"/>''',
+      ),
+    );
+
+    expect(book['count'], 3);
+    expect((await worker.chapter(0))['html'], contains('data:image/'));
+    expect((await worker.chapter(1))['html'], contains('Second chapter body.'));
+    expect((await worker.chapter(2))['html'], contains('Third chapter body.'));
+  });
+
+  test(
+    'indexes inline page markers and page list links in normalized spine order',
+    () async {
+      final worker = await createEpubWorker();
+      addTearDown(worker.dispose);
+      final book = await worker.open(
+        syntheticEpub(
+          firstChapterBody:
+              '<p><span epub:type="pagebreak" title="1"></span>Start'
+              '<span role="doc-pagebreak" title="Chapter" aria-label="2"></span>end.</p>',
+          secondChapterBody: '<p id="next">Next chapter.</p>',
+          pageList:
+              '<nav epub:type="page-list"><a href="text/chapter2.xhtml#next" aria-label="Page 3"></a></nav>',
+        ),
+      );
+
+      expect(book['pages'], [
+        [0, 1],
+        [5, 2],
+        [10, 3],
+      ]);
+    },
+  );
+
   test('named XHTML anchors do not underline the surrounding book text', () {
     final content = collectEpubContent('<a id="chapter"/><p>Book text</p>');
     final block = (content['blocks'] as List).single as Map;

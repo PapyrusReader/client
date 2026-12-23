@@ -2,12 +2,27 @@ import 'package:papyrus/widgets/shared/sheet_choice_buttons.dart';
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:papyrus/widgets/shared/bottom_sheet_actions.dart';
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/library/collection_filter_row.dart';
 import 'package:papyrus/widgets/library/collection_grid_layout.dart';
 import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:papyrus/providers/collection_grid_density.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/app_motion_control.dart';
+
+// Keep the row's context because a view change can replace the chip while the sheet is open.
+CollectionFilterChip buildCollectionViewChip(
+  BuildContext context,
+  CollectionViewControls controls, {
+  VoidCallback? onChanged,
+}) => CollectionFilterChip(
+  label: controls.viewMode.label,
+  semanticLabel: 'View mode',
+  icon: controls.viewMode == LibraryViewMode.grid ? Icons.grid_view : Icons.view_list,
+  isSelected: controls.viewMode != LibraryViewMode.grid,
+  tooltip: 'Change view mode',
+  onPressed: () => showCollectionViewSheet(context, controls, onChanged: onChanged),
+);
 
 /// Shared grid/list and column controls for Library collections.
 Future<void> showCollectionViewSheet(

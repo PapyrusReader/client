@@ -24,124 +24,62 @@ class BookImportService {
   /// Timeout for worker operations before they are considered failed.
   static const _timeout = Duration(seconds: 30);
 
-  /// Pending requests keyed by '$action:$bookId'.
+  // Multiple requests for the same book can finish out of order.
   final Map<String, Completer<JSObject>> _pending = {};
 
-  /// Returns the cached worker, creating it lazily on first access.
-  /// The single `onmessage` handler is registered here so concurrent calls
-  /// do not overwrite each other's handler.
-  web.Worker _getWorker() {
-    if (_worker != null) {
-      return _worker!;
+  web.Worker _createWorker() {
+    final worker = web.Worker('book_worker.js?v=8'.toJS);
+
+    // Keep web.Event at the JS boundary. dart2wasm can drop callbacks typed
+    // with a more specific event subclass.
+    worker.addEventListener('error', ((web.Event _) => _failPending(Exception('Worker error'))).toJS);
+    worker.addEventListener('message', _handleMessage.toJS);
+    return worker;
+  }
+
+  void _handleMessage(web.Event event) {
+    final data = (event as web.MessageEvent).data;
+
+    if (data == null) {
+      _failPending(Exception('Worker returned null data'));
+      return;
     }
 
-    // Refresh cached workers when the import protocol changes.
-    final worker = web.Worker('book_worker.js?v=6'.toJS);
+    final response = data as JSObject;
+    final type = _jsToNullableString(response['type']);
 
-    // Use web.Event (not web.MessageEvent) as the callback parameter type.
-    // dart2wasm may silently drop callbacks when the parameter type is a
-    // specific Event subclass that the runtime cannot match to the JS object.
-    worker.addEventListener(
-      'error',
-      ((web.Event _) {
-        final error = Exception('Worker error');
+    if (type != 'success' && type != 'error') {
+      return;
+    }
 
-        for (final c in _pending.values) {
-          if (!c.isCompleted) {
-            c.completeError(error);
-          }
-        }
+    final requestId = _jsToNullableString(response['requestId']);
 
-        _pending.clear();
-      }).toJS,
-    );
+    if (requestId == null) {
+      if (type == 'error') {
+        _failPending(_workerError(response));
+      }
 
-    worker.addEventListener(
-      'message',
-      ((web.Event e) {
-        final event = e as web.MessageEvent;
-        final data = event.data;
+      return;
+    }
 
-        if (data == null || data.isNull || data.isUndefined) {
-          final error = Exception('Worker returned null data');
+    // Late or duplicate replies must not settle another request.
+    final request = _pending.remove(requestId);
 
-          for (final c in _pending.values) {
-            if (!c.isCompleted) {
-              c.completeError(error);
-            }
-          }
+    if (type == 'error') {
+      request?.completeError(_workerError(response));
+    } else {
+      request?.complete(response);
+    }
+  }
 
-          _pending.clear();
-          return;
-        }
+  Exception _workerError(JSObject response) => Exception(_jsToNullableString(response['message']) ?? 'Unknown error');
 
-        final obj = data as JSObject;
-        final type = _jsToNullableString(obj['type']);
+  void _failPending(Object error) {
+    for (final request in _pending.values) {
+      request.completeError(error);
+    }
 
-        if (type == 'error') {
-          final message = _jsToNullableString(obj['message']) ?? 'Unknown error';
-          final error = Exception(message);
-          final action = _jsToNullableString(obj['action']);
-          final requestId = _jsToNullableString(obj['requestId']);
-          final bookId = _jsToNullableString(obj['bookId']);
-
-          if (requestId != null) {
-            final c = _pending.remove(requestId);
-
-            if (c != null && !c.isCompleted) {
-              c.completeError(error);
-            }
-
-            // A late response to a timed-out request must not fail unrelated work.
-            return;
-          }
-
-          if (action != null && bookId != null) {
-            final key = '$action:$bookId';
-            final c = _pending.remove(key);
-
-            if (c != null && !c.isCompleted) {
-              c.completeError(error);
-              return;
-            }
-          }
-
-          for (final c in _pending.values) {
-            if (!c.isCompleted) {
-              c.completeError(error);
-            }
-          }
-
-          _pending.clear();
-          return;
-        }
-
-        if (type == 'success') {
-          final action = _jsToNullableString(obj['action']);
-          final requestId = _jsToNullableString(obj['requestId']);
-          final bookId = _jsToNullableString(obj['bookId']);
-          final key = requestId ?? (action != null && bookId != null ? '$action:$bookId' : null);
-
-          if (key == null) {
-            debugPrint(
-              'BookImportService: success message with null '
-              'action=$action bookId=$bookId requestId=$requestId — ignoring',
-            );
-
-            return;
-          }
-
-          final c = _pending.remove(key);
-
-          if (c != null && !c.isCompleted) {
-            c.complete(obj);
-          }
-        }
-      }).toJS,
-    );
-
-    _worker = worker;
-    return worker;
+    _pending.clear();
   }
 
   /// Processes a book file and stores it in OPFS via the web worker.
@@ -168,58 +106,45 @@ class BookImportService {
       throw ArgumentError('Unsupported format: $ext.');
     }
 
-    JSObject? metadata;
-
-    if (ext != 'epub' && ext != 'pdf') {
-      metadata = JSObject();
-      metadata['title'] = p.basenameWithoutExtension(filename).toJS;
-      metadata['author'] = 'Unknown Author'.toJS;
-    }
-
-    if (ext == 'pdf') {
-      try {
-        final extracted = extractPdfMetadata(bytes);
-
-        if (extracted.pageCount == null || extracted.pageCount! < 1) {
-          throw const FormatException('PDF contains no readable pages.');
-        }
-
-        metadata = JSObject();
-        metadata['title'] = (extracted.title ?? p.basenameWithoutExtension(filename)).toJS;
-        metadata['author'] = extracted.primaryAuthor.toJS;
-        metadata['description'] = extracted.description?.toJS;
-        metadata['pageCount'] = extracted.pageCount!.toJS;
-      } catch (_) {
-        throw const FormatException('Could not read this PDF. It may be damaged or password-protected.');
-      }
-    }
-
-    final completer = Completer<JSObject>();
-    final worker = _getWorker();
-    _pending['process:$bookId'] = completer;
-
-    // Batch imports retain their bytes for retries. Transfer a copy so a
-    // failed worker operation does not detach the selected file's buffer.
-    final actualBytes = Uint8List.fromList(bytes);
-
-    final jsBuffer = actualBytes.buffer.toJS;
     final message = JSObject();
-    message['type'] = 'process'.toJS;
     message['format'] = ext.toJS;
-    message['metadata'] = metadata;
+    message['metadata'] = _importMetadata(ext, filename, bytes);
     message['bookId'] = bookId.toJS;
-    message['fileData'] = jsBuffer;
-    worker.postMessage(message, [jsBuffer].toJS);
+    final result = await _sendRequest('process', message, bytes: bytes);
+    return _parseImportResult(result, bookId, ext);
+  }
 
-    final obj = await completer.future.timeout(
-      _timeout,
-      onTimeout: () {
-        _pending.remove('process:$bookId');
-        throw TimeoutException('Book import timed out after ${_timeout.inSeconds}s', _timeout);
-      },
-    );
+  JSObject? _importMetadata(String extension, String filename, Uint8List bytes) {
+    // The worker extracts EPUB metadata while unpacking the book.
+    if (extension == 'epub') {
+      return null;
+    }
 
-    return _parseImportResult(obj, bookId, ext);
+    final metadata = JSObject();
+    final title = p.basenameWithoutExtension(filename);
+
+    if (extension != 'pdf') {
+      metadata['title'] = title.toJS;
+      metadata['author'] = 'Unknown Author'.toJS;
+      return metadata;
+    }
+
+    try {
+      final extracted = extractPdfMetadata(bytes);
+      final pageCount = extracted.pageCount;
+
+      if (pageCount == null || pageCount < 1) {
+        throw const FormatException('PDF contains no readable pages.');
+      }
+
+      metadata['title'] = (extracted.title ?? title).toJS;
+      metadata['author'] = extracted.primaryAuthor.toJS;
+      metadata['description'] = extracted.description?.toJS;
+      metadata['pageCount'] = pageCount.toJS;
+      return metadata;
+    } catch (_) {
+      throw const FormatException('Could not read this PDF. It may be damaged or password-protected.');
+    }
   }
 
   /// Deletes a stored book file from OPFS by [bookId].
@@ -230,21 +155,9 @@ class BookImportService {
       throw UnsupportedError('BookImportService is only supported on web.');
     }
 
-    final completer = Completer<JSObject>();
-    final worker = _getWorker();
-    _pending['delete:$bookId'] = completer;
     final message = JSObject();
-    message['type'] = 'delete'.toJS;
     message['bookId'] = bookId.toJS;
-    worker.postMessage(message);
-
-    await completer.future.timeout(
-      _timeout,
-      onTimeout: () {
-        _pending.remove('delete:$bookId');
-        throw TimeoutException('Delete timed out after ${_timeout.inSeconds}s', _timeout);
-      },
-    );
+    await _sendRequest('delete', message);
   }
 
   /// Retrieves the raw file bytes for a stored book from OPFS.
@@ -256,29 +169,10 @@ class BookImportService {
       throw UnsupportedError('BookImportService is only supported on web.');
     }
 
-    final completer = Completer<JSObject>();
-    final worker = _getWorker();
-    _pending['getFile:$bookId'] = completer;
     final message = JSObject();
-    message['type'] = 'getFile'.toJS;
     message['bookId'] = bookId.toJS;
-    worker.postMessage(message);
-
-    final obj = await completer.future.timeout(
-      _timeout,
-      onTimeout: () {
-        _pending.remove('getFile:$bookId');
-        throw TimeoutException('Get file timed out after ${_timeout.inSeconds}s', _timeout);
-      },
-    );
-
-    final fileDataJs = obj['fileData'];
-
-    if (fileDataJs == null || fileDataJs.isNull || fileDataJs.isUndefined) {
-      return null;
-    }
-
-    return (fileDataJs as JSArrayBuffer).toDart.asUint8List();
+    final response = await _sendRequest('getFile', message);
+    return _fileBytes(response['fileData']);
   }
 
   /// Checks whether a stored book exists without transferring its contents
@@ -288,23 +182,10 @@ class BookImportService {
       throw UnsupportedError('BookImportService is only supported on web.');
     }
 
-    final completer = Completer<JSObject>();
-    final worker = _getWorker();
-    _pending['hasFile:$bookId'] = completer;
     final message = JSObject();
-    message['type'] = 'hasFile'.toJS;
     message['bookId'] = bookId.toJS;
-    worker.postMessage(message);
-
-    final obj = await completer.future.timeout(
-      _timeout,
-      onTimeout: () {
-        _pending.remove('hasFile:$bookId');
-        throw TimeoutException('File check timed out after ${_timeout.inSeconds}s', _timeout);
-      },
-    );
-
-    return (obj['exists'] as JSBoolean).toDart;
+    final response = await _sendRequest('hasFile', message);
+    return (response['exists'] as JSBoolean).toDart;
   }
 
   /// Counts the current library's book files without transferring their contents.
@@ -343,27 +224,10 @@ class BookImportService {
       throw ArgumentError('Book file extension cannot be empty.');
     }
 
-    final completer = Completer<JSObject>();
-    final worker = _getWorker();
-    _pending['storeFile:$bookId'] = completer;
-
-    // The reader opens the downloaded bytes immediately after caching them.
-    // Only transfer ownership of a copy to the worker.
-    final jsBuffer = Uint8List.fromList(bytes).buffer.toJS;
     final message = JSObject();
-    message['type'] = 'storeFile'.toJS;
     message['format'] = normalizedExtension.toJS;
     message['bookId'] = bookId.toJS;
-    message['fileData'] = jsBuffer;
-    worker.postMessage(message, [jsBuffer].toJS);
-
-    await completer.future.timeout(
-      _timeout,
-      onTimeout: () {
-        _pending.remove('storeFile:$bookId');
-        throw TimeoutException('Store file timed out after ${_timeout.inSeconds}s', _timeout);
-      },
-    );
+    await _sendRequest('storeFile', message, bytes: bytes);
   }
 
   Future<Uint8List?> getCoverFile(MediaStorageScope scope, String mediaId) async {
@@ -407,66 +271,43 @@ class BookImportService {
     required String bookId,
     required String mediaId,
   }) async {
-    await _sendCoverRequest(
-      type: 'promoteCover',
-      scope: scope,
-      bucket: CoverStorageBucket.pending,
-      mediaId: bookId,
-      targetMediaId: mediaId,
-    );
+    final message = _coverMessage(scope, CoverStorageBucket.pending, bookId);
+    message['targetMediaId'] = mediaId.toJS;
+    await _sendRequest('promoteCover', message);
   }
 
   Future<Uint8List?> _getCoverFile(MediaStorageScope scope, CoverStorageBucket bucket, String id) async {
-    final obj = await _sendCoverRequest(type: 'getCover', scope: scope, bucket: bucket, mediaId: id);
-    final fileDataJs = obj['fileData'];
-
-    if (fileDataJs == null || fileDataJs.isNull || fileDataJs.isUndefined) {
-      return null;
-    }
-
-    return (fileDataJs as JSArrayBuffer).toDart.asUint8List();
+    final obj = await _sendRequest('getCover', _coverMessage(scope, bucket, id));
+    return _fileBytes(obj['fileData']);
   }
 
+  static Uint8List? _fileBytes(JSAny? value) => (value as JSArrayBuffer?)?.toDart.asUint8List();
+
   Future<void> _storeCoverFile(MediaStorageScope scope, CoverStorageBucket bucket, String id, Uint8List bytes) async {
-    await _sendCoverRequest(type: 'storeCover', scope: scope, bucket: bucket, mediaId: id, bytes: bytes);
+    await _sendRequest('storeCover', _coverMessage(scope, bucket, id), bytes: bytes);
   }
 
   Future<void> _deleteCoverFile(MediaStorageScope scope, CoverStorageBucket bucket, String id) async {
-    await _sendCoverRequest(type: 'deleteCover', scope: scope, bucket: bucket, mediaId: id);
+    await _sendRequest('deleteCover', _coverMessage(scope, bucket, id));
     LocalCoverImageProvider.evictKey(scopeKey: scope.persistenceKey, bucket: bucket, fileId: id);
   }
 
   Future<void> clearCachedCovers(MediaStorageScope scope) async {
-    await _sendCoverRequest(type: 'clearCachedCovers', scope: scope, bucket: CoverStorageBucket.cached);
+    await _sendRequest('clearCachedCovers', _coverMessage(scope, CoverStorageBucket.cached), bulk: true);
   }
 
   Future<void> clearCoverFiles(MediaStorageScope scope) async {
-    await _sendCoverRequest(type: 'clearCovers', scope: scope, bucket: CoverStorageBucket.cached);
+    await _sendRequest('clearCovers', _coverMessage(scope, CoverStorageBucket.cached), bulk: true);
   }
 
   /// Terminates the Web Worker and releases resources.
   void dispose() {
     _worker?.terminate();
     _worker = null;
-    final error = StateError('BookImportService was disposed');
-
-    for (final c in _pending.values) {
-      if (!c.isCompleted) {
-        c.completeError(error);
-      }
-    }
-
-    _pending.clear();
+    _failPending(StateError('BookImportService was disposed'));
   }
 
-  Future<JSObject> _sendCoverRequest({
-    required String type,
-    required MediaStorageScope scope,
-    required CoverStorageBucket bucket,
-    String? mediaId,
-    String? targetMediaId,
-    Uint8List? bytes,
-  }) async {
+  JSObject _coverMessage(MediaStorageScope scope, CoverStorageBucket bucket, [String? mediaId]) {
     final message = JSObject();
     message['scopeKey'] = scope.persistenceKey.toJS;
     message['bucket'] = bucket.pathComponent.toJS;
@@ -475,135 +316,87 @@ class BookImportService {
       message['mediaId'] = mediaId.toJS;
     }
 
-    if (targetMediaId != null) {
-      message['targetMediaId'] = targetMediaId.toJS;
-    }
-
-    return _sendRequest(type, message, bytes: bytes, bulk: type == 'clearCachedCovers' || type == 'clearCovers');
+    return message;
   }
 
+  static const _timeoutLabels = {
+    'process': 'Book import',
+    'delete': 'Delete',
+    'getFile': 'Get file',
+    'hasFile': 'File check',
+    'storeFile': 'Store file',
+  };
+
   Future<JSObject> _sendRequest(String type, JSObject message, {Uint8List? bytes, bool bulk = false}) async {
+    final worker = _worker ??= _createWorker();
     final requestId = const Uuid().v4();
     final completer = Completer<JSObject>();
-    final worker = _getWorker();
-    _pending[requestId] = completer;
     message['type'] = type.toJS;
     message['requestId'] = requestId.toJS;
+    _pending[requestId] = completer;
 
-    if (bytes == null) {
-      worker.postMessage(message);
-    } else {
-      // Cover bytes are also returned to Image.memory on a cache miss. Transfer
-      // a copy so postMessage does not detach the caller's backing buffer.
-      final actualBytes = Uint8List.fromList(bytes);
-      final jsBuffer = actualBytes.buffer.toJS;
-      message['fileData'] = jsBuffer;
-      worker.postMessage(message, [jsBuffer].toJS);
+    try {
+      if (bytes == null) {
+        worker.postMessage(message);
+      } else {
+        // Imports, downloads and cover rendering still need the caller's bytes.
+        final buffer = Uint8List.fromList(bytes).buffer.toJS;
+        message['fileData'] = buffer;
+        worker.postMessage(message, [buffer].toJS);
+      }
+
+      // A timeout cannot stop an OPFS scan or deletion. Wait before resuming imports.
+      if (bulk) {
+        return await completer.future;
+      }
+
+      return await completer.future.timeout(
+        _timeout,
+        onTimeout: () =>
+            throw TimeoutException('${_timeoutLabels[type] ?? type} timed out after ${_timeout.inSeconds}s', _timeout),
+      );
+    } finally {
+      _pending.remove(requestId);
     }
-
-    // A timeout cannot stop an OPFS scan or deletion. Wait for the worker before resuming imports.
-    if (bulk) {
-      return completer.future;
-    }
-
-    return completer.future.timeout(
-      _timeout,
-      onTimeout: () {
-        _pending.remove(requestId);
-        throw TimeoutException('$type timed out after ${_timeout.inSeconds}s', _timeout);
-      },
-    );
   }
 
   BookImportResult _parseImportResult(JSObject data, String bookId, String fileExtension) {
-    final metadataRaw = data['metadata'];
+    final metadata = data['metadata'] as JSObject?;
+    final fileSize = data['fileSize'] as JSNumber?;
+    final fileHash = _jsToNullableString(data['fileHash']);
 
-    if (metadataRaw == null || metadataRaw.isNull || metadataRaw.isUndefined) {
+    if (metadata == null) {
       throw StateError('Worker response is missing required "metadata" field for book $bookId.');
     }
 
-    final metadataJs = metadataRaw as JSObject;
-    final title = _jsToNullableString(metadataJs['title']) ?? bookId;
-    final subtitle = _jsToNullableString(metadataJs['subtitle']);
-    final author = _jsToNullableString(metadataJs['author']) ?? '';
-    final publisher = _jsToNullableString(metadataJs['publisher']);
-    final description = _jsToNullableString(metadataJs['description']);
-    final language = _jsToNullableString(metadataJs['language']);
-    final isbn = _jsToNullableString(metadataJs['isbn']);
-    final pageCount = _jsToNullableInt(metadataJs['pageCount']);
-
-    // co-authors array
-    final coAuthorsJs = metadataJs['coAuthors'];
-    final coAuthors = <String>[];
-
-    if (coAuthorsJs != null && !coAuthorsJs.isNull && !coAuthorsJs.isUndefined) {
-      final arr = coAuthorsJs as JSArray<JSString>;
-
-      for (var i = 0; i < arr.length; i++) {
-        final item = _jsToNullableString(arr[i]);
-
-        if (item != null) {
-          coAuthors.add(item);
-        }
-      }
-    }
-
-    // Cover image
-    Uint8List? coverImage;
-    final coverDataJs = data['coverData'];
-
-    if (coverDataJs != null && !coverDataJs.isNull && !coverDataJs.isUndefined) {
-      coverImage = (coverDataJs as JSArrayBuffer).toDart.asUint8List();
-    }
-
-    final coverMimeType = _jsToNullableString(data['coverMimeType']);
-    final fileSizeRaw = data['fileSize'];
-
-    if (fileSizeRaw == null || fileSizeRaw.isNull || fileSizeRaw.isUndefined) {
+    if (fileSize == null) {
       throw StateError('Worker response missing "fileSize" for book $bookId');
     }
 
-    final fileSize = (fileSizeRaw as JSNumber).toDartInt;
-    final fileHashRaw = _jsToNullableString(data['fileHash']);
-
-    if (fileHashRaw == null) {
+    if (fileHash == null) {
       throw StateError('Worker response is missing required "fileHash" field for book $bookId.');
     }
 
-    final fileHash = fileHashRaw;
+    final coAuthors = metadata['coAuthors'] as JSArray<JSString?>?;
 
     return BookImportResult(
       bookId: bookId,
-      title: title,
-      subtitle: subtitle,
-      author: author,
-      coAuthors: coAuthors,
-      publisher: publisher,
-      description: description,
-      language: language,
-      isbn: isbn,
-      pageCount: pageCount,
-      coverImage: coverImage,
-      coverMimeType: coverMimeType,
-      fileSize: fileSize,
+      title: _jsToNullableString(metadata['title']) ?? bookId,
+      subtitle: _jsToNullableString(metadata['subtitle']),
+      author: _jsToNullableString(metadata['author']) ?? '',
+      coAuthors: coAuthors?.toDart.nonNulls.map((name) => name.toDart).toList() ?? [],
+      publisher: _jsToNullableString(metadata['publisher']),
+      description: _jsToNullableString(metadata['description']),
+      language: _jsToNullableString(metadata['language']),
+      isbn: _jsToNullableString(metadata['isbn']),
+      pageCount: (metadata['pageCount'] as JSNumber?)?.toDartInt,
+      coverImage: _fileBytes(data['coverData']),
+      coverMimeType: _jsToNullableString(data['coverMimeType']),
+      fileSize: fileSize.toDartInt,
       fileHash: fileHash,
       fileExtension: fileExtension,
     );
   }
 
-  static String? _jsToNullableString(JSAny? value) {
-    if (value == null || value.isNull || value.isUndefined) {
-      return null;
-    }
-
-    return (value as JSString).toDart;
-  }
-
-  static int? _jsToNullableInt(JSAny? value) {
-    if (value == null || value.isNull || value.isUndefined) {
-      return null;
-    }
-
-    return (value as JSNumber).toDartInt;
-  }
+  static String? _jsToNullableString(JSAny? value) => (value as JSString?)?.toDart;
 }

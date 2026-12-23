@@ -15,38 +15,17 @@ spec.loader.exec_module(gate)
 
 
 class ReleaseGateTest(unittest.TestCase):
-    def test_dependency_edit_does_not_release(self) -> None:
-        first = gate.parse("version: 1.0.0+1\ndependencies: old\n", "client")
-        second = gate.parse("version: 1.0.0+1\ndependencies: new\n", "client")
-        self.assertFalse(gate.decide(second, first, "client"))
-
     def test_each_android_upload_requires_a_new_number(self) -> None:
-        self.assertTrue(gate.decide(("1.0.0", 2), ("1.0.0", 1), "client"))
-        self.assertTrue(gate.decide(("1.1.0", 3), ("1.0.0", 2), "client"))
+        self.assertTrue(gate.decide(("1.0.0", 2), ("1.0.0", 1)))
+        self.assertTrue(gate.decide(("1.1.0", 3), ("1.0.0", 2)))
         for current in (("1.1.0", 1), ("1.1.0", 2), ("0.9.0", 3)):
             with self.assertRaises(ValueError):
-                gate.decide(current, ("1.0.0", 2), "client")
-
-    def test_server_dependency_edit_does_not_release(self) -> None:
-        first = gate.parse('[project]\nversion = "1.0.0"\ndependencies = []', "server")
-        second = gate.parse('[project]\nversion = "1.0.0"\ndependencies = ["fastapi"]', "server")
-        self.assertFalse(gate.decide(second, first, "server"))
-        self.assertTrue(gate.decide(("1.0.1", 0), first, "server"))
-        with self.assertRaises(ValueError):
-            gate.decide(("0.9.0", 0), first, "server")
-
-    def test_initial_version_can_be_reset_before_any_release(self) -> None:
-        for component, number in (("client", 1), ("server", 0)):
-            with self.subTest(component=component):
-                self.assertTrue(gate.decide(("0.0.1", number), ("1.0.0", number), component, published=False))
-                self.assertFalse(gate.decide(("0.0.1", number), ("0.0.1", number), component, published=False))
-                with self.assertRaises(ValueError):
-                    gate.decide(("0.0.1", number), ("1.0.0", number), component, published=True)
+                gate.decide(current, ("1.0.0", 2))
 
     def test_invalid_manifest_versions_are_rejected(self) -> None:
         for version in ("1.0.0", "1.0.0+0", "1.0.0+2100000001", "latest"):
             with self.assertRaises(ValueError):
-                gate.parse(f"version: {version}", "client")
+                gate.parse(f"version: {version}")
 
     def test_release_endpoints_require_public_https_origins(self) -> None:
         good = {
@@ -103,7 +82,7 @@ class CommittedGateTest(unittest.TestCase):
 
     def run_gate(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(GATE_PATH), "client", *args],
+            [sys.executable, str(GATE_PATH), *args],
             cwd=self.root,
             capture_output=True,
             text=True,
@@ -122,18 +101,6 @@ class CommittedGateTest(unittest.TestCase):
         self.assertIn("tag=v1.0.0+2", result.stdout)
         self.assertIn("release=true", result.stdout)
 
-    def test_committed_initial_reset_requires_no_release_tags(self) -> None:
-        self.manifest.write_text("version: 0.0.1+1\n")
-        self.commit()
-        result = self.run_gate("--base", self.base)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("tag=v0.0.1+1", result.stdout)
-        self.assertIn("release=true", result.stdout)
-        self.command("tag", "v1.0.0+1", self.base)
-        result = self.run_gate("--base", self.base)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Release version cannot decrease", result.stderr)
-
     def test_released_tag_cannot_be_reused_for_another_commit(self) -> None:
         self.command("tag", "v1.0.0+1")
         self.manifest.write_text("version: 1.0.0+1\ndependencies: changed\n")
@@ -142,7 +109,7 @@ class CommittedGateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("already belongs to another commit", result.stderr)
 
-    def test_first_monorepo_release_must_exceed_already_published_products(self) -> None:
+    def test_production_version_and_build_must_exceed_published_tags(self) -> None:
         self.command("tag", "v1.0.1+4")
         self.manifest.write_text("version: 1.0.1+5\n")
         self.commit()

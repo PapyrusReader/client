@@ -15,28 +15,41 @@ Future<void> deleteBookWithMediaCleanup({
   DeleteBookCover? deleteGuestCover,
   DeleteCoverFile? deleteCoverFile,
 }) async {
-  await mediaUploadQueue.removeTasksForBook(bookId);
-  await _bestEffort(() => deleteBookFile(bookId));
+  final repository = dataStore.requireBookRepository();
+  final mediaScope = mediaUploadQueue.activeScope;
 
-  if (deletePendingCover != null) {
+  bool isCurrent() => dataStore.isBookRepositoryCurrent(repository) && mediaUploadQueue.activeScope == mediaScope;
+
+  // Keep the file, covers and pending uploads intact if the library write fails.
+  await dataStore.deleteBookAndWait(bookId);
+
+  if (!isCurrent()) {
+    return;
+  }
+
+  await _bestEffort(() => mediaUploadQueue.removeTasksForBook(bookId));
+
+  if (deletePendingCover != null && isCurrent()) {
     await _bestEffort(() => deletePendingCover(bookId));
   }
 
-  if (deleteGuestCover != null) {
+  if (deleteGuestCover != null && isCurrent()) {
     await _bestEffort(() => deleteGuestCover(bookId));
   }
 
-  if (coverMediaId != null && deleteCoverFile != null) {
+  if (coverMediaId != null && deleteCoverFile != null && isCurrent()) {
     await _bestEffort(() => deleteCoverFile(coverMediaId));
   }
 
-  dataStore.deleteBook(bookId);
+  if (isCurrent()) {
+    await _bestEffort(() => deleteBookFile(bookId));
+  }
 }
 
 Future<void> _bestEffort(Future<void> Function() cleanup) async {
   try {
     await cleanup();
   } catch (_) {
-    // Local cleanup must not block the authoritative metadata deletion.
+    // The library write has already succeeded. Continue with the remaining cleanup.
   }
 }

@@ -14,13 +14,17 @@ class LibraryCollectionHeader extends StatelessWidget {
   final VoidCallback? onMenuPressed;
   final List<Widget> actions;
 
+  static TextStyle? titleStyle(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return MediaQuery.sizeOf(context).width < Breakpoints.desktopSmall ? text.titleLarge : text.headlineSmall;
+  }
+
   @override
   Widget build(BuildContext context) {
     final mobile = MediaQuery.sizeOf(context).width < Breakpoints.desktopSmall;
-    final textTheme = Theme.of(context).textTheme;
     final heading = Text(
       title,
-      style: mobile ? textTheme.titleLarge : textTheme.headlineSmall,
+      style: titleStyle(context),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
@@ -57,6 +61,9 @@ class LibraryPageHeader extends StatelessWidget {
     this.actions = const [],
     this.compact = false,
     this.dividerKey,
+    this.section,
+    this.titleStyle,
+    this.titleMaxLines = 2,
   });
 
   final String title;
@@ -64,13 +71,59 @@ class LibraryPageHeader extends StatelessWidget {
   final List<Widget> actions;
   final bool compact;
   final Key? dividerKey;
+  final String? section;
+  final TextStyle? titleStyle;
+  final int titleMaxLines;
+
+  Widget _title(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final current = section;
+    final style = titleStyle ?? (compact ? text.titleLarge : text.headlineSmall?.copyWith(fontWeight: FontWeight.w600));
+
+    if (current == null) {
+      return Text(title, style: style, maxLines: titleMaxLines, overflow: TextOverflow.ellipsis);
+    }
+
+    final parent = Text(
+      title,
+      style: style,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final label = Text(
+      current,
+      style: style,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+
+    if (compact && MediaQuery.textScalerOf(context).scale(1) > 1.4) {
+      return Tooltip(message: '$title / $current', child: label);
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.4),
+            child: parent,
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Spacing.sm),
+            child: Text('/', style: style),
+          ),
+          Expanded(child: label),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     if (compact) {
       return AppPageToolbar(
         leading: leading,
-        content: Text(title, style: Theme.of(context).textTheme.titleLarge, overflow: TextOverflow.ellipsis),
+        content: _title(context),
         actions: actions,
       );
     }
@@ -81,12 +134,7 @@ class LibraryPageHeader extends StatelessWidget {
         Expanded(
           child: Semantics(
             header: true,
-            child: Text(
-              title,
-              style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
+            child: _title(context),
           ),
         ),
       ],

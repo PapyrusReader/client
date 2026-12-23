@@ -12,7 +12,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('deleteBookWithMediaCleanup removes every local cover representation before deleting book', () async {
+  test('deleteBookWithMediaCleanup removes media after deleting the book', () async {
     final prefs = await SharedPreferences.getInstance();
     final repository = InMemoryBookRepository();
     final dataStore = DataStore(bookRepository: repository);
@@ -38,17 +38,46 @@ void main() {
       mediaUploadQueue: queue,
       bookId: book.id,
       coverMediaId: book.coverMediaId,
-      deleteBookFile: (bookId) async => deletedLocalFiles.add(bookId),
+      deleteBookFile: (bookId) async {
+        expect(dataStore.getBook(bookId), isNull);
+        deletedLocalFiles.add(bookId);
+      },
       deletePendingCover: (bookId) async => deletedCovers.add('pending:$bookId'),
       deleteGuestCover: (bookId) async => deletedCovers.add('guest:$bookId'),
       deleteCoverFile: (mediaId) async => deletedCovers.add('cached:$mediaId'),
     );
 
-    await pumpEventQueue();
     expect(queue.pendingTasks, isEmpty);
     expect(deletedLocalFiles, [book.id]);
     expect(deletedCovers, ['pending:${book.id}', 'guest:${book.id}', 'cached:cover-1']);
     expect(dataStore.getBook(book.id), isNull);
     expect(await repository.getById(book.id), isNull);
+  });
+
+  test('a library switch during deletion protects the next account’s queue and files', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final queue = MediaUploadQueue(prefs);
+    final store = DataStore();
+    final book = Book(id: 'shared-id', title: 'Book', author: 'Author', addedAt: DateTime.utc(2026));
+    await store.addBookAndWait(book);
+    await queue.activateScope(MediaStorageScope(profileKey: 'official', userId: 'first'));
+
+    store.beforeBookDelete = (_) async {
+      await queue.activateScope(MediaStorageScope(profileKey: 'official', userId: 'second'));
+      await queue.enqueueBookFile(book: book, filename: 'second.epub', contentType: 'application/epub+zip');
+    };
+
+    final cleanup = <String>[];
+
+    await deleteBookWithMediaCleanup(
+      dataStore: store,
+      mediaUploadQueue: queue,
+      bookId: book.id,
+      deleteBookFile: (id) async => cleanup.add(id),
+      deletePendingCover: (id) async => cleanup.add(id),
+    );
+
+    expect(queue.pendingTasks.single.bookId, book.id);
+    expect(cleanup, isEmpty);
   });
 }

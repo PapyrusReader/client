@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/pages/book_details_page.dart';
 import 'package:papyrus/pages/book_edit_page.dart';
 import 'package:papyrus/themes/app_theme.dart';
@@ -94,21 +95,20 @@ void main() {
         expect(tester.getRect(image), reference, reason: 'Compare the image itself, including any decoration inset');
         expect(find.text('Cover'), findsNothing);
         final metadataHeading = tester.getRect(find.text('Fetch metadata'));
+        final search = tester.getRect(find.widgetWithText(SearchField, 'Search'));
 
         if (layout.width >= ComponentSizes.bookCoverWidthDesktop + Spacing.xl + 420 + Spacing.lg * 2) {
           expect(metadataHeading.left - reference.right, detailsGap);
           expect(metadataHeading.top, reference.top);
           expect(tester.getRect(find.text('Basic information')).left, metadataHeading.left);
-          final search = find.ancestor(of: find.text('Search'), matching: find.byType(TextFormField)).first;
-          expect(tester.getRect(search).left, metadataHeading.left);
+          expect(search.left, metadataHeading.left);
         } else {
           expect(metadataHeading.left, reference.left);
         }
 
-        final searchField = find.ancestor(of: find.text('Search'), matching: find.byType(TextFormField)).first;
-        expect(tester.getRect(searchField).right, detailsRight);
+        expect(search.right, detailsRight);
         final saveButton = find.widgetWithText(FilledButton, 'Save');
-        expect(tester.getRect(saveButton).right, tester.getRect(searchField).right);
+        expect(tester.getRect(saveButton).right, search.right);
         expect(find.ancestor(of: saveButton, matching: find.byType(SingleChildScrollView)), findsNothing);
         expect(find.widgetWithText(OutlinedButton, 'Upload'), findsOneWidget);
         expect(find.widgetWithText(OutlinedButton, 'URL'), findsOneWidget);

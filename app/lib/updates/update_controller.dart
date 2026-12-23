@@ -37,7 +37,6 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
   UpdateStatus status = UpdateStatus.unchecked;
   bool busy = false;
   bool checking = false;
-  bool available = false;
   bool staged = false;
   bool viewingSettings = false;
   double? progress;
@@ -70,10 +69,13 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
     return timestamp == null ? null : DateTime.fromMillisecondsSinceEpoch(timestamp);
   }
 
+  bool get available => _offeredBuild != null;
   bool get automatic => preferences.getBool('updates.automatic') ?? true;
   bool get external => channel == UpdateChannel.apt || channel == UpdateChannel.manual;
   bool get skipped => _offeredBuild != null && preferences.getInt('updates.skippedBuild') == _offeredBuild;
   bool get showNotice => available && _noticeVisible;
+  bool get _canCheck => !busy && !staged && !_disposed;
+  bool get _canChangeOffer => available && _canCheck;
 
   void dismissNotice() {
     _noticeVisible = false;
@@ -85,7 +87,7 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setSkipVersion(bool value) async {
     final build = _offeredBuild;
 
-    if (!available || build == null || busy || staged) {
+    if (!_canChangeOffer || build == null) {
       return;
     }
 
@@ -186,25 +188,18 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
       }
 
       final data = jsonDecode(cached) as Map<String, dynamic>;
-      if (currentBuild < 1 || data['channel'] != channel!.name || (data['build'] as int) <= currentBuild) {
+      final build = data['build'] as int;
+
+      if (data['channel'] != channel!.name || !_isNewerBuild(build, currentBuild)) {
         await preferences.remove('updates.known');
         return;
       }
 
       if (channel != UpdateChannel.play) {
-        release = UpdateRelease.fromJson(data['release'] as Map<String, dynamic>);
-
-        if (release!.buildNumber != data['build']) {
-          throw const FormatException('Invalid cached update');
-        }
-
-        if (_assetKey case final key?) {
-          release!.asset(key);
-        }
+        release = _cachedRelease(data, build);
       }
 
-      _offeredBuild = data['build'] as int;
-      available = true;
+      _offeredBuild = build;
       status = UpdateStatus.available;
       message = 'A newer version of Papyrus is available.';
     } catch (_) {
@@ -213,6 +208,22 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       _notify();
     }
+  }
+
+  bool _isNewerBuild(int build, int installed) => installed > 0 && build > installed;
+
+  UpdateRelease _cachedRelease(Map<String, dynamic> data, int build) {
+    final candidate = UpdateRelease.fromJson(data['release'] as Map<String, dynamic>);
+
+    if (candidate.buildNumber != build) {
+      throw const FormatException('Invalid cached update');
+    }
+
+    if (_assetKey case final key?) {
+      candidate.asset(key);
+    }
+
+    return candidate;
   }
 
   @override
@@ -232,25 +243,36 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
     _notify();
   }
 
-  Future<void> _backgroundCheck({bool startup = false}) async {
-    final lastCheck = preferences.getInt('updates.lastCheck') ?? 0;
+  bool get _recentlyChecked {
     final checkedBuild = preferences.getInt('updates.checkedBuild');
-    final elapsed = DateTime.now().millisecondsSinceEpoch - lastCheck;
-    final recentlyChecked =
-        checkedBuild != null &&
-        checkedBuild == _currentBuild &&
-        elapsed >= 0 &&
-        elapsed < const Duration(days: 1).inMilliseconds;
 
-    if (viewingSettings || !automatic || (!startup && recentlyChecked)) {
+    if (checkedBuild == null || checkedBuild != _currentBuild) {
+      return false;
+    }
+
+    final lastCheck = preferences.getInt('updates.lastCheck') ?? 0;
+    final elapsed = DateTime.now().millisecondsSinceEpoch - lastCheck;
+    return elapsed >= 0 && elapsed < const Duration(days: 1).inMilliseconds;
+  }
+
+  Future<void> _backgroundCheck({bool startup = false}) async {
+    if (viewingSettings || !automatic) {
       return;
     }
 
-    await check(notifyUser: true);
+    if (startup || !_recentlyChecked) {
+      await check(notifyUser: true);
+    }
   }
 
   void _offerNotice(int revision) {
-    if (revision == _noticeRevision && !viewingSettings && available && !skipped && _offeredBuild != _dismissedBuild) {
+    if (revision != _noticeRevision || viewingSettings) {
+      return;
+    }
+
+    final dismissed = skipped || _offeredBuild == _dismissedBuild;
+
+    if (available && !dismissed) {
       _noticeVisible = true;
     }
   }
@@ -259,7 +281,7 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
     final noticeRevision = _noticeRevision;
     await initialize();
 
-    if (busy || staged || _disposed) {
+    if (!_canCheck) {
       return;
     }
 
@@ -272,50 +294,12 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
       channel = await channelProvider();
       final info = await appInfo();
       final currentBuild = int.tryParse(info.buildNumber);
-      int? offeredBuild;
-      Map<String, dynamic>? offeredRelease;
 
       if (currentBuild == null || currentBuild < 1) {
         throw const FormatException('Installed build number is unavailable');
       }
 
-      if (channel == UpdateChannel.play) {
-        final build = await playCheck();
-        available = build != null && build > currentBuild;
-        offeredBuild = build;
-      } else {
-        final data = await manifest();
-        offeredRelease = {...data, 'assets': data['assets'] ?? <String, dynamic>{}};
-        final candidate = UpdateRelease.fromJson(offeredRelease);
-
-        if (_assetKey case final key? when candidate.buildNumber > currentBuild) {
-          candidate.asset(key);
-        }
-
-        release = candidate;
-        offeredBuild = candidate.buildNumber;
-        available = release!.buildNumber > currentBuild;
-      }
-
-      if (!available || _offeredBuild != offeredBuild) {
-        _releaseNotes = null;
-      }
-
-      _offeredBuild = available ? offeredBuild : null;
-
-      if (available) {
-        await preferences.setString(
-          'updates.known',
-          jsonEncode({
-            'channel': channel!.name,
-            'build': offeredBuild,
-            'release': ?offeredRelease,
-          }),
-        );
-      } else {
-        _noticeVisible = false;
-        await preferences.remove('updates.known');
-      }
+      await _checkForOffer(currentBuild);
 
       if (notifyUser) {
         _offerNotice(noticeRevision);
@@ -335,6 +319,46 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _checkForOffer(int currentBuild) async {
+    if (channel == UpdateChannel.play) {
+      final build = await playCheck();
+      release = null;
+      await _saveOffer(build != null && _isNewerBuild(build, currentBuild) ? build : null);
+      return;
+    }
+
+    final data = await manifest();
+    final metadata = {...data, 'assets': data['assets'] ?? <String, dynamic>{}};
+    final candidate = UpdateRelease.fromJson(metadata);
+    final newer = _isNewerBuild(candidate.buildNumber, currentBuild);
+
+    if (_assetKey case final key? when newer) {
+      candidate.asset(key);
+    }
+
+    release = candidate;
+    await _saveOffer(newer ? candidate.buildNumber : null, metadata: metadata);
+  }
+
+  Future<void> _saveOffer(int? build, {Map<String, dynamic>? metadata}) async {
+    if (build == null || _offeredBuild != build) {
+      _releaseNotes = null;
+    }
+
+    _offeredBuild = build;
+
+    if (build == null) {
+      _noticeVisible = false;
+      await preferences.remove('updates.known');
+      return;
+    }
+
+    await preferences.setString(
+      'updates.known',
+      jsonEncode({'channel': channel!.name, 'build': build, 'release': ?metadata}),
+    );
+  }
+
   String? get _assetKey => switch (channel) {
     UpdateChannel.apk => 'android_apk',
     UpdateChannel.windows => 'installer',
@@ -343,7 +367,7 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
   };
 
   Future<void> install() async {
-    if (busy || !available || staged || external || _disposed) {
+    if (!_canChangeOffer || external) {
       return;
     }
 
@@ -356,26 +380,7 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final key = _assetKey;
       final asset = key == null ? null : release!.asset(key);
-      var previousPercent = -1;
-
-      message = await installer(asset, (value) {
-        final percent = value == null ? 0 : (value * 100).floor();
-
-        if (percent == previousPercent) {
-          return;
-        }
-
-        previousPercent = percent;
-        progress = value;
-
-        if (value == 1 && channel == UpdateChannel.windows) {
-          message = 'Installing…';
-        } else {
-          message = value == null ? 'Downloading update…' : 'Downloading update: ${(value * 100).floor()}%';
-        }
-
-        _notify();
-      });
+      message = await installer(asset, _downloadProgress());
 
       staged = channel == UpdateChannel.windows || channel == UpdateChannel.appImage;
       status = staged ? UpdateStatus.staged : UpdateStatus.handedOff;
@@ -390,6 +395,29 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
       progress = null;
       _notify();
     }
+  }
+
+  void Function(double?) _downloadProgress() {
+    var previousPercent = -1;
+
+    return (value) {
+      final percent = value == null ? 0 : (value * 100).floor();
+
+      if (percent == previousPercent) {
+        return;
+      }
+
+      previousPercent = percent;
+      progress = value;
+
+      if (value == 1 && channel == UpdateChannel.windows) {
+        message = 'Installing…';
+      } else {
+        message = value == null ? 'Downloading update…' : 'Downloading update: $percent%';
+      }
+
+      _notify();
+    };
   }
 
   void _notify() {

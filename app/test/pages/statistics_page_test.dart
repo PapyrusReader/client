@@ -40,7 +40,8 @@ Future<void> pumpStatistics(
           startTime: today,
           endTime: today.add(const Duration(minutes: 30)),
           createdAt: today,
-          pages: 12,
+          source: 'reader',
+          coverage: const [PageCoverage(key: 'book', start: 0, end: 1, pagesPerUnit: 12, estimated: true)],
         ),
         ReadingActivity(
           id: 'previous-year',
@@ -88,10 +89,12 @@ void main() {
       final pages = find.byType(TabBarView);
       final controller = DefaultTabController.of(tester.element(pages));
       expect(controller.index, 0);
+      expect(find.text('Pages read'), findsOneWidget);
       await tester.drag(pages, const Offset(-300, 0));
       await tester.pumpAndSettle();
       expect(controller.index, 1);
       expect(find.text('Days read'), findsNothing);
+      expect(find.text('pages read'), findsOneWidget);
 
       final activityScroll = find
           .descendant(

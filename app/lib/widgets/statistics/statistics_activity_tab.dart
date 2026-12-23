@@ -177,7 +177,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
               _activityTotal(
                 context,
                 '${totals.pages.floor()}',
-                totals.estimated ? 'pages (includes estimates)' : 'pages read',
+                'pages read',
               ),
               _activityTotal(
                 context,

@@ -1,2 +1,5 @@
-- EPUB page turns are smoother while Papyrus saves your reading progress and syncs your library.
-- The App updates dialog now shows when release notes are loading.
+- Browse four built-in catalogs, filter results, choose a format and start reading directly from the catalog.
+- EPUB books that previously skipped chapters after the cover now open in the correct order.
+- Page numbers and reading goals stay consistent when you change font size.
+- The web app finds more EPUB covers and handles simultaneous imports of the same book more reliably.
+- Switching profiles stops pending deletion and sign-in requests from affecting your previous session.

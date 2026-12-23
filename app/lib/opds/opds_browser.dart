@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:papyrus/opds/opds_filter_route.dart';
+import 'package:papyrus/opds/opds_filters.dart';
 import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/opds/opds_parser.dart';
@@ -14,6 +16,17 @@ class OpdsBrowser extends ChangeNotifier {
 
   final OpdsHttpClient httpClient;
   OpdsFeed? feed;
+  List<OpdsFeed> _sources = const [];
+  List<OpdsFeed> get sources => feed == null ? const [] : (_sources.isEmpty ? [feed!] : _sources);
+
+  Uri? sourceFor(OpdsPublication book) => sources
+      .where(
+        (source) =>
+            source.publications.contains(book) || source.groups.any((group) => group.publications.contains(book)),
+      )
+      .firstOrNull
+      ?.uri;
+
   String? error;
   bool loading = false;
   bool isCached = false;
@@ -118,11 +131,22 @@ class OpdsBrowser extends ChangeNotifier {
     }
   }
 
-  Future<void> load(OpdsCatalog catalog, Uri uri, {OpdsCredentials? credentials}) async {
+  Future<OpdsFilters> restoreFilters(OpdsCatalog catalog, Uri target, String criteria, OpdsCredentials? credentials) {
+    _cancellation.cancel();
+    final token = _cancellation = OpdsCancellation();
+    return OpdsFilterRoute.restore(
+      criteria,
+      target,
+      (uri) => _fetch(catalog, uri, token, credentials, _parse, preferCached: true),
+    );
+  }
+
+  Future<void> load(OpdsCatalog catalog, Uri uri, {OpdsCredentials? credentials, OpdsFilters? filters}) async {
     _cancellation.cancel();
     final token = _cancellation = OpdsCancellation();
     _catalog = catalog;
     _credentials = credentials;
+    _sources = const [];
     feed = null;
     error = null;
     isCached = false;
@@ -133,7 +157,8 @@ class OpdsBrowser extends ChangeNotifier {
     final cacheToken = cache?.capture(catalog, uri);
     _activeCacheToken = cacheToken;
 
-    if (cacheToken != null) {
+    final batch = filters != null && filters.needsBatch;
+    if (cacheToken != null && !batch) {
       final cached = cache!.read(cacheToken);
 
       if (cached != null) {
@@ -151,13 +176,24 @@ class OpdsBrowser extends ChangeNotifier {
     _notify();
 
     try {
-      final loaded = await _fetch(catalog, uri, token, credentials, _parse, cacheToken: cacheToken);
+      if (batch) {
+        if (cacheToken != null) {
+          await _restoreBatch(filters, catalog, token, cache!);
+          _checkRequest(token, cacheToken);
+        }
 
-      if (token.isCancelled || _disposed) {
-        return;
+        final pages = await filters.load(
+          (url, intermediate) => _fetch(catalog, url, token, credentials, _parse, preferCached: intermediate),
+        );
+        _checkRequest(token, cacheToken);
+        _sources = pages;
+        feed = filters.combine(pages);
+      } else {
+        final loaded = await _fetch(catalog, uri, token, credentials, _parse, cacheToken: cacheToken);
+        _checkRequest(token, cacheToken);
+        feed = loaded;
       }
 
-      feed = loaded;
       isCached = false;
       fetchedAt = cacheToken == null ? DateTime.now() : cache!.read(cacheToken)?.fetchedAt ?? DateTime.now();
     } on OpdsCancelled {
@@ -165,6 +201,10 @@ class OpdsBrowser extends ChangeNotifier {
     } catch (failure) {
       if (token.isCancelled || _disposed) {
         return;
+      }
+
+      if (failure is OpdsFilterUnavailable && feed == null) {
+        rethrow;
       }
 
       if (failure is OpdsAuthorizationException) {
@@ -189,7 +229,40 @@ class OpdsBrowser extends ChangeNotifier {
     }
   }
 
-  Future<Uri> search(String query) async {
+  // A partial cache would silently omit books matching one of the checked filters.
+  Future<void> _restoreBatch(
+    OpdsFilters filters,
+    OpdsCatalog catalog,
+    OpdsCancellation token,
+    OpdsResourceCache cache,
+  ) async {
+    DateTime? oldest;
+    try {
+      final pages = await filters.load((url, _) async {
+        _checkRequest(token, _activeCacheToken);
+        final entry = cache.capture(catalog, url);
+        final saved = entry == null ? null : cache.read(entry);
+        if (saved == null) {
+          throw const OpdsException('Missing saved catalog page.');
+        }
+        if (oldest == null || saved.fetchedAt.isBefore(oldest!)) {
+          oldest = saved.fetchedAt;
+        }
+        return _parse(saved.response);
+      });
+      _checkRequest(token, _activeCacheToken);
+      feed = filters.combine(pages);
+      _sources = pages;
+      fetchedAt = oldest;
+      isCached = true;
+    } catch (_) {
+      // The live request will fetch missing, invalid or outdated pages.
+      return;
+    }
+    _notify();
+  }
+
+  Future<Uri> search(String query, {OpdsLink? fallback}) async {
     final catalog = _catalog;
 
     if (catalog == null || query.trim().isEmpty) {
@@ -200,7 +273,7 @@ class OpdsBrowser extends ChangeNotifier {
     final cacheToken = httpClient.cache?.capture(catalog, catalog.uri);
 
     try {
-      var link = feed?.searchLink;
+      var link = feed?.searchLink ?? fallback;
       link ??= (await _fetch(catalog, catalog.uri, token, _credentials, _parse, preferCached: true)).searchLink;
       _checkRequest(token, cacheToken);
 
@@ -220,7 +293,7 @@ class OpdsBrowser extends ChangeNotifier {
       }
 
       _checkRequest(token, cacheToken);
-      return OpdsHttpClient.validateUri(Uri.parse(OpdsSearch.expand(link.template, query.trim())));
+      return validateOpdsUri(Uri.parse(OpdsSearch.expand(link.template, query.trim())));
     } on OpdsAuthorizationException catch (failure) {
       if (!token.isCancelled && !_disposed) {
         feed = null;
@@ -239,6 +312,7 @@ class OpdsBrowser extends ChangeNotifier {
     _cancellation.cancel();
     _catalog = null;
     _credentials = null;
+    _sources = const [];
     feed = null;
     error = null;
     loading = false;

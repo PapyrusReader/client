@@ -261,18 +261,24 @@ def test_configured_host_allowlist_is_enforced(transport, monkeypatch) -> None:
         opds.open_resource(request())
 
 
-def test_connects_to_checked_ip_with_original_tls_hostname(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("port", "host"),
+    [(443, "books.example"), (8443, "books.example:8443"), (443, "[2001:db8::1]")],
+)
+def test_connects_to_checked_ip_with_original_tls_hostname(monkeypatch, port, host) -> None:
     create_connection = Mock(return_value=Mock())
     context = Mock()
     monkeypatch.setattr(socket, "create_connection", create_connection)
     monkeypatch.setattr(opds.ssl, "create_default_context", lambda: context)
-    connection = opds._PinnedConnection(urlsplit("https://books.example/feed"), "93.184.216.34")
-    connection.connect()
-    create_connection.assert_called_once_with(("93.184.216.34", 443), timeout=30)
+    parts = urlsplit(f"https://{host}/feed")
+    connection = opds._PinnedConnection(parts, "93.184.216.34")
+    connection.request("GET", "/feed")
+    create_connection.assert_called_once_with(("93.184.216.34", port), timeout=30)
+    assert f"Host: {host}\r\n".encode() in context.wrap_socket.return_value.sendall.call_args.args[0]
 
     context.wrap_socket.assert_called_once_with(
         create_connection.return_value,
-        server_hostname="books.example",
+        server_hostname=parts.hostname,
         do_handshake_on_connect=False,
     )
 

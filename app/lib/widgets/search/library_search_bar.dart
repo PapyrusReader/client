@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 
 /// Plain-text book search used by library views.
 class LibrarySearchBar extends StatefulWidget {
@@ -46,17 +46,6 @@ class _LibrarySearchBarState extends State<LibrarySearchBar> {
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
-  }
-
-  void _onQueryChanged(String value) {
-    setState(() {});
-    widget.onQueryChanged?.call(value);
-  }
-
-  void _clearSearch() {
-    _controller.clear();
-    setState(() {});
-    widget.onQueryChanged?.call('');
   }
 
   Widget _buildFilterButton(BuildContext context) {
@@ -109,26 +98,13 @@ class _LibrarySearchBarState extends State<LibrarySearchBar> {
 
   @override
   Widget build(BuildContext context) {
-    return TextField(
+    return SearchField(
       controller: _controller,
       focusNode: _focusNode,
-      decoration: InputDecoration(
-        hintText: 'Search books...',
-        prefixIcon: widget.leading ?? const Icon(Icons.search),
-        suffixIcon: _controller.text.isEmpty && widget.onFilterTap == null
-            ? null
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_controller.text.isNotEmpty)
-                    IconButton(icon: const Icon(Icons.clear), onPressed: _clearSearch, tooltip: 'Clear'),
-                  if (widget.onFilterTap != null) _buildFilterButton(context),
-                ],
-              ),
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.sm),
-      ),
-      onChanged: _onQueryChanged,
+      hintText: 'Search books...',
+      leading: widget.leading,
+      trailing: widget.onFilterTap == null ? null : _buildFilterButton(context),
+      onChanged: widget.onQueryChanged,
     );
   }
 }

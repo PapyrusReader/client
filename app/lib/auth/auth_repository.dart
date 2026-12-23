@@ -105,6 +105,7 @@ class AuthRepository {
 
     try {
       final refreshToken = await tokenStore.readRefreshToken();
+      _requireGeneration(generation);
 
       if (refreshToken == null) {
         throw const AuthApiException(statusCode: 401, message: 'No stored refresh token');
@@ -112,14 +113,13 @@ class AuthRepository {
 
       final tokens = await apiClient.refresh(refreshToken);
 
-      if (generation != _tokenGeneration) {
-        throw const AuthApiException(statusCode: 401, message: 'Session has ended');
-      }
-
+      _requireGeneration(generation);
       await _save(tokens, generation);
       return tokens;
     } on AuthApiException catch (error) {
-      if (generation == _tokenGeneration && (error.statusCode == 401 || error.statusCode == 403)) {
+      final rejected = error.statusCode == 401 || error.statusCode == 403;
+
+      if (rejected && generation == _tokenGeneration) {
         await _clearRejectedCredentials(error);
       }
 
@@ -167,6 +167,13 @@ class AuthRepository {
       );
     }
 
+    final code = _googleAuthorizationCode(callbackUri);
+    final tokens = await apiClient.exchangeCode(code: code, clientType: clientType, deviceLabel: deviceLabel);
+    await _save(tokens, generation);
+    return tokens;
+  }
+
+  String _googleAuthorizationCode(Uri callbackUri) {
     final error = callbackUri.queryParameters['error'];
 
     if (error != null && error.isNotEmpty) {
@@ -191,9 +198,7 @@ class AuthRepository {
       throw const AuthApiException(statusCode: 400, message: 'OAuth callback did not include a code');
     }
 
-    final tokens = await apiClient.exchangeCode(code: code, clientType: clientType, deviceLabel: deviceLabel);
-    await _save(tokens, generation);
-    return tokens;
+    return code;
   }
 
   Future<DateTime> deleteAccount() => _withFreshAccessToken(apiClient.deleteAccount);
@@ -211,10 +216,7 @@ class AuthRepository {
       deviceLabel: deviceLabel,
     );
 
-    if (generation != _tokenGeneration) {
-      throw const AuthApiException(statusCode: 401, message: 'Session changed. Please sign in again.');
-    }
-
+    _requireGeneration(generation);
     await _save(tokens, generation);
     return tokens;
   }
@@ -260,9 +262,7 @@ class AuthRepository {
   }
 
   Future<PowerSyncToken> createPowerSyncToken() {
-    return _withFreshAccessToken((accessToken) {
-      return apiClient.powerSyncToken(accessToken);
-    });
+    return _withFreshAccessToken(apiClient.powerSyncToken);
   }
 
   Future<void> uploadPowerSyncBatch(List<Map<String, dynamic>> batch) {
@@ -272,9 +272,7 @@ class AuthRepository {
   }
 
   Future<MediaStorageUsage> fetchMediaUsage() {
-    return _withFreshAccessToken((accessToken) {
-      return apiClient.fetchMediaUsage(accessToken);
-    });
+    return _withFreshAccessToken(apiClient.fetchMediaUsage);
   }
 
   Future<MediaAsset> uploadMedia(MediaUploadPayload payload) {
@@ -300,12 +298,12 @@ class AuthRepository {
     return _serializeCredentials(tokenStore.clear);
   }
 
-  Future<void> _clearRejectedCredentials(Object error) async {
+  Future<void> _clearRejectedCredentials(AuthApiException error) async {
     final clearing = clearTokens();
     final generation = _tokenGeneration;
     await clearing;
 
-    if (generation == _tokenGeneration && error is AuthApiException && error.code == 'EMAIL_VERIFICATION_REQUIRED') {
+    if (generation == _tokenGeneration && error.code == 'EMAIL_VERIFICATION_REQUIRED') {
       onVerificationRequired?.call(error);
     }
   }
@@ -338,10 +336,10 @@ class AuthRepository {
   }
 
   Future<void> _save(AuthTokens tokens, int generation) async {
-    if (tokens.accessToken.isEmpty ||
-        tokens.refreshToken.isEmpty ||
-        tokens.user.userId.isEmpty ||
-        tokens.expiresIn <= 0) {
+    final missingCredentials = tokens.accessToken.isEmpty || tokens.refreshToken.isEmpty;
+    final invalidSession = tokens.user.userId.isEmpty || tokens.expiresIn <= 0;
+
+    if (missingCredentials || invalidSession) {
       throw const FormatException('Invalid authentication response');
     }
 
@@ -360,24 +358,32 @@ class AuthRepository {
     final generation = _tokenGeneration;
 
     try {
-      try {
-        return await action(await _requireAccessToken());
-      } on AuthApiException catch (error) {
-        if (error.statusCode != 401) {
-          rethrow;
-        }
-
-        _requireGeneration(generation);
-        final tokens = await refresh();
-        return await action(tokens.accessToken);
-      }
+      return await _retryUnauthorized(action, generation);
     } on AuthApiException catch (error) {
-      if (generation == _tokenGeneration &&
-          (error.code == 'EMAIL_VERIFICATION_REQUIRED' || error.code == 'ACCOUNT_DISABLED')) {
+      final rejected = error.code == 'EMAIL_VERIFICATION_REQUIRED' || error.code == 'ACCOUNT_DISABLED';
+
+      if (rejected && generation == _tokenGeneration) {
         await _clearRejectedCredentials(error);
       }
 
       rethrow;
+    }
+  }
+
+  Future<T> _retryUnauthorized<T>(Future<T> Function(String) action, int generation) async {
+    try {
+      final token = await _requireAccessToken();
+      _requireGeneration(generation);
+      return await action(token);
+    } on AuthApiException catch (error) {
+      if (error.statusCode != 401) {
+        rethrow;
+      }
+
+      _requireGeneration(generation);
+      final tokens = await refresh();
+      _requireGeneration(generation);
+      return await action(tokens.accessToken);
     }
   }
 

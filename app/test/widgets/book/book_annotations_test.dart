@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/models/annotation.dart';
 import 'package:papyrus/widgets/book/book_annotations.dart';
 import 'package:papyrus/widgets/book_details/annotation_card.dart';
@@ -92,14 +93,14 @@ void main() {
       testWidgets('filters by highlight text', (tester) async {
         await tester.pumpWidget(buildAnnotations());
         await tester.enterText(find.byType(TextField), 'Knowledge');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.byType(AnnotationCard), findsOneWidget);
       });
 
       testWidgets('filters by note content', (tester) async {
         await tester.pumpWidget(buildAnnotations());
         await tester.enterText(find.byType(TextField), 'foundational');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.byType(AnnotationCard), findsOneWidget);
       });
 
@@ -108,21 +109,21 @@ void main() {
 
         // BookLocation.displayLocation for ann-1: "Chapter 1, Page 10"
         await tester.enterText(find.byType(TextField), 'Page 55');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.byType(AnnotationCard), findsOneWidget);
       });
 
       testWidgets('shows no results when no matches', (tester) async {
         await tester.pumpWidget(buildAnnotations());
         await tester.enterText(find.byType(TextField), 'zzzznonexistent');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.text('No annotations found'), findsOneWidget);
       });
 
       testWidgets('clearing search restores all', (tester) async {
         await tester.pumpWidget(buildAnnotations());
         await tester.enterText(find.byType(TextField), 'Knowledge');
-        await tester.pump();
+        await tester.pump(SearchField.debounce);
         expect(find.byType(AnnotationCard), findsOneWidget);
         await tester.enterText(find.byType(TextField), '');
         await tester.pump();

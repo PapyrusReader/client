@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import 'package:papyrus/data/repositories/tracking_repository.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/reading_activity.dart';
+import 'package:papyrus/reader/reader_book_adapter.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
 
 /// Checkpoints are durable intervals; failures retry the same IDs, never increments.
@@ -32,6 +33,7 @@ class ReadingActivityTracker {
   final Duration exposureThreshold;
   final String sessionId = const Uuid().v4();
   Timer? _timer;
+  ReaderPageMap? pages;
   ReaderActivityEvent? _event;
   ReaderLocator? _locator;
   bool _foreground = true;
@@ -151,11 +153,41 @@ class ReadingActivityTracker {
 
     _pendingPatch = {
       ...?_pendingPatch,
-      'reader_locator': locator.toJson(),
+      ReaderBookAdapter.locatorMetadataKey: locator.toJson(),
+      ReaderBookAdapter.pagesMetadataKey: ReaderBookAdapter.pageMetadata(book, locator, pages),
       'current_position': position,
       'last_read_at': _now().toUtc().toIso8601String(),
       if (locator is PdfReaderLocator) 'current_page': locator.pageIndex + 1,
     };
+  }
+
+  // The sync schema accepts up to 100,000 pages per unit and 1,000 ranges
+  // per activity. Partition oversized books without changing the displayed total.
+  void _addPageCoverage(
+    List<PageCoverage> coverage,
+    String key,
+    double from,
+    double to,
+    double pages,
+    bool estimated,
+  ) {
+    if (to <= from) return;
+
+    final units = (pages / 100000).ceil();
+    final start = from * units;
+    final end = to * units;
+
+    for (var unit = start.floor(); unit < end && coverage.length < 1000; unit++) {
+      coverage.add(
+        PageCoverage(
+          key: units == 1 ? key : '$key:$units:$unit',
+          start: (start - unit).clamp(0, 1),
+          end: (end - unit).clamp(0, 1),
+          pagesPerUnit: pages / units,
+          estimated: estimated,
+        ),
+      );
+    }
   }
 
   void _capture(DateTime now) {
@@ -174,6 +206,24 @@ class ReadingActivityTracker {
         continue;
       }
 
+      final pageMap = pages;
+      final locator = _event!.locator;
+
+      if (pageMap != null && locator is EpubReaderLocator) {
+        for (final range in pageMap.coverage(locator.spineIndex, extent.start, extent.end)) {
+          _addPageCoverage(
+            coverage,
+            PageCoverage.bookKey(book.id),
+            range.start,
+            range.end,
+            range.pagesPerUnit,
+            pageMap.estimated,
+          );
+        }
+
+        continue;
+      }
+
       final chapterCount = extent.chapterCount;
       final pageCount = book.pageCount;
 
@@ -181,14 +231,13 @@ class ReadingActivityTracker {
         continue;
       }
 
-      coverage.add(
-        PageCoverage(
-          key: '${book.id}:${extent.key}',
-          start: chapterCount == null ? 0 : extent.start,
-          end: chapterCount == null ? 1 : extent.end,
-          pagesPerUnit: chapterCount == null ? 1 : pageCount! / chapterCount,
-          estimated: chapterCount != null,
-        ),
+      _addPageCoverage(
+        coverage,
+        '${book.id}:${extent.key}',
+        chapterCount == null ? 0 : extent.start,
+        chapterCount == null ? 1 : extent.end,
+        chapterCount == null ? 1 : pageCount! / chapterCount,
+        chapterCount != null,
       );
     }
 

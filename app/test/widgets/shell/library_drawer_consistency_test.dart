@@ -137,7 +137,7 @@ void main() {
               tester
                   .widgetList<NavItemCount>(find.descendant(of: drawer, matching: find.byType(NavItemCount)))
                   .map((badge) => badge.count),
-              [1, 1],
+              [1, catalogs.catalogs.length],
             );
 
             expect(

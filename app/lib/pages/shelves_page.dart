@@ -1,6 +1,7 @@
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:papyrus/widgets/shared/app_drawer.dart';
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/shelf.dart';
 import 'package:papyrus/providers/shelves_provider.dart';
@@ -140,25 +141,9 @@ class _ShelvesPageState extends State<ShelvesPage> {
   }
 
   Widget _buildSearchField(ShelvesProvider provider) {
-    return TextField(
+    return SearchField(
       controller: _searchController,
-      decoration: InputDecoration(
-        hintText: 'Search shelves...',
-        prefixIcon: const Icon(Icons.search),
-        suffixIcon: provider.searchQuery.isNotEmpty
-            ? IconButton(
-                icon: const Icon(Icons.clear),
-                tooltip: 'Clear shelf search',
-                onPressed: () {
-                  _searchController.clear();
-                  provider.clearSearch();
-                },
-              )
-            : null,
-        border: const OutlineInputBorder(),
-        contentPadding: const EdgeInsets.symmetric(vertical: Spacing.sm),
-        isDense: true,
-      ),
+      hintText: 'Search shelves...',
       onChanged: provider.setSearchQuery,
     );
   }
@@ -186,6 +171,7 @@ class _ShelvesPageState extends State<ShelvesPage> {
     final horizontalPadding = libraryPageHorizontalPadding(context);
 
     return CollectionGrid(
+      maxTitleLines: 1,
       preferredWidth: itemWidth,
       padding: EdgeInsets.fromLTRB(
         horizontalPadding,

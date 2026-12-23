@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:papyrus_reader/papyrus_reader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:go_router/go_router.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/annotation.dart';
@@ -196,6 +197,7 @@ void main() {
         expect(find.text(content).hitTestable(), findsOneWidget);
         expect(find.byTooltip('Sort $label').hitTestable(), findsOneWidget);
         await tester.enterText(find.byType(TextField), 'no matching passage');
+        await tester.pump(SearchField.debounce);
         await tester.pumpAndSettle();
         expect(find.text('No $label found'), findsOneWidget);
         expect(tester.takeException(), isNull);

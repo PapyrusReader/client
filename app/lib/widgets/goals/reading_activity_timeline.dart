@@ -7,7 +7,7 @@ import 'package:papyrus/models/reading_goal.dart';
 import 'package:papyrus/providers/goals_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
-import 'package:papyrus/widgets/goals/activity_pagination.dart';
+import 'package:papyrus/widgets/shared/pagination_controls.dart';
 import 'package:papyrus/widgets/goals/goal_card.dart';
 import 'package:papyrus/widgets/goals/log_reading_sheet.dart';
 
@@ -128,7 +128,13 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
 
     final colors = Theme.of(context).colorScheme;
     final pagination = pageCount > 1
-        ? ActivityPagination(page: page, pageCount: pageCount, onChanged: _changePage)
+        ? PaginationControls.indexed(
+            page: page,
+            pageCount: pageCount,
+            previousLabel: 'Newer entries',
+            nextLabel: 'Older entries',
+            onChanged: _changePage,
+          )
         : null;
 
     return Column(
@@ -229,7 +235,7 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
       if ((metric == null || metric == GoalType.books) && totals.finishedBooks > 0) 'Finished',
       if ((metric == null || metric == GoalType.minutes || metric == GoalType.days) && seconds > 0)
         seconds < 60 ? '$seconds sec' : formatDuration(seconds ~/ 60),
-      if ((metric == null || metric == GoalType.pages) && pages > 0) _pageLabel(pages, estimated: totals.estimated),
+      if ((metric == null || metric == GoalType.pages) && pages > 0) _pageLabel(pages),
       if (entries.any((entry) => correctedIds.contains(entry.id))) 'Corrected entries',
     ].join(' · ');
 
@@ -293,9 +299,7 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
                     provider: provider,
                     corrected: correctedIds.contains(entry.id),
                     showBookTitle: false,
-                    metricSummary: metric == GoalType.pages
-                        ? _pageLabel(progress!.pagesFor(entry), estimated: entry.isEstimated)
-                        : null,
+                    metricSummary: metric == GoalType.pages ? _pageLabel(progress!.pagesFor(entry)) : null,
                     contributionLabel: _contributionLabel(entry, dayRange),
                   ),
               ],
@@ -306,10 +310,10 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
     );
   }
 
-  String _pageLabel(double pages, {required bool estimated}) {
-    final whole = pages.floor();
+  String _pageLabel(double pages) {
+    final whole = normalizePageCount(pages).floor();
     final unit = whole <= 1 ? 'page' : 'pages';
-    return '${whole == 0 ? '<1' : whole} ${estimated ? 'estimated $unit' : unit}';
+    return '${whole == 0 ? '<1' : whole} $unit';
   }
 
   String? _contributionLabel(ReadingActivity activity, GoalRange day) {

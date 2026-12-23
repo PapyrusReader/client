@@ -8,6 +8,7 @@ final class ReaderBookAdapter {
   const ReaderBookAdapter._();
 
   static const locatorMetadataKey = 'reader_locator';
+  static const pagesMetadataKey = 'reader_pages';
 
   static ReaderFormat? formatFor(BookFormat? format) {
     return switch (format) {
@@ -101,9 +102,68 @@ final class ReaderBookAdapter {
     return savedLocator(book, anchor: decoded);
   }
 
-  static Book applyLocator(Book book, ReaderLocator locator, {required DateTime now}) {
+  /// Store only values that cannot be reconstructed from library metadata.
+  static Map<String, Object>? pageMetadata(Book book, ReaderLocator locator, ReaderPageMap? pages) {
+    if (pages == null || locator is! EpubReaderLocator) {
+      return null;
+    }
+
+    if (pages.estimated && (book.pageCount ?? 0) > 0) {
+      return null;
+    }
+
+    return {'number': pages.pageNumber(locator), 'count': pages.pageCount, 'estimated': pages.estimated};
+  }
+
+  static ({int number, int count, bool estimated})? displayPages(Book book) {
+    final format = formatFor(book.fileFormat);
+
+    if (book.isPhysical || format?.isReflowable == false) {
+      final count = book.pageCount;
+      final current = !book.isPhysical && book.displayProgress == 1 ? count : book.currentPage;
+
+      if (current == null || count == null || current < 1 || current > count) {
+        return null;
+      }
+
+      return (number: current, count: count, estimated: false);
+    }
+
+    if (format == null) {
+      return null;
+    }
+
+    final saved = book.customMetadata?[pagesMetadataKey];
+    final count = book.pageCount;
+
+    if (saved case {
+      'number': final int number,
+      'count': final int total,
+      'estimated': final bool estimated,
+    } when number > 0 && number <= total && (!estimated || (count ?? 0) <= 0)) {
+      // Completion changes the displayed progress while keeping the resume position.
+      return (number: book.displayProgress == 1 ? total : number, count: total, estimated: estimated);
+    }
+
+    if (count == null || count <= 0) {
+      return null;
+    }
+
+    final page = ReaderPageMap.estimate(book.displayProgress ?? 0, count);
+    return (number: page, count: count, estimated: true);
+  }
+
+  static Book applyLocator(Book book, ReaderLocator locator, {required DateTime now, ReaderPageMap? pages}) {
     final metadata = Map<String, dynamic>.from(book.customMetadata ?? const {});
     metadata[locatorMetadataKey] = locator.toJson();
+    final pageInfo = pageMetadata(book, locator, pages);
+
+    if (pageInfo != null) {
+      metadata[pagesMetadataKey] = pageInfo;
+    } else {
+      metadata.remove(pagesMetadataKey);
+    }
+
     final position = _totalProgression(locator);
 
     final page = switch (locator) {
