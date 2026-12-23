@@ -70,6 +70,7 @@ class CatalogPageHarness {
     WidgetTester tester,
     FutureOr<http.Response> Function(Uri uri) respond, {
     String initialLocation = '/library/catalogs/one',
+    bool seedCatalog = true,
     Future<void> Function(OpdsResourceCache cache, OpdsCatalog catalog)? prepareCache,
   }) async {
     final previousUrlReflection = GoRouter.optionURLReflectsImperativeAPIs;
@@ -85,10 +86,12 @@ class CatalogPageHarness {
     addTearDown(preferences.dispose);
     final store = WidgetCatalogStore(prefs);
 
-    await store.save(
-      'local--guest',
-      OpdsCatalog(id: 'one', name: 'My catalog', uri: Uri.parse('https://books.test/feed')),
-    );
+    if (seedCatalog) {
+      await store.save(
+        'local--guest',
+        OpdsCatalog(id: 'one', name: 'My catalog', uri: Uri.parse('https://books.test/feed')),
+      );
+    }
 
     final cache = prepareCache == null ? null : OpdsResourceCache(prefs);
     final catalogs = OpdsCatalogs(store, cache: cache, preferences: preferences)..setScope('local--guest');

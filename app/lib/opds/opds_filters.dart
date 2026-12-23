@@ -118,29 +118,23 @@ class OpdsFilters {
   static OpdsLink _sortLink(OpdsFeed feed, String label) =>
       feed.sortLinks.where((link) => opdsSortLabel(link) == label).firstOrNull ?? (throw const OpdsFilterUnavailable());
 
-  static List<Uri> _links(List<OpdsFeed> feeds, OpdsSelection facet) {
-    final urls = <Uri>{};
+  static Uri _choiceUri(OpdsGroup group, String value) {
+    final choice = group.links.where((link) => opdsFacetLabel(group.title, link) == value).firstOrNull;
+    return choice?.uri ?? (throw const OpdsFilterUnavailable());
+  }
 
-    for (final feed in feeds) {
-      final group = feed.filters.where((group) => group.title == facet.group.title).firstOrNull;
+  static Iterable<Uri> _selectedLinks(OpdsFeed feed, OpdsSelection facet) {
+    final group = feed.filters.where((group) => group.title == facet.group.title).firstOrNull;
 
-      if (group == null) {
-        throw const OpdsFilterUnavailable();
-      }
-
-      for (final value in facet.values) {
-        final choice = group.links.where((link) => opdsFacetLabel(group.title, link) == value).firstOrNull;
-
-        if (choice == null) {
-          throw const OpdsFilterUnavailable();
-        }
-
-        urls.add(choice.uri);
-      }
+    if (group == null) {
+      throw const OpdsFilterUnavailable();
     }
 
-    return urls.toList();
+    return facet.values.map((value) => _choiceUri(group, value));
   }
+
+  static List<Uri> _links(List<OpdsFeed> feeds, OpdsSelection facet) =>
+      feeds.expand((feed) => _selectedLinks(feed, facet)).toSet().toList();
 
   List<Uri> get firstPage {
     if (targets != null) {
@@ -158,13 +152,20 @@ class OpdsFilters {
     return [sort == null ? base.uri : _sortLink(base, sort!).uri];
   }
 
-  bool get needsBatch =>
-      firstPage.length > 1 ||
-      previous.isNotEmpty ||
-      (targets == null &&
-          (selected.length > 1 ||
-              (selected.isNotEmpty && sort != null) ||
-              (searchUri != null && (selected.isNotEmpty || sort != null))));
+  bool get needsBatch {
+    if (previous.isNotEmpty || firstPage.length > 1) {
+      return true;
+    }
+
+    // A concrete page or sort target already includes the earlier choices.
+    if (targets != null) {
+      return false;
+    }
+
+    // Each operation after the first needs links from the preceding response.
+    final steps = selected.length + (searchUri == null ? 0 : 1) + (sort == null ? 0 : 1);
+    return steps > 1;
+  }
 
   Future<List<OpdsFeed>> load(Future<OpdsFeed> Function(Uri, bool) read) async {
     Future<List<OpdsFeed>> readAll(List<Uri> urls, {bool intermediate = false}) async {
@@ -237,8 +238,7 @@ class OpdsFilters {
     }
 
     final first = feeds.first;
-    final seen = <String>{};
-    final nav = <Uri>{};
+    final entries = _CombinedEntries();
     final next = feeds.map((feed) => feed.nextLink).nonNulls.firstOrNull;
 
     return OpdsFeed(
@@ -250,26 +250,39 @@ class OpdsFilters {
         if (previous.isNotEmpty) OpdsLink(uri: previous.last.first, rels: ['previous']),
         ?next,
       ],
-      navigation: [
-        for (final feed in feeds)
-          for (final link in feed.navigation)
-            if (nav.add(link.uri)) link,
-      ],
-      publications: [
-        for (final feed in feeds)
-          for (final book in feed.publications)
-            if (seen.add(book.id)) book,
-      ],
-      groups: [
-        for (final feed in feeds)
-          for (final group in feed.groups)
-            OpdsGroup(
-              title: group.title,
-              links: group.links,
-              publications: group.publications.where((book) => seen.add(book.id)).toList(),
-              navigation: group.navigation.where((link) => nav.add(link.uri)).toList(),
-            ),
-      ]..removeWhere((group) => group.publications.isEmpty && group.navigation.isEmpty && group.links.isEmpty),
+      navigation: entries.navigation(feeds.expand((feed) => feed.navigation)),
+      publications: entries.publications(feeds.expand((feed) => feed.publications)),
+      groups: entries.groups(feeds.expand((feed) => feed.groups)),
     );
+  }
+}
+
+/// Top-level entries take precedence over duplicates inside collections.
+class _CombinedEntries {
+  final _books = <String>{};
+  final _sections = <Uri>{};
+
+  List<OpdsLink> navigation(Iterable<OpdsLink> links) => links.where((link) => _sections.add(link.uri)).toList();
+
+  List<OpdsPublication> publications(Iterable<OpdsPublication> books) =>
+      books.where((book) => _books.add(book.id)).toList();
+
+  List<OpdsGroup> groups(Iterable<OpdsGroup> groups) {
+    final result = <OpdsGroup>[];
+
+    for (final group in groups) {
+      final books = publications(group.publications);
+      final sections = navigation(group.navigation);
+
+      final hasEntries = books.isNotEmpty || sections.isNotEmpty;
+
+      if (!hasEntries && group.links.isEmpty) {
+        continue;
+      }
+
+      result.add(OpdsGroup(title: group.title, links: group.links, publications: books, navigation: sections));
+    }
+
+    return result;
   }
 }

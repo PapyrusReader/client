@@ -17,7 +17,11 @@ abstract final class Gutenberg {
   /// The XML feed's OpenSearch descriptor returns 404. Use its working
   /// Atom search template until the catalog advertises a different endpoint.
   static OpdsLink searchLink(Uri feed, OpdsLink link) {
-    if (!_host(feed) || !link.hasRel('search') || !_host(link.uri) || link.uri.path != '/catalog/osd-books.xml') {
+    if (!_host(feed) || !link.hasRel('search')) {
+      return link;
+    }
+
+    if (!_host(link.uri) || link.uri.path != '/catalog/osd-books.xml') {
       return link;
     }
 
@@ -30,11 +34,11 @@ abstract final class Gutenberg {
   }
 
   static String? mediaType(Uri uri, String? type) {
-    if (_host(uri) && uri.path.endsWith('.kf8.images') && type == 'application/x-mobipocket-ebook') {
-      return 'application/vnd.amazon.mobi8-ebook';
+    if (type != 'application/x-mobipocket-ebook' || !_host(uri)) {
+      return type;
     }
 
-    return type;
+    return uri.path.endsWith('.kf8.images') ? 'application/vnd.amazon.mobi8-ebook' : type;
   }
 
   static OpdsPublication preview(Uri feed, OpdsPublication entry) {
