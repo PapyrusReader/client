@@ -68,7 +68,7 @@ void main() {
       );
     }
 
-    testWidgets('create, switch and update a view from one compact Books chip', (tester) async {
+    testWidgets('a compact Books view stays selected and saves edits without a menu action', (tester) async {
       const size = Size(320, 800);
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = size;
@@ -96,29 +96,30 @@ void main() {
       await tester.pumpAndSettle();
       const name = 'Reading on my commute with a very long view name';
       await tester.enterText(find.byType(TextFormField), name);
-      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
       await tester.pumpAndSettle();
       expect(provider.activeViewName, name);
       expect(tester.getSize(find.byType(LibraryFilterChips)).height, height);
       expect(provider.selectedFormats, {'epub'});
       provider.setFormatFilters({'pdf'});
       await tester.pumpAndSettle();
+      expect(provider.activeViewName, name);
+      expect(store.read('guest').saved[name]!.filters.formats, {'pdf'});
+      await tester.tap(find.text('Clear all'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Switch view'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ListTile, name));
       await tester.pumpAndSettle();
       expect(provider.activeViewName, name);
-      expect(provider.selectedFormats, {'epub'});
-      provider.setFormatFilters({'pdf'});
-      await tester.pumpAndSettle();
+      expect(provider.selectedFormats, {'pdf'});
       await tester.tap(find.byTooltip('Switch view'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Manage $name'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Save'));
-      await tester.pumpAndSettle();
-      expect(provider.activeViewName, name);
-      expect(store.read('guest').saved[name]!.filters.formats, {'pdf'});
+      expect(find.text('Save'), findsNothing);
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Delete'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

@@ -15,7 +15,9 @@ class LibraryFilterOptions {
   final List<LibraryFilterOption<String>> languages;
   final List<LibraryFilterOption<String>> formats;
   final List<LibraryFilterOption<String>> topics;
-  final List<LibraryFilterOption<String>> shelves;
+
+  /// Null when the collection itself already restricts books to one shelf.
+  final List<LibraryFilterOption<String>>? shelves;
   final List<LibraryFilterOption<String>> publishers;
   final List<LibraryFilterOption<String>> series;
   final List<LibraryFilterOption<LibraryReadingStatus>> readingStatuses;
@@ -35,7 +37,7 @@ class LibraryFilterOptions {
     required this.hasUnrated,
   });
 
-  factory LibraryFilterOptions.fromDataStore(DataStore dataStore, {Iterable<Book>? books}) {
+  factory LibraryFilterOptions.fromDataStore(DataStore dataStore, {Iterable<Book>? books, bool includeShelves = true}) {
     final isScoped = books != null;
     final sourceBooks = books ?? dataStore.books;
     final authors = <String, String>{};
@@ -83,7 +85,9 @@ class LibraryFilterOptions {
           topicIds.add(relation.tagId);
         }
       }
+    }
 
+    if (isScoped && includeShelves) {
       for (final relation in dataStore.bookShelfRelations) {
         if (sourceBookIds.contains(relation.bookId)) {
           shelfIds.add(relation.shelfId);
@@ -100,11 +104,13 @@ class LibraryFilterOptions {
             .where((topic) => !isScoped || topicIds.contains(topic.id))
             .map((topic) => LibraryFilterOption(value: topic.id, label: topic.name)),
       ),
-      shelves: _sortedOptions(
-        dataStore.shelves
-            .where((shelf) => !isScoped || shelfIds.contains(shelf.id))
-            .map((shelf) => LibraryFilterOption(value: shelf.id, label: shelf.name)),
-      ),
+      shelves: includeShelves
+          ? _sortedOptions(
+              dataStore.shelves
+                  .where((shelf) => !isScoped || shelfIds.contains(shelf.id))
+                  .map((shelf) => LibraryFilterOption(value: shelf.id, label: shelf.name)),
+            )
+          : null,
       publishers: _stringOptions(publishers),
       series: _stringOptions(series),
       readingStatuses: [

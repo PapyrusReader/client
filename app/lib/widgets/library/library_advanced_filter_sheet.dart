@@ -229,7 +229,10 @@ class _LibraryAdvancedFilterSheetState extends State<LibraryAdvancedFilterSheet>
       (value) => _bookFieldLabel(value, (book) => book.seriesName, 'series'),
     );
 
-    final shelfOptions = _withSelectedOptions(_options.shelves, _draft.shelfIds, _shelfLabel);
+    final shelfOptions = switch (_options.shelves) {
+      null => const <LibraryFilterOption<String>>[],
+      final shelves => _withSelectedOptions(shelves, _draft.shelfIds, _shelfLabel),
+    };
     final folderOptions = _withSelectedOptions(widget.folderOptions, _draft.folderIds, (_) => 'Unavailable folder');
     final topicOptions = _withSelectedOptions(_options.topics, _draft.topicIds, _topicLabel);
 

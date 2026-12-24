@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:papyrus/models/collection_grid_size.dart';
+import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:papyrus/reader/reading_defaults.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -36,6 +37,7 @@ class PreferencesProvider extends ChangeNotifier {
   static const _keyDefaultViewMode = 'default_view_mode';
   static const _keyBooksGridItemWidth = 'library_grid_item_width';
   static const _keyCatalogsGridItemWidth = 'catalogs_grid_item_width';
+  static const _keyShelvesViewMode = 'shelves_view_mode';
   static const _keyShelvesGridItemWidth = 'shelves_grid_item_width';
   static const _keyDefaultSortOrder = 'default_sort_order';
   static const _keyMetadataSource = 'metadata_source';
@@ -212,6 +214,18 @@ class PreferencesProvider extends ChangeNotifier {
     }
 
     _prefs.setDouble(_gridItemWidthKey(section), normalized);
+    notifyListeners();
+  }
+
+  LibraryViewMode get shelvesViewMode =>
+      _prefs.getString(_keyShelvesViewMode) == LibraryViewMode.list.name ? LibraryViewMode.list : LibraryViewMode.grid;
+
+  set shelvesViewMode(LibraryViewMode mode) {
+    if (shelvesViewMode == mode) {
+      return;
+    }
+
+    _prefs.setString(_keyShelvesViewMode, mode.name);
     notifyListeners();
   }
 

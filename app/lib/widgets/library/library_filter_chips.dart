@@ -6,7 +6,6 @@ import 'package:papyrus/models/library_filter_options.dart';
 import 'package:papyrus/models/library_filters.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/providers/enums/library_sort_option.dart';
-import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/utils/book_language.dart';
 import 'package:provider/provider.dart';
@@ -108,15 +107,6 @@ class LibraryFilterChips extends StatelessWidget {
         (value) => _topicLabel(dataStore, value),
       ),
       Icons.label_outline_rounded,
-    );
-
-    final shelfOptions = _withIcon(
-      _withSelectedFilterOptions(
-        filterOptions.shelves,
-        provider.selectedShelfIds,
-        (value) => _shelfLabel(dataStore, value),
-      ),
-      Icons.folder_outlined,
     );
 
     final hasCustomSort = provider.sortOption != LibraryProvider.defaultSortOption;
@@ -245,39 +235,31 @@ class LibraryFilterChips extends StatelessWidget {
           searchable: true,
         ),
       ),
-      _ChipEntry(
-        id: 'shelf',
-        defaultOrder: 7,
-        isActive: provider.selectedShelfIds.isNotEmpty,
-        child: CollectionMultiChoiceChip<String>(
-          category: 'Shelf',
-          title: 'Shelves',
-          semanticLabel: 'Shelf',
-          icon: Icons.folder_outlined,
-          options: shelfOptions,
-          selectedValues: provider.selectedShelfIds,
-          onSelected: (values) {
-            provider.setShelfFilters(values);
-            onLibraryFilterTapped?.call();
-          },
-          searchable: true,
+      if (filterOptions.shelves case final shelves?)
+        _ChipEntry(
+          id: 'shelf',
+          defaultOrder: 7,
+          isActive: provider.selectedShelfIds.isNotEmpty,
+          child: CollectionMultiChoiceChip<String>(
+            category: 'Shelf',
+            title: 'Shelves',
+            semanticLabel: 'Shelf',
+            icon: Icons.folder_outlined,
+            options: _withIcon(
+              _withSelectedFilterOptions(shelves, provider.selectedShelfIds, (value) => _shelfLabel(dataStore, value)),
+              Icons.folder_outlined,
+            ),
+            selectedValues: provider.selectedShelfIds,
+            onSelected: (values) {
+              provider.setShelfFilters(values);
+              onLibraryFilterTapped?.call();
+            },
+            searchable: true,
+          ),
         ),
-      ),
-      _ChipEntry(
-        id: 'view-mode',
-        defaultOrder: 8,
-        isActive: provider.viewMode != LibraryViewMode.grid,
-        child: buildCollectionViewChip(context, provider, onChanged: onLibraryFilterTapped),
-      ),
     ];
 
     chips.sort((left, right) {
-      final viewComparison = (right.id == 'view-mode' ? 1 : 0).compareTo(left.id == 'view-mode' ? 1 : 0);
-
-      if (viewComparison != 0) {
-        return viewComparison;
-      }
-
       final activeComparison = (right.isActive ? 1 : 0).compareTo(left.isActive ? 1 : 0);
       return activeComparison != 0 ? activeComparison : left.defaultOrder.compareTo(right.defaultOrder);
     });
@@ -285,24 +267,8 @@ class LibraryFilterChips extends StatelessWidget {
     return CollectionFilterRow(
       chips: [
         if (provider.viewScope != null)
-          (
-            id: 'saved-views',
-            child: CollectionFilterChip(
-              label: provider.activeViewName ?? 'Views',
-              semanticLabel: 'Views',
-              icon: Icons.bookmarks_outlined,
-              isSelected: provider.activeViewName != null,
-              tooltip: 'Switch view',
-              maxLabelWidth: (MediaQuery.sizeOf(context).width * .35).clamp(0, 180).toDouble(),
-              onPressed: () async {
-                final applied = await showSavedLibraryViews(context, provider);
-
-                if (applied == true && context.mounted) {
-                  onLibraryFilterTapped?.call();
-                }
-              },
-            ),
-          ),
+          (id: 'saved-views', child: buildSavedViewsChip(context, provider, onApplied: onLibraryFilterTapped)),
+        (id: 'view-mode', child: buildCollectionViewChip(context, provider, onChanged: onLibraryFilterTapped)),
         for (final chip in chips) (id: chip.id, child: chip.child),
       ],
       gridAvailableWidth: provider.gridAvailableWidth,

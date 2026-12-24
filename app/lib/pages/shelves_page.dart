@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/shelf.dart';
+import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/providers/shelves_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/providers/enums/library_view_mode.dart';
@@ -25,14 +26,24 @@ import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 /// Features responsive layouts for mobile and desktop.
 /// Allows users to view, create, edit, and delete shelves,
 /// as well as manage books within shelves.
-class ShelvesPage extends StatefulWidget {
+class ShelvesPage extends StatelessWidget {
   const ShelvesPage({super.key});
 
   @override
-  State<ShelvesPage> createState() => _ShelvesPageState();
+  Widget build(BuildContext context) {
+    final scope = context.select<LibraryProvider?, String?>((library) => library?.viewScope);
+    return _ShelvesBody(key: ValueKey(scope));
+  }
 }
 
-class _ShelvesPageState extends State<ShelvesPage> {
+class _ShelvesBody extends StatefulWidget {
+  const _ShelvesBody({super.key});
+
+  @override
+  State<_ShelvesBody> createState() => _ShelvesPageState();
+}
+
+class _ShelvesPageState extends State<_ShelvesBody> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final TextEditingController _searchController = TextEditingController();
   late ShelvesProvider _provider;
@@ -40,7 +51,12 @@ class _ShelvesPageState extends State<ShelvesPage> {
   @override
   void initState() {
     super.initState();
-    _provider = ShelvesProvider(preferences: context.read<PreferencesProvider?>());
+    final library = context.read<LibraryProvider?>();
+
+    _provider = ShelvesProvider(
+      preferences: context.read<PreferencesProvider?>(),
+      viewStore: library?.viewStore,
+    )..setViewScope(library?.viewScope);
   }
 
   @override
