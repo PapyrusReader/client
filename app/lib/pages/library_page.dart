@@ -12,15 +12,17 @@ import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/library_filter_options.dart';
 import 'package:papyrus/models/shelf.dart';
 import 'package:papyrus/providers/acquisition_downloads_provider.dart';
-import 'package:papyrus/providers/book_storage_status_controller.dart';
 import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/utils/bulk_book_actions.dart';
 import 'package:papyrus/utils/book_actions.dart';
 import 'package:papyrus/widgets/library/acquisition_confirmation_dialog.dart';
+import 'package:papyrus/widgets/library/book_device_status_builder.dart';
 import 'package:papyrus/widgets/library/book_grid.dart';
 import 'package:papyrus/widgets/library/book_list_item.dart';
+import 'package:papyrus/widgets/library/collection_book_row.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/widgets/library/acquisition_job_sheets.dart';
 import 'package:papyrus/widgets/library/acquisition_job_visibility.dart';
 import 'package:papyrus/widgets/library/acquisition_placeholder_list_item.dart';
@@ -147,7 +149,7 @@ class _LibraryPageState extends State<LibraryPage> {
     context.watch<WatchedFolders?>();
 
     final libraryProvider = context.watch<LibraryProvider>();
-    final downloadsProvider = widget.isShelfView ? null : context.watch<AcquisitionDownloadsProvider?>();
+    final downloadsProvider = _watchDownloads();
     final dataStore = context.watch<DataStore>();
     _returnToShelfWhenReady(dataStore);
     final screenWidth = MediaQuery.of(context).size.width;
@@ -191,6 +193,31 @@ class _LibraryPageState extends State<LibraryPage> {
       },
       child: AbsorbPointer(absorbing: savingShelf, child: layout),
     );
+  }
+
+  AcquisitionDownloadsProvider? _watchDownloads() {
+    if (widget.isShelfView) {
+      return null;
+    }
+
+    if (_presentationMode == _BooksPresentationMode.online) {
+      return context.watch<AcquisitionDownloadsProvider?>();
+    }
+
+    // Polling starts and finishes every few seconds, even with no visible downloads.
+    context.select<AcquisitionDownloadsProvider?, Set<String>?>((provider) => provider?.selectedJobIds);
+
+    context.select<AcquisitionDownloadsProvider?, List<AcquisitionJob>>((provider) {
+      final jobs = provider?.jobs ?? const <AcquisitionJob>[];
+      return jobs.every((job) => job.status == AcquisitionJobStatus.completed) ? const [] : jobs;
+    });
+
+    final (provider, _, _) = context.select(
+      (AcquisitionDownloadsProvider? provider) =>
+          (provider, provider?.isManagedAcquisitionReady, provider?.isMutatingJobs),
+    );
+
+    return provider;
   }
 
   VoidCallback? _dismissMode(LibraryProvider library, AcquisitionDownloadsProvider? downloads) {
@@ -243,7 +270,16 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   List<Book> _getFilteredBooks(LibraryProvider provider, DataStore dataStore, List<Book> sourceBooks) {
-    final books = provider.filterBooks(sourceBooks, dataStore: dataStore, folderBookIds: _folderBookIds());
+    if (provider.filters.isEmpty && provider.searchQuery.trim().isEmpty) {
+      return provider.sortBooks(sourceBooks);
+    }
+
+    final books = provider.filterBooks(
+      sourceBooks,
+      dataStore: dataStore,
+      folderBookIds: provider.filters.folderIds.isEmpty ? const {} : _folderBookIds(),
+    );
+
     return provider.sortBooks(books);
   }
 
@@ -1109,33 +1145,37 @@ class _LibraryPageState extends State<LibraryPage> {
     }
 
     if (libraryProvider.viewMode == LibraryViewMode.list) {
-      return _buildBookList(
-        context,
-        visibleBooks,
-        bottomClearance: bottomClearance,
-        linkedJobsByBookId: acquisitionView.linkedJobsByBookId,
-        placeholderJobs: visiblePlaceholderJobs,
-        downloadsProvider: downloadsProvider,
-        onAcquisitionTap: showJob,
-        onAcquisitionSelectionToggle: toggleJob,
+      return CollectionScrollView(
+        child: _buildBookList(
+          context,
+          visibleBooks,
+          bottomClearance: bottomClearance,
+          linkedJobsByBookId: acquisitionView.linkedJobsByBookId,
+          placeholderJobs: visiblePlaceholderJobs,
+          downloadsProvider: downloadsProvider,
+          onAcquisitionTap: showJob,
+          onAcquisitionSelectionToggle: toggleJob,
+        ),
       );
     }
 
     final horizontalPadding = libraryPageHorizontalPadding(context);
 
-    return BookGrid(
-      padding: EdgeInsets.fromLTRB(horizontalPadding, Spacing.sm, horizontalPadding, Spacing.md + bottomClearance),
-      books: visibleBooks,
-      libraryViewMode: libraryProvider.viewMode,
-      acquisitionJobsByBookId: acquisitionView.linkedJobsByBookId,
-      placeholderJobs: visiblePlaceholderJobs,
-      selectedAcquisitionJobIds: downloadsProvider?.selectedJobIds ?? const {},
-      onAcquisitionTap: showJob,
-      onAcquisitionSelectionToggle: toggleJob,
-      onBookTap: (book) => _navigateToBookDetails(context, book),
-      onRemoveFromShelf: widget.isShelfView
-          ? (book) => _removeBooksFromShelf(libraryProvider, selectedBookIds: {book.id})
-          : null,
+    return CollectionScrollView(
+      child: BookGrid(
+        padding: EdgeInsets.fromLTRB(horizontalPadding, Spacing.sm, horizontalPadding, Spacing.md + bottomClearance),
+        books: visibleBooks,
+        libraryViewMode: libraryProvider.viewMode,
+        acquisitionJobsByBookId: acquisitionView.linkedJobsByBookId,
+        placeholderJobs: visiblePlaceholderJobs,
+        selectedAcquisitionJobIds: downloadsProvider?.selectedJobIds ?? const {},
+        onAcquisitionTap: showJob,
+        onAcquisitionSelectionToggle: toggleJob,
+        onBookTap: (book) => _navigateToBookDetails(context, book),
+        onRemoveFromShelf: widget.isShelfView
+            ? (book) => _removeBooksFromShelf(libraryProvider, selectedBookIds: {book.id})
+            : null,
+      ),
     );
   }
 
@@ -1145,6 +1185,15 @@ class _LibraryPageState extends State<LibraryPage> {
     required LibraryProvider libraryProvider,
     required bool showDownloadingOnly,
   }) {
+    if (items.linkedJobsByBookId.isEmpty && items.orphanJobs.isEmpty) {
+      return _AcquisitionLibraryView(
+        books: books,
+        placeholderJobs: const [],
+        selectableJobs: const [],
+        linkedJobsByBookId: const {},
+      );
+    }
+
     final visibleBooks = showDownloadingOnly
         ? books.where((book) => items.downloadingBookIds.contains(book.id)).toList()
         : books;
@@ -1242,10 +1291,10 @@ class _LibraryPageState extends State<LibraryPage> {
     required ValueChanged<AcquisitionJob> onAcquisitionSelectionToggle,
   }) {
     final libraryProvider = context.watch<LibraryProvider>();
-    final storageStatusController = context.watch<BookStorageStatusController?>();
     final isSelectionMode = libraryProvider.isSelectionMode;
 
     return ListView.builder(
+      itemExtent: CollectionBookRow.extent(context),
       padding: EdgeInsets.only(
         left: libraryPageHorizontalPadding(context),
         right: libraryPageHorizontalPadding(context),
@@ -1271,30 +1320,31 @@ class _LibraryPageState extends State<LibraryPage> {
         final acquisitionJob = linkedJobsByBookId[book.id];
         final isFavorite = libraryProvider.isBookFavorite(book.id, book.isFavorite);
 
-        if (acquisitionJob == null) {
-          unawaited(storageStatusController?.ensureDeviceStatus(book));
-        }
-
-        return BookListItem(
-          book: book,
-          isFavorite: isFavorite,
-          onToggleFavorite: acquisitionJob == null ? (current) => toggleBookFavorite(context, book.id, current) : null,
-          onTap: () => _navigateToBookDetails(context, book),
-          onRemoveFromShelf: widget.isShelfView
-              ? () => _removeBooksFromShelf(libraryProvider, selectedBookIds: {book.id})
-              : null,
-          isSelectionMode: isSelectionMode,
-          isSelected: libraryProvider.isBookSelected(book.id),
-          onSelectToggle: () => libraryProvider.toggleBookSelection(book.id),
-          acquisitionJob: acquisitionJob,
-          onAcquisitionTap: acquisitionJob == null ? null : () => onAcquisitionTap(acquisitionJob),
-          isAcquisitionSelectionMode: downloadsProvider?.selectedJobIds.isNotEmpty == true,
-          isAcquisitionSelected:
-              acquisitionJob != null && downloadsProvider?.selectedJobIds.contains(acquisitionJob.id) == true,
-          onAcquisitionSelectionToggle: acquisitionJob == null
-              ? null
-              : () => onAcquisitionSelectionToggle(acquisitionJob),
-          deviceStatus: acquisitionJob == null ? storageStatusController?.deviceStatus(book) : null,
+        return BookDeviceStatusBuilder(
+          book: acquisitionJob == null ? book : null,
+          builder: (deviceStatus) => BookListItem(
+            book: book,
+            isFavorite: isFavorite,
+            onToggleFavorite: acquisitionJob == null
+                ? (current) => toggleBookFavorite(context, book.id, current)
+                : null,
+            onTap: () => _navigateToBookDetails(context, book),
+            onRemoveFromShelf: widget.isShelfView
+                ? () => _removeBooksFromShelf(libraryProvider, selectedBookIds: {book.id})
+                : null,
+            isSelectionMode: isSelectionMode,
+            isSelected: libraryProvider.isBookSelected(book.id),
+            onSelectToggle: () => libraryProvider.toggleBookSelection(book.id),
+            acquisitionJob: acquisitionJob,
+            onAcquisitionTap: acquisitionJob == null ? null : () => onAcquisitionTap(acquisitionJob),
+            isAcquisitionSelectionMode: downloadsProvider?.selectedJobIds.isNotEmpty == true,
+            isAcquisitionSelected:
+                acquisitionJob != null && downloadsProvider?.selectedJobIds.contains(acquisitionJob.id) == true,
+            onAcquisitionSelectionToggle: acquisitionJob == null
+                ? null
+                : () => onAcquisitionSelectionToggle(acquisitionJob),
+            deviceStatus: deviceStatus,
+          ),
         );
       },
     );

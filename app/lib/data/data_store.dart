@@ -9,6 +9,7 @@ import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:papyrus/data/book_relations.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
 import 'package:papyrus/models/annotation.dart';
@@ -74,8 +75,11 @@ class DataStore extends ChangeNotifier {
   List<ReadingGoal> get goalDefinitions => _readingGoals.values.toList();
 
   // Junction table data
-  final List<BookShelfRelation> _bookShelfRelations = [];
-  final List<BookTagRelation> _bookTagRelations = [];
+  final _bookShelfRelations = BookRelations<BookShelfRelation>(
+    bookId: (row) => row.bookId,
+    groupId: (row) => row.shelfId,
+  );
+  final _bookTagRelations = BookRelations<BookTagRelation>(bookId: (row) => row.bookId, groupId: (row) => row.tagId);
 
   Future<void> Function(Book book)? beforeBookDelete;
 
@@ -128,13 +132,9 @@ class DataStore extends ChangeNotifier {
       ..clear()
       ..addEntries(snapshot.bookmarks.map((value) => MapEntry(value.id, value)));
 
-    _bookShelfRelations
-      ..clear()
-      ..addAll(snapshot.bookShelves);
+    _bookShelfRelations.replace(snapshot.bookShelves);
 
-    _bookTagRelations
-      ..clear()
-      ..addAll(snapshot.bookTags);
+    _bookTagRelations.replace(snapshot.bookTags);
 
     _readingGoals
       ..clear()
@@ -191,6 +191,17 @@ class DataStore extends ChangeNotifier {
 
   List<Book> get books => _books.values.toList();
 
+  int get bookCount => _books.length;
+  int get shelfCount => _shelves.length;
+  int get noteCount => _notes.length;
+  int get annotationCount => _annotations.length;
+  int get bookmarkCount => _bookmarks.length;
+
+  Iterable<({String id, String name})> get shelfNames =>
+      _shelves.values.map((shelf) => (id: shelf.id, name: shelf.name));
+
+  String? shelfName(String id) => _shelves[id]?.name;
+
   /// Get all shelves with computed bookCount and coverPreviews.
   List<Shelf> get shelves => _shelves.values.map((shelf) {
     final bookCount = getBookCountForShelf(shelf.id);
@@ -211,8 +222,8 @@ class DataStore extends ChangeNotifier {
       .map((goal) => projectGoal(goal, readingActivities, DateTime.now().toUtc()).projected)
       .toList();
 
-  List<BookShelfRelation> get bookShelfRelations => List.unmodifiable(_bookShelfRelations);
-  List<BookTagRelation> get bookTagRelations => List.unmodifiable(_bookTagRelations);
+  List<BookShelfRelation> get bookShelfRelations => _bookShelfRelations.rows;
+  List<BookTagRelation> get bookTagRelations => _bookTagRelations.rows;
 
   Book? getBook(String id) => _books[id];
 
@@ -461,13 +472,13 @@ class DataStore extends ChangeNotifier {
 
   /// Get all books in a shelf.
   List<Book> getBooksInShelf(String shelfId) {
-    final bookIds = _bookShelfRelations.where((book) => book.shelfId == shelfId).map((book) => book.bookId);
+    final bookIds = _bookShelfRelations.booksIn(shelfId);
     return bookIds.map((id) => _books[id]).whereType<Book>().toList();
   }
 
   /// Get book count for a shelf.
   int getBookCountForShelf(String shelfId) {
-    return _bookShelfRelations.where((book) => book.shelfId == shelfId).length;
+    return _bookShelfRelations.booksIn(shelfId).length;
   }
 
   /// Get child shelves of a parent shelf, enriched with bookCount/coverPreviews.
@@ -485,9 +496,10 @@ class DataStore extends ChangeNotifier {
 
   /// Get cover previews for a shelf (up to 4 books).
   List<CoverPreview> getCoverPreviewsForShelf(String shelfId, {int limit = 4}) {
-    final books = getBooksInShelf(shelfId);
-
-    return books
+    return _bookShelfRelations
+        .booksIn(shelfId)
+        .map((id) => _books[id])
+        .whereType<Book>()
         .take(limit)
         .map((book) => CoverPreview(bookId: book.id, url: book.coverUrl, mediaId: book.coverMediaId, title: book.title))
         .toList();
@@ -514,13 +526,13 @@ class DataStore extends ChangeNotifier {
 
   /// Get all books with a tag.
   List<Book> getBooksWithTag(String tagId) {
-    final bookIds = _bookTagRelations.where((book) => book.tagId == tagId).map((book) => book.bookId);
+    final bookIds = _bookTagRelations.booksIn(tagId);
     return bookIds.map((id) => _books[id]).whereType<Book>().toList();
   }
 
   /// Get book count for a tag.
   int getBookCountForTag(String tagId) {
-    return _bookTagRelations.where((book) => book.tagId == tagId).length;
+    return _bookTagRelations.booksIn(tagId).length;
   }
 
   Series? getSeries(String id) => _series[id];
@@ -907,7 +919,7 @@ class DataStore extends ChangeNotifier {
   }
 
   Future<void> addBookToShelf(String bookId, String shelfId) {
-    final exists = _bookShelfRelations.any((book) => book.bookId == bookId && book.shelfId == shelfId);
+    final exists = _bookShelfRelations.groupsFor(bookId).contains(shelfId);
 
     if (exists) {
       return Future.value();
@@ -916,8 +928,7 @@ class DataStore extends ChangeNotifier {
     final relation = BookShelfRelation(bookId: bookId, shelfId: shelfId, addedAt: DateTime.now().toUtc());
 
     return _saveEntity<BookShelfRelation>(libraryRepository?.bookShelves, relation, '$bookId:$shelfId', null, (saved) {
-      _bookShelfRelations.removeWhere((book) => book.bookId == bookId && book.shelfId == shelfId);
-      _bookShelfRelations.add(saved);
+      _bookShelfRelations.upsert(saved);
     });
   }
 
@@ -928,7 +939,7 @@ class DataStore extends ChangeNotifier {
   );
 
   List<String> getShelfIdsForBook(String bookId) {
-    return _bookShelfRelations.where((book) => book.bookId == bookId).map((book) => book.shelfId).toList();
+    return _bookShelfRelations.groupsFor(bookId).toList();
   }
 
   List<Shelf> getShelvesForBook(String bookId) {
@@ -937,7 +948,7 @@ class DataStore extends ChangeNotifier {
   }
 
   Future<void> addTagToBook(String bookId, String tagId) {
-    final exists = _bookTagRelations.any((book) => book.bookId == bookId && book.tagId == tagId);
+    final exists = _bookTagRelations.groupsFor(bookId).contains(tagId);
 
     if (exists) {
       return Future.value();
@@ -946,8 +957,7 @@ class DataStore extends ChangeNotifier {
     final relation = BookTagRelation(bookId: bookId, tagId: tagId, createdAt: DateTime.now().toUtc());
 
     return _saveEntity<BookTagRelation>(libraryRepository?.bookTags, relation, '$bookId:$tagId', null, (saved) {
-      _bookTagRelations.removeWhere((book) => book.bookId == bookId && book.tagId == tagId);
-      _bookTagRelations.add(saved);
+      _bookTagRelations.upsert(saved);
     });
   }
 
@@ -958,7 +968,7 @@ class DataStore extends ChangeNotifier {
   );
 
   List<String> getTagIdsForBook(String bookId) {
-    return _bookTagRelations.where((book) => book.bookId == bookId).map((book) => book.tagId).toList();
+    return _bookTagRelations.groupsFor(bookId).toList();
   }
 
   List<Tag> getTagsForBook(String bookId) {
@@ -1058,13 +1068,11 @@ class DataStore extends ChangeNotifier {
     }
 
     if (bookShelfRelations != null) {
-      _bookShelfRelations.clear();
-      _bookShelfRelations.addAll(bookShelfRelations);
+      _bookShelfRelations.replace(bookShelfRelations);
     }
 
     if (bookTagRelations != null) {
-      _bookTagRelations.clear();
-      _bookTagRelations.addAll(bookTagRelations);
+      _bookTagRelations.replace(bookTagRelations);
     }
 
     _isLoaded = true;
@@ -1086,8 +1094,8 @@ class DataStore extends ChangeNotifier {
     _statisticsResetAt = null;
     _activities.clear();
     _goalPeriods.clear();
-    _bookShelfRelations.clear();
-    _bookTagRelations.clear();
+    _bookShelfRelations.replace(const []);
+    _bookTagRelations.replace(const []);
     _isLoaded = false;
     notifyListeners();
   }

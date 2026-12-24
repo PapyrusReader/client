@@ -17,6 +17,10 @@ class SearchableBooksField extends FormField<List<String>> {
          validator: (value) => value == null || value.isEmpty ? 'Choose at least one book.' : null,
          builder: (field) {
            final selected = field.value ?? const <String>[];
+           final titles = {
+             if (selected.isNotEmpty)
+               for (final book in books) book.id: book.title,
+           };
 
            return Column(
              crossAxisAlignment: CrossAxisAlignment.start,
@@ -54,7 +58,7 @@ class SearchableBooksField extends FormField<List<String>> {
                          label: ConstrainedBox(
                            constraints: const BoxConstraints(maxWidth: 220),
                            child: Text(
-                             books.where((book) => book.id == id).firstOrNull?.title ?? 'Removed book',
+                             titles[id] ?? 'Removed book',
                              maxLines: 1,
                              overflow: TextOverflow.ellipsis,
                            ),

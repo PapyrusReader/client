@@ -46,7 +46,7 @@ class LibraryDrawer extends StatelessWidget {
                   _DrawerNavItem(
                     icon: Icons.book,
                     label: 'Books',
-                    count: dataStore?.books.length ?? 0,
+                    count: dataStore?.bookCount ?? 0,
                     isSelected: currentPath == '/library' || currentPath == '/library/books',
                     onTap: () {
                       Navigator.of(context).pop();
@@ -56,7 +56,7 @@ class LibraryDrawer extends StatelessWidget {
                   _DrawerNavItem(
                     icon: Icons.shelves,
                     label: 'Shelves',
-                    count: dataStore?.shelves.length ?? 0,
+                    count: dataStore?.shelfCount ?? 0,
                     isSelected: currentPath.startsWith('/library/shelves'),
                     onTap: () {
                       Navigator.of(context).pop();
@@ -85,7 +85,7 @@ class LibraryDrawer extends StatelessWidget {
                   _DrawerNavItem(
                     icon: Icons.bookmark,
                     label: 'Bookmarks',
-                    count: dataStore?.bookmarks.length ?? 0,
+                    count: dataStore?.bookmarkCount ?? 0,
                     isSelected: currentPath == '/library/bookmarks',
                     onTap: () {
                       Navigator.of(context).pop();
@@ -95,7 +95,7 @@ class LibraryDrawer extends StatelessWidget {
                   _DrawerNavItem(
                     icon: Icons.format_quote,
                     label: 'Annotations',
-                    count: dataStore?.annotations.length ?? 0,
+                    count: dataStore?.annotationCount ?? 0,
                     isSelected: currentPath == '/library/annotations',
                     onTap: () {
                       Navigator.of(context).pop();
@@ -105,7 +105,7 @@ class LibraryDrawer extends StatelessWidget {
                   _DrawerNavItem(
                     icon: Icons.note,
                     label: 'Notes',
-                    count: dataStore?.notes.length ?? 0,
+                    count: dataStore?.noteCount ?? 0,
                     isSelected: currentPath == '/library/notes',
                     onTap: () {
                       Navigator.of(context).pop();

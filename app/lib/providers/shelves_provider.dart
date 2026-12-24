@@ -91,7 +91,7 @@ class ShelvesProvider extends SavedViewsProvider<ShelvesView> {
       return [];
     }
 
-    var list = List<Shelf>.from(_dataStore!.shelves);
+    var list = _dataStore!.shelves;
 
     if (_searchQuery.isNotEmpty) {
       final query = _searchQuery.toLowerCase();
@@ -105,9 +105,9 @@ class ShelvesProvider extends SavedViewsProvider<ShelvesView> {
       case ShelfContentsFilter.all:
         break;
       case ShelfContentsFilter.withBooks:
-        list = list.where((shelf) => _dataStore!.getBookCountForShelf(shelf.id) > 0).toList();
+        list = list.where((shelf) => shelf.bookCount > 0).toList();
       case ShelfContentsFilter.empty:
-        list = list.where((shelf) => _dataStore!.getBookCountForShelf(shelf.id) == 0).toList();
+        list = list.where((shelf) => shelf.bookCount == 0).toList();
     }
 
     switch (_typeFilter) {
@@ -124,7 +124,7 @@ class ShelvesProvider extends SavedViewsProvider<ShelvesView> {
   }
 
   bool get hasShelves => shelves.isNotEmpty;
-  bool get hasAnyShelves => _dataStore?.shelves.isNotEmpty ?? false;
+  bool get hasAnyShelves => (_dataStore?.shelfCount ?? 0) > 0;
 
   Shelf? get selectedShelf => _selectedShelf;
 
@@ -139,7 +139,7 @@ class ShelvesProvider extends SavedViewsProvider<ShelvesView> {
       return 0;
     }
 
-    return _dataStore!.shelves.fold(0, (sum, shelf) => sum + _dataStore!.getBookCountForShelf(shelf.id));
+    return _dataStore!.shelves.fold(0, (sum, shelf) => sum + shelf.bookCount);
   }
 
   /// Loads all shelves data. With DataStore, this is instant since data is already loaded.
@@ -244,9 +244,7 @@ class ShelvesProvider extends SavedViewsProvider<ShelvesView> {
         case ShelfSortOption.name:
           result = left.name.toLowerCase().compareTo(right.name.toLowerCase());
         case ShelfSortOption.bookCount:
-          final aCount = _dataStore?.getBookCountForShelf(left.id) ?? 0;
-          final bCount = _dataStore?.getBookCountForShelf(right.id) ?? 0;
-          result = aCount.compareTo(bCount);
+          result = left.bookCount.compareTo(right.bookCount);
         case ShelfSortOption.dateCreated:
           result = left.createdAt.compareTo(right.createdAt);
         case ShelfSortOption.dateModified:
@@ -292,7 +290,7 @@ class ShelvesProvider extends SavedViewsProvider<ShelvesView> {
       description: description,
       colorHex: colorHex,
       icon: icon,
-      sortOrder: _dataStore!.shelves.length,
+      sortOrder: _dataStore!.shelfCount,
       createdAt: now,
       updatedAt: now,
     );
@@ -409,7 +407,7 @@ class ShelvesProvider extends SavedViewsProvider<ShelvesView> {
       return;
     }
 
-    final shelfList = List<Shelf>.from(_dataStore!.shelves);
+    final shelfList = _dataStore!.shelves;
     shelfList.sort((left, right) => left.sortOrder.compareTo(right.sortOrder));
 
     if (oldIndex < newIndex) {

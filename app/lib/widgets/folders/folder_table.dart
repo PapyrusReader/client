@@ -132,9 +132,9 @@ class _FolderRow extends StatelessWidget {
     final folders = context.watch<WatchedFolders>();
     final store = context.watch<DataStore>();
     final count = folders.bookIds(folder.id).where((id) => store.getBook(id) != null).length;
-    final shelf = folder.shelfId == null ? null : store.getShelf(folder.shelfId!);
+    final shelf = folder.shelfId == null ? null : store.shelfName(folder.shelfId!);
     final shelfMissing = folder.shelfId != null && shelf == null;
-    final shelfName = shelfMissing ? 'Unavailable' : shelf?.name ?? 'No shelf';
+    final shelfName = shelfMissing ? 'Unavailable' : shelf ?? 'No shelf';
     final theme = Theme.of(context);
     final action = switch (folder.status) {
       _ when !folder.grant.persistent => ('Select again', 'select'),

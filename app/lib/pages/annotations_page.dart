@@ -7,7 +7,7 @@ import 'package:papyrus/data/repositories/library_repository.dart';
 import 'package:papyrus/models/annotation.dart';
 import 'package:papyrus/providers/annotations_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
-import 'package:papyrus/widgets/shared/book_group_header.dart';
+import 'package:papyrus/widgets/shared/book_group_list.dart';
 import 'package:papyrus/widgets/annotations/annotation_action_sheet.dart';
 import 'package:papyrus/widgets/book_details/annotation_action_sheet.dart';
 import 'package:papyrus/widgets/book_details/annotation_card.dart';
@@ -33,7 +33,6 @@ class _AnnotationsPageState extends State<AnnotationsPage> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late AnnotationsProvider _provider;
   final _searchController = TextEditingController();
-  final Set<String> _collapsedGroups = {};
 
   @override
   void initState() {
@@ -224,76 +223,26 @@ class _AnnotationsPageState extends State<AnnotationsPage> {
       );
     }
 
-    if (!provider.hasResults) {
-      return EmptyState(
-        icon: Icons.search_off,
-        title: 'No annotations found',
-        subtitle: 'Try adjusting your search or filters',
-        action: EmptyStateAction(
-          onPressed: () {
-            _searchController.clear();
-            provider.clearAllFilters();
-          },
-          label: 'Clear filters',
+    final isDesktop = MediaQuery.sizeOf(context).width >= Breakpoints.desktopSmall;
+
+    return BookGroupList<Annotation>(
+      groups: provider.annotationsByBook,
+      itemLabel: 'annotation',
+      onClearFilters: () {
+        _searchController.clear();
+        provider.clearAllFilters();
+      },
+      itemBuilder: (annotation) => AnnotationCard(
+        annotation: annotation,
+        showActionMenu: isDesktop,
+        onTap: () => openSavedReadingLocation(
+          context,
+          bookId: annotation.bookId,
+          anchor: annotation.location.readerLocator,
+          pageNumber: annotation.location.pageNumber,
         ),
-      );
-    }
-
-    return _buildAnnotationList(context, provider);
-  }
-
-  Widget _buildAnnotationList(BuildContext context, AnnotationsProvider provider) {
-    final groups = provider.annotationsByBook;
-    final items = <Widget>[];
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isDesktop = screenWidth >= Breakpoints.desktopSmall;
-
-    for (final entry in groups.entries) {
-      final isCollapsed = _collapsedGroups.contains(entry.key);
-
-      items.add(
-        BookGroupHeader(
-          bookId: entry.key,
-          bookTitle: provider.getBookTitle(entry.key),
-          coverUrl: provider.getBookCoverUrl(entry.key),
-          coverMediaId: provider.getBookCoverMediaId(entry.key),
-          count: entry.value.length,
-          itemLabel: 'annotation',
-          isCollapsed: isCollapsed,
-          onToggle: () {
-            setState(() {
-              if (_collapsedGroups.contains(entry.key)) {
-                _collapsedGroups.remove(entry.key);
-              } else {
-                _collapsedGroups.add(entry.key);
-              }
-            });
-          },
-        ),
-      );
-
-      if (!isCollapsed) {
-        for (final annotation in entry.value) {
-          items.add(
-            AnnotationCard(
-              annotation: annotation,
-              showActionMenu: isDesktop,
-              onTap: () => openSavedReadingLocation(
-                context,
-                bookId: annotation.bookId,
-                anchor: annotation.location.readerLocator,
-                pageNumber: annotation.location.pageNumber,
-              ),
-              onLongPress: () => _onAnnotationActions(context, provider, annotation),
-            ),
-          );
-        }
-      }
-    }
-
-    return ListView(
-      padding: EdgeInsets.symmetric(horizontal: libraryPageHorizontalPadding(context)),
-      children: items,
+        onLongPress: () => _onAnnotationActions(context, provider, annotation),
+      ),
     );
   }
 

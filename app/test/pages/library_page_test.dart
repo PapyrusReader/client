@@ -13,6 +13,7 @@ import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/library_filters.dart';
 import 'package:papyrus/pages/library_page.dart';
 import 'package:papyrus/providers/acquisition_downloads_provider.dart';
+import 'package:papyrus/providers/book_storage_status_controller.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:papyrus/providers/library_provider.dart';
@@ -182,6 +183,67 @@ void main() {
 
     List<Book> renderedGridBooks(WidgetTester tester) {
       return tester.widget<BookGrid>(find.byType(BookGrid)).books;
+    }
+
+    for (final mode in LibraryViewMode.values) {
+      testWidgets('$mode keeps file checks and idle download polls local to visible books', (tester) async {
+        final books = List.generate(1000, (index) => buildTestBook(id: 'book-$index'));
+        final checked = <String>{};
+
+        final storage = BookStorageStatusController.detached(
+          hasBookFile: (id) async {
+            checked.add(id);
+            return false;
+          },
+        );
+
+        final downloads = AcquisitionDownloadsProvider(
+          gateway: _LibraryAcquisitionGateway(),
+          pollingInterval: Duration.zero,
+        );
+
+        addTearDown(storage.dispose);
+        addTearDown(downloads.dispose);
+        libraryProvider.setViewMode(mode);
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider.value(
+            value: storage,
+            child: buildPage(
+              store: createTestDataStore(books: books),
+              downloadsProvider: downloads,
+            ),
+          ),
+        );
+
+        await tester.pumpAndSettle();
+        expect(checked, contains('book-0'));
+        expect(checked.length, lessThan(50));
+        final items = find.byType(mode == LibraryViewMode.grid ? BookCard : BookListItem);
+        final second = tester.widget(items.at(1));
+        final missing = find.byKey(const ValueKey('book-unavailable-tint-book-0'));
+        expect(missing, findsOneWidget);
+        storage.markAvailable('book-0');
+        await tester.pumpAndSettle();
+        expect(missing, findsNothing);
+        expect(tester.widget(items.at(1)), same(second));
+        await downloads.refreshJobs();
+        await tester.pumpAndSettle();
+        expect(tester.widget(items.at(1)), same(second));
+        final beforeScroll = checked.length;
+        await tester.drag(items.first, const Offset(0, -600));
+        await tester.pumpAndSettle();
+        expect(checked.length, greaterThan(beforeScroll));
+        expect(checked.length, lessThan(100));
+
+        final position = Scrollable.of(tester.element(items.first)).position;
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(checked, contains('book-999'));
+        position.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(checked.length, lessThan(150), reason: 'Scrollbar jumps must skip intermediate books');
+      });
     }
 
     for (final (width, viewMode) in [(320.0, LibraryViewMode.grid), (1200.0, LibraryViewMode.list)]) {

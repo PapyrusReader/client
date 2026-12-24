@@ -1,3 +1,4 @@
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:papyrus/widgets/shared/app_drawer.dart';
 import 'package:flutter/material.dart';
@@ -173,11 +174,11 @@ class _ShelvesPageState extends State<_ShelvesBody> {
       return _buildNoResultsState(context);
     }
 
-    if (provider.viewMode == LibraryViewMode.list) {
-      return _buildShelfList(context, shelves);
-    }
-
-    return _buildShelfGrid(context, shelves, provider.gridDensity.width);
+    return CollectionScrollView(
+      child: provider.viewMode == LibraryViewMode.list
+          ? _buildShelfList(context, shelves)
+          : _buildShelfGrid(context, shelves, provider.gridDensity.width),
+    );
   }
 
   double _bottomClearance(BuildContext context) =>
@@ -212,6 +213,7 @@ class _ShelvesPageState extends State<_ShelvesBody> {
 
   Widget _buildShelfList(BuildContext context, List<Shelf> shelves) {
     return ListView.builder(
+      itemExtent: ShelfCard.listExtent(context),
       padding: EdgeInsets.only(
         left: libraryPageHorizontalPadding(context),
         right: libraryPageHorizontalPadding(context),

@@ -71,6 +71,37 @@ void main() {
     controller.dispose();
   });
 
+  test('a long scroll retains recent checks and rechecks evicted books on demand', () async {
+    var checks = 0;
+    final controller = BookStorageStatusController.detached(
+      hasBookFile: (_) async {
+        checks++;
+        return false;
+      },
+    );
+
+    addTearDown(controller.dispose);
+    final first = _book(id: 'first');
+    final recent = _book(id: 'recent');
+    await controller.ensureDeviceStatus(first);
+    await controller.ensureDeviceStatus(recent);
+
+    for (var index = 0; index < 20000; index++) {
+      controller.markAvailable('book-$index');
+
+      if (index % 1000 == 0) {
+        await controller.ensureDeviceStatus(recent);
+      }
+    }
+
+    expect(checks, 2);
+    expect(controller.deviceStatus(first), BookDeviceStatus.checking);
+    expect(controller.deviceStatus(recent), BookDeviceStatus.missing);
+    await controller.ensureDeviceStatus(first);
+    expect(checks, 3);
+    expect(controller.deviceStatus(first), BookDeviceStatus.missing);
+  });
+
   test('clearing downloads invalidates cached and in-flight device status', () async {
     final oldCheck = Completer<bool>();
     var first = true;

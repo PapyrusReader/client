@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/config/page_history.dart';
 import 'package:papyrus/opds/opds_browser.dart';
 import 'package:papyrus/opds/opds_catalogs.dart';
@@ -98,7 +99,7 @@ class _CatalogsPageState extends State<CatalogsPage> {
   String _pageFilter = '';
   OpdsPageOrder _pageOrder = OpdsPageOrder.original;
 
-  final _feedScroll = ScrollController();
+  final _feedScroll = CollectionScrollController();
   final _gridAvailableWidth = ValueNotifier(0.0);
 
   void _scheduleLoad(OpdsCatalogs catalogs) {
@@ -421,7 +422,7 @@ class _CatalogsPageState extends State<CatalogsPage> {
               Expanded(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(gutter, gutter, gutter, 0),
-                  child: _catalogContent(catalogs),
+                  child: CollectionScrollView(child: _catalogContent(catalogs)),
                 ),
               ),
             ],

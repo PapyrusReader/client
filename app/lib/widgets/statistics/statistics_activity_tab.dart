@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/goals/goal_progress.dart';
@@ -67,14 +68,16 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
             );
           }
 
-          return ListView(
-            key: const PageStorageKey('statistics-activity-scroll'),
-            padding: EdgeInsets.all(padding),
-            children: [
-              ..._activityContent(context),
-              if (_provider.error != null)
-                Text(_provider.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-            ],
+          return CollectionScrollView(
+            child: ListView(
+              key: const PageStorageKey('statistics-activity-scroll'),
+              padding: EdgeInsets.all(padding),
+              children: [
+                ..._activityContent(context),
+                if (_provider.error != null)
+                  Text(_provider.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ],
+            ),
           );
         },
       ),

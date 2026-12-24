@@ -8,6 +8,7 @@ import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/auth/auth_repository.dart';
 import 'package:papyrus/auth/papyrus_api_config.dart';
 import 'package:papyrus/auth/token_store.dart';
+import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/annotation.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/bookmark.dart';
@@ -65,6 +66,71 @@ Future<void> _eventually(Future<bool> Function() condition, String description) 
   fail('Timed out: $description');
 }
 
+Future<({String bookId, String shelfId, String tagId, String noteId, String annotationId, String bookmarkId})>
+_seedLibrary(PapyrusPowerSyncService first, DataStore observer) async {
+  final bookId = const Uuid().v4();
+  final shelfId = const Uuid().v4();
+  final tagId = const Uuid().v4();
+  final noteId = const Uuid().v4();
+  final annotationId = const Uuid().v4();
+  final bookmarkId = const Uuid().v4();
+  final now = DateTime.now().toUtc();
+
+  // Warm both indexes before receiving any membership changes.
+  expect(observer.getShelfIdsForBook(bookId), isEmpty);
+  expect(observer.getBookCountForTag(tagId), 0);
+
+  await first.upsert(
+    Book(
+      id: bookId,
+      title: 'Live book',
+      author: 'Author',
+      addedAt: now,
+      publicationDate: DateTime.utc(2020),
+      isPhysical: true,
+      physicalLocation: 'Room A',
+    ),
+  );
+
+  await first.shelves.upsert(Shelf(id: shelfId, name: 'Shelf', createdAt: now, updatedAt: now));
+  await first.tags.upsert(Tag(id: tagId, name: 'Topic', colorHex: '#123456', createdAt: now));
+  await first.notes.upsert(Note(id: noteId, bookId: bookId, title: 'Note', content: 'Original', createdAt: now));
+
+  await first.bookmarks.upsert(
+    Bookmark(
+      id: bookmarkId,
+      bookId: bookId,
+      position: 0.15,
+      pageNumber: 15,
+      chapterTitle: 'Chapter',
+      note: 'Original bookmark',
+      createdAt: now,
+    ),
+  );
+
+  await first.annotations.upsert(
+    Annotation(
+      id: annotationId,
+      bookId: bookId,
+      selectedText: 'Quote',
+      location: const BookLocation(pageNumber: 3),
+      note: 'Attached',
+      createdAt: now,
+    ),
+  );
+
+  await first.memberships.updateMemberships(bookIds: {bookId}, shelfIds: [shelfId], tagIds: [tagId]);
+
+  return (
+    bookId: bookId,
+    shelfId: shelfId,
+    tagId: tagId,
+    noteId: noteId,
+    annotationId: annotationId,
+    bookmarkId: bookmarkId,
+  );
+}
+
 void main() {
   test(
     'live devices converge after offline restart and isolate another account',
@@ -118,65 +184,26 @@ void main() {
       final first = device('one', firstAuth);
       var second = device('two', secondAuth);
       final outsider = device('other', otherAuth);
-      final bookId = const Uuid().v4();
-      final shelfId = const Uuid().v4();
-      final tagId = const Uuid().v4();
-      final noteId = const Uuid().v4();
-      final annotationId = const Uuid().v4();
-      final bookmarkId = const Uuid().v4();
-      final now = DateTime.now().toUtc();
+      final library = DataStore(bookRepository: second);
 
       try {
         await first.activateAuthenticated(owner.user.userId);
         await second.activateAuthenticated(owner.user.userId);
         await outsider.activateAuthenticated(other.user.userId);
 
-        await first.upsert(
-          Book(
-            id: bookId,
-            title: 'Live book',
-            author: 'Author',
-            addedAt: now,
-            publicationDate: DateTime.utc(2020),
-            isPhysical: true,
-            physicalLocation: 'Room A',
-          ),
-        );
-
-        await first.shelves.upsert(Shelf(id: shelfId, name: 'Shelf', createdAt: now, updatedAt: now));
-        await first.tags.upsert(Tag(id: tagId, name: 'Topic', colorHex: '#123456', createdAt: now));
-        await first.notes.upsert(Note(id: noteId, bookId: bookId, title: 'Note', content: 'Original', createdAt: now));
-
-        await first.bookmarks.upsert(
-          Bookmark(
-            id: bookmarkId,
-            bookId: bookId,
-            position: 0.15,
-            pageNumber: 15,
-            chapterTitle: 'Chapter',
-            note: 'Original bookmark',
-            createdAt: now,
-          ),
-        );
-
-        await first.annotations.upsert(
-          Annotation(
-            id: annotationId,
-            bookId: bookId,
-            selectedText: 'Quote',
-            location: const BookLocation(pageNumber: 3),
-            note: 'Attached',
-            createdAt: now,
-          ),
-        );
-
-        await first.memberships.updateMemberships(bookIds: {bookId}, shelfIds: [shelfId], tagIds: [tagId]);
+        final (:bookId, :shelfId, :tagId, :noteId, :annotationId, :bookmarkId) = await _seedLibrary(first, library);
 
         await _eventually(
           () async => await second.bookTags.getById('$bookId:$tagId') != null,
           'all domain rows reach device two',
         );
 
+        await _eventually(
+          () async => library.getShelfIdsForBook(bookId).contains(shelfId) && library.getBookCountForTag(tagId) == 1,
+          'the watched library shows new memberships',
+        );
+
+        expect(library.getShelf(shelfId)?.coverPreviews.single.bookId, bookId);
         expect((await second.shelves.getById(shelfId))?.name, 'Shelf');
         expect((await second.tags.getById(tagId))?.name, 'Topic');
         expect((await second.annotations.getById(annotationId))?.note, 'Attached');
@@ -201,9 +228,13 @@ void main() {
           previous: baselineBook,
         );
 
+        await library.disposeBookRepository();
         await second.close();
         second = device('two', secondAuth, connect: false);
         await second.activateAuthenticated(owner.user.userId);
+        await library.attachBookRepository(second);
+        await _eventually(() async => library.getBookCountForShelf(shelfId) == 1, 'offline shelf after restart');
+        expect(library.getShelfIdsForBook(bookId), [shelfId]);
         expect((await second.notes.getById(noteId))?.content, 'Offline edit');
         expect((await second.bookmarks.getById(bookmarkId))?.note, isNull);
         expect((await second.getById(bookId))?.isFavorite, isTrue);
@@ -271,6 +302,13 @@ void main() {
           'membership removal and topic/annotation edits propagate',
         );
 
+        await _eventually(
+          () async => library.getShelf(shelfId)?.bookCount == 0 && library.getShelfIdsForBook(bookId).isEmpty,
+          'the watched library removes the book from its shelf',
+        );
+
+        expect(library.getShelf(shelfId)?.coverPreviews, isEmpty);
+        expect(library.getBooksWithTag(tagId).single.id, bookId);
         await _eventually(() async => outsider.syncState.lastSyncedAt != null, 'other account checkpoint');
         expect(await outsider.getById(bookId), isNull);
         expect(await outsider.notes.getById(noteId), isNull);
@@ -304,27 +342,24 @@ void main() {
         expect(await second.bookShelves.getById('$bookId:$shelfId'), isNull);
         expect(await second.bookTags.getById('$bookId:$tagId'), isNull);
         await _eventually(() async => !second.syncState.hasPendingWrites, 'stale write queue drains');
+
+        await _eventually(
+          () async => library.getBook(bookId) == null && library.getBooksWithTag(tagId).isEmpty,
+          'the watched library drops deleted books and topic memberships',
+        );
+
         await first.shelves.delete(shelfId);
         await first.tags.delete(tagId);
         await _eventually(() async => !first.syncState.hasPendingWrites, 'cleanup uploads');
       } finally {
+        await library.disposeBookRepository();
+        library.dispose();
         await first.close();
         await second.close();
         await outsider.close();
 
-        for (final repository in [firstAuth, otherAuth]) {
-          final response = await client.delete(
-            config.endpoint('/users/me'),
-            headers: {
-              'Authorization': 'Bearer ${repository.tokenStore.accessToken}',
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode({'password': password}),
-          );
-
-          expect(response.statusCode, 204);
-        }
-
+        await firstAuth.deleteAccount();
+        await otherAuth.deleteAccount();
         client.close();
         await directory.delete(recursive: true);
       }

@@ -64,6 +64,7 @@ class BookGroupHeader extends StatelessWidget {
                   width: 32,
                   height: 48,
                   child: CoverImage(
+                    thumbnail: true,
                     bookId: bookId,
                     imageUrl: coverUrl,
                     mediaId: coverMediaId,

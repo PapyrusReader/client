@@ -1,5 +1,6 @@
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/library_filter_options.dart';
@@ -187,23 +188,11 @@ class _LibraryAdvancedFilterSheetState extends State<LibraryAdvancedFilterSheet>
   }
 
   String _shelfLabel(String value) {
-    for (final shelf in widget.dataStore.shelves) {
-      if (shelf.id == value) {
-        return shelf.name;
-      }
-    }
-
-    return 'Unknown shelf ($value)';
+    return widget.dataStore.shelfName(value) ?? 'Unknown shelf ($value)';
   }
 
   String _topicLabel(String value) {
-    for (final topic in widget.dataStore.tags) {
-      if (topic.id == value) {
-        return topic.name;
-      }
-    }
-
-    return 'Unknown topic ($value)';
+    return widget.dataStore.getTag(value)?.name ?? 'Unknown topic ($value)';
   }
 
   @override
@@ -615,22 +604,26 @@ class _SearchableFacetState<T> extends State<_SearchableFacet<T>> {
                     else
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxHeight: 240),
-                        child: ListView.separated(
-                          shrinkWrap: true,
-                          primary: false,
-                          padding: EdgeInsets.zero,
-                          itemCount: visibleOptions.length,
-                          separatorBuilder: (context, index) => Divider(height: 1, color: colorScheme.outlineVariant),
-                          itemBuilder: (context, index) {
-                            final option = visibleOptions[index];
-                            final isSelected = widget.selectedValues.contains(option.value);
+                        child: PrimaryScrollController.none(
+                          child: CollectionScrollView(
+                            child: ListView.separated(
+                              shrinkWrap: true,
+                              padding: EdgeInsets.zero,
+                              itemCount: visibleOptions.length,
+                              separatorBuilder: (context, index) =>
+                                  Divider(height: 1, color: colorScheme.outlineVariant),
+                              itemBuilder: (context, index) {
+                                final option = visibleOptions[index];
+                                final isSelected = widget.selectedValues.contains(option.value);
 
-                            return _FacetOptionRow(
-                              label: option.label,
-                              isSelected: isSelected,
-                              onChanged: (selected) => _updateSelection(option, selected),
-                            );
-                          },
+                                return _FacetOptionRow(
+                                  label: option.label,
+                                  isSelected: isSelected,
+                                  onChanged: (selected) => _updateSelection(option, selected),
+                                );
+                              },
+                            ),
+                          ),
                         ),
                       ),
                   ],

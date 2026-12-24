@@ -110,12 +110,20 @@ class BookImportService {
     return null;
   }
 
-  /// Checks whether a stored book exists without reading its contents.
-  Future<bool> hasBookFile(String bookId) async {
-    final booksDir = await _getBooksDirectory();
+  // Imports keep the .azw alias for MOBI. Downloads without a known format use .bin.
+  static final _bookExtensions = [for (final format in BookFormat.values) format.name, 'azw', 'bin'];
 
-    await for (final entity in booksDir.list()) {
-      if (entity is File && p.basenameWithoutExtension(entity.path) == bookId) {
+  /// Probe a bounded set of paths instead of listing the library for each visible book.
+  Future<bool> hasBookFile(String bookId) async {
+    if (!_safeFilePart.hasMatch(bookId)) {
+      return false;
+    }
+
+    final appDir = await getApplicationDocumentsDirectory();
+    final basePath = p.join(appDir.path, 'books', bookId);
+
+    for (final extension in _bookExtensions) {
+      if (await File('$basePath.$extension').exists()) {
         return true;
       }
     }
@@ -359,7 +367,7 @@ class BookImportService {
   }
 
   Future<Uint8List?> _readCoverFile(MediaStorageScope scope, CoverStorageBucket bucket, String id) async {
-    final file = await _coverFile(scope, bucket, id);
+    final file = await _coverFile(scope, bucket, id, create: false);
 
     if (!await file.exists()) {
       return null;
@@ -393,11 +401,11 @@ class BookImportService {
     LocalCoverImageProvider.evictKey(scopeKey: scope.persistenceKey, bucket: bucket, fileId: id);
   }
 
-  Future<File> _coverFile(MediaStorageScope scope, CoverStorageBucket bucket, String id) async {
+  Future<File> _coverFile(MediaStorageScope scope, CoverStorageBucket bucket, String id, {bool create = true}) async {
     _validateFilePart(scope.persistenceKey, 'scope');
     _validateFilePart(bucket.pathComponent, 'bucket');
     _validateFilePart(id, 'id');
-    final directory = await _coverBucketDirectory(scope, bucket, create: true);
+    final directory = await _coverBucketDirectory(scope, bucket, create: create);
     return File(p.join(directory!.path, '$id.bin'));
   }
 

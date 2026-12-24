@@ -115,12 +115,12 @@ class _MultiSelectionSheetState<T> extends State<_MultiSelectionSheet<T>> {
         onSave: () => Navigator.of(context).pop(Set<T>.of(_selectedValues)),
         saveLabel: 'Apply',
       ),
-      body: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (widget.searchable)
-              Padding(
+      body: CustomScrollView(
+        shrinkWrap: true,
+        slivers: [
+          if (widget.searchable)
+            SliverToBoxAdapter(
+              child: Padding(
                 padding: const EdgeInsets.fromLTRB(Spacing.md, Spacing.md, Spacing.md, 0),
                 child: TextField(
                   decoration: InputDecoration(
@@ -131,13 +131,15 @@ class _MultiSelectionSheetState<T> extends State<_MultiSelectionSheet<T>> {
                   onChanged: (query) => setState(() => _searchQuery = query),
                 ),
               ),
-            if (visibleOptions.isEmpty)
-              const Padding(padding: EdgeInsets.symmetric(horizontal: 24, vertical: 40), child: Text('No matches'))
-            else
-              ListView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
+            ),
+          if (visibleOptions.isEmpty)
+            const SliverToBoxAdapter(
+              child: Padding(padding: EdgeInsets.symmetric(horizontal: 24, vertical: 40), child: Text('No matches')),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
+              sliver: SliverList.builder(
                 itemCount: visibleOptions.length,
                 itemBuilder: (context, index) {
                   final option = visibleOptions[index];
@@ -164,8 +166,8 @@ class _MultiSelectionSheetState<T> extends State<_MultiSelectionSheet<T>> {
                   );
                 },
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }

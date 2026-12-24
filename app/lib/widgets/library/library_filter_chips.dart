@@ -351,22 +351,10 @@ class LibraryFilterChips extends StatelessWidget {
   }
 
   static String _topicLabel(DataStore dataStore, String value) {
-    for (final topic in dataStore.tags) {
-      if (topic.id == value) {
-        return topic.name;
-      }
-    }
-
-    return 'Unknown topic ($value)';
+    return dataStore.getTag(value)?.name ?? 'Unknown topic ($value)';
   }
 
   static String _shelfLabel(DataStore dataStore, String value) {
-    for (final shelf in dataStore.shelves) {
-      if (shelf.id == value) {
-        return shelf.name;
-      }
-    }
-
-    return 'Unknown shelf ($value)';
+    return dataStore.shelfName(value) ?? 'Unknown shelf ($value)';
   }
 }
