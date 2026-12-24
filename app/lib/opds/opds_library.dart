@@ -17,6 +17,8 @@ class OpdsImportIdentity {
   String get key => jsonEncode(parts);
 }
 
+typedef _ImportHistory = Map<String, Map<String, dynamic>>;
+
 /// Local provenance, separate from catalog metadata and the library's book model.
 class OpdsLibrary extends ChangeNotifier {
   OpdsLibrary(this._prefs, {required DataStore dataStore}) : _dataStore = dataStore {
@@ -25,8 +27,9 @@ class OpdsLibrary extends ChangeNotifier {
 
   final SharedPreferences _prefs;
   final DataStore _dataStore;
-  Map<String, Map<String, dynamic>> _imports = {};
-  final Map<String, Map<String, Map<String, dynamic>>> _scopedImports = {};
+  _ImportHistory _imports = {};
+  final Map<String, _ImportHistory> _scopedImports = {};
+  _PublicationIndex? _publications;
   String? _scope;
   int _generation = 0;
   bool _disposed = false;
@@ -45,7 +48,7 @@ class OpdsLibrary extends ChangeNotifier {
     _changed();
   }
 
-  Map<String, Map<String, dynamic>> _read(String scope) {
+  _ImportHistory _read(String scope) {
     final imports = <String, Map<String, dynamic>>{};
 
     try {
@@ -58,27 +61,31 @@ class OpdsLibrary extends ChangeNotifier {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
 
       for (final entry in decoded.entries) {
-        try {
-          final parts = jsonDecode(entry.key);
-
-          if (parts is! List || parts.length != 4 || parts.any((part) => part is! String)) {
-            continue;
-          }
-
-          final value = Map<String, dynamic>.from(entry.value as Map);
-
-          if (value['book'] is String && value['sample'] is bool) {
-            imports[entry.key] = value;
-          }
-        } catch (_) {
-          // Ignore a damaged record without losing unrelated import identities.
-        }
+        _restoreImport(imports, entry);
       }
     } catch (_) {
       // Broken optional provenance must not prevent opening the library.
     }
 
     return imports;
+  }
+
+  void _restoreImport(_ImportHistory imports, MapEntry<String, dynamic> entry) {
+    try {
+      final parts = jsonDecode(entry.key);
+
+      if (parts is! List || parts.length != 4 || parts.any((part) => part is! String)) {
+        return;
+      }
+
+      final value = Map<String, dynamic>.from(entry.value as Map);
+
+      if (value['book'] is String && value['sample'] is bool) {
+        imports[entry.key] = value;
+      }
+    } catch (_) {
+      // Ignore a damaged record without losing unrelated import identities.
+    }
   }
 
   OpdsImportIdentity? capture(OpdsCatalog catalog, OpdsPublication publication, OpdsLink link) {
@@ -96,28 +103,13 @@ class OpdsLibrary extends ChangeNotifier {
     ], link.isSample);
   }
 
+  bool _isCurrent(int generation) => !_disposed && generation == _generation;
+
   bool get _ready => !_disposed && _dataStore.isLoaded && _scope != null;
 
   String? _availableBookId(Map<String, dynamic>? record) {
     final id = record?['book'] as String?;
     return id != null && _dataStore.getBook(id) != null ? id : null;
-  }
-
-  bool _matchesPublication(
-    MapEntry<String, Map<String, dynamic>> entry,
-    OpdsCatalog catalog,
-    OpdsPublication publication,
-  ) {
-    if (entry.value['sample'] == true) {
-      return false;
-    }
-
-    final parts = (jsonDecode(entry.key) as List).cast<String>();
-    if (parts.length != 4 || parts[0] != catalog.id || parts[1] != '${catalog.uri}') {
-      return false;
-    }
-
-    return parts[2] == publication.id || Gutenberg.matchesEdition(publication, parts[2]);
   }
 
   String? bookId(OpdsCatalog catalog, OpdsPublication publication, {OpdsLink? link}) {
@@ -130,18 +122,8 @@ class OpdsLibrary extends ChangeNotifier {
       return _availableBookId(_imports[identity?.key]);
     }
 
-    for (final entry in _imports.entries) {
-      if (!_matchesPublication(entry, catalog, publication)) {
-        continue;
-      }
-
-      final id = _availableBookId(entry.value);
-      if (id != null) {
-        return id;
-      }
-    }
-
-    return null;
+    final index = _publications ??= _PublicationIndex(_imports, _availableBookId);
+    return index.lookup(catalog, publication);
   }
 
   /// The watched library snapshot can lag behind a committed deletion.
@@ -153,7 +135,12 @@ class OpdsLibrary extends ChangeNotifier {
     final generation = _generation;
     final repository = _dataStore.requireBookRepository();
     final book = await repository.getById(id);
-    if (!_ready || generation != _generation || !_dataStore.isBookRepositoryCurrent(repository)) {
+
+    if (!_isCurrent(generation) || !_ready) {
+      return false;
+    }
+
+    if (!_dataStore.isBookRepositoryCurrent(repository)) {
       return false;
     }
 
@@ -169,7 +156,7 @@ class OpdsLibrary extends ChangeNotifier {
   }
 
   Future<void> record(OpdsImportIdentity identity, String bookId) async {
-    if (_disposed || identity.scope != _scope || identity.generation != _generation) {
+    if (!_isCurrent(identity.generation) || identity.scope != _scope) {
       return;
     }
 
@@ -191,7 +178,7 @@ class OpdsLibrary extends ChangeNotifier {
     await _persist(scope, imports);
   }
 
-  Future<void> _persist(String scope, Map<String, Map<String, dynamic>> imports) {
+  Future<void> _persist(String scope, _ImportHistory imports) {
     final json = jsonEncode(imports);
     // Serialize snapshots, including when an older scope's write is still pending.
 
@@ -210,6 +197,7 @@ class OpdsLibrary extends ChangeNotifier {
     if (_scope == scope) {
       _generation++;
       _imports = {};
+      _publications = null;
     }
 
     _scopedImports.remove(scope);
@@ -223,6 +211,8 @@ class OpdsLibrary extends ChangeNotifier {
   }
 
   void _changed() {
+    _publications = null;
+
     if (!_disposed) {
       notifyListeners();
     }
@@ -233,5 +223,54 @@ class OpdsLibrary extends ChangeNotifier {
     _disposed = true;
     _dataStore.removeListener(_changed);
     super.dispose();
+  }
+}
+
+typedef _PublicationKey = (String catalog, String root, String id);
+typedef _ImportedBook = ({int order, String id});
+
+/// Built once per library snapshot. A work and its editions share a badge,
+/// while downloads still use the exact format and link identity.
+class _PublicationIndex {
+  final _publications = <_PublicationKey, _ImportedBook>{};
+  final _works = <_PublicationKey, _ImportedBook>{};
+
+  _PublicationIndex(
+    _ImportHistory imports,
+    String? Function(Map<String, dynamic>) availableBookId,
+  ) {
+    for (final (order, entry) in imports.entries.indexed) {
+      final id = availableBookId(entry.value);
+
+      if (id == null || entry.value['sample'] == true) {
+        continue;
+      }
+
+      final parts = (jsonDecode(entry.key) as List).cast<String>();
+      _add((parts[0], parts[1], parts[2]), (order: order, id: id));
+    }
+  }
+
+  void _add(_PublicationKey key, _ImportedBook book) {
+    _publications[key] ??= book;
+    final (catalog, root, source) = key;
+    final number = Gutenberg.editionNumber(source);
+
+    if (number != null) {
+      _works[(catalog, root, number)] ??= book;
+    }
+  }
+
+  String? lookup(OpdsCatalog catalog, OpdsPublication publication) {
+    final root = catalog.uri.toString();
+    final exact = _publications[(catalog.id, root, publication.id)];
+    final number = Gutenberg.workNumber(publication);
+    final edition = number == null ? null : _works[(catalog.id, root, number)];
+
+    if (edition == null) {
+      return exact?.id;
+    }
+
+    return exact == null || edition.order < exact.order ? edition.id : exact.id;
   }
 }

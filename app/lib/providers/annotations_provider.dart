@@ -43,7 +43,7 @@ class AnnotationsProvider extends ChangeNotifier {
   String get searchQuery => _searchQuery;
 
   /// Whether there are any annotations at all (unfiltered).
-  bool get hasAnnotations => _dataStore != null && _dataStore!.annotations.isNotEmpty;
+  bool get hasAnnotations => (_dataStore?.annotationCount ?? 0) > 0;
 
   /// Whether current filters yield results.
   bool get hasResults => annotations.isNotEmpty;
@@ -60,7 +60,7 @@ class AnnotationsProvider extends ChangeNotifier {
       return [];
     }
 
-    var list = List<Annotation>.from(_dataStore!.annotations);
+    var list = _dataStore!.annotations;
     list = _applyFilters(list);
     _applySorting(list);
     return list;
@@ -81,15 +81,6 @@ class AnnotationsProvider extends ChangeNotifier {
   /// Resolve book title from DataStore.
   String getBookTitle(String bookId) {
     return _dataStore?.getBook(bookId)?.title ?? 'Unknown book';
-  }
-
-  /// Resolve book cover URL from DataStore.
-  String? getBookCoverUrl(String bookId) {
-    return _dataStore?.getBook(bookId)?.coverUrl;
-  }
-
-  String? getBookCoverMediaId(String bookId) {
-    return _dataStore?.getBook(bookId)?.coverMediaId;
   }
 
   void setSortOption(AnnotationSortOption option) {

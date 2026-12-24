@@ -25,18 +25,6 @@ TextStyle? collectionGridTitleStyle(TextTheme theme, {required bool compact}) {
   return compact ? theme.titleSmall?.copyWith(fontSize: theme.labelSmall?.fontSize) : theme.titleSmall;
 }
 
-double collectionGridLineHeight(BuildContext context, TextStyle? style) {
-  final painter = TextPainter(
-    text: TextSpan(text: ' ', style: DefaultTextStyle.of(context).style.merge(style)),
-    textDirection: Directionality.of(context),
-    textScaler: MediaQuery.textScalerOf(context),
-  );
-
-  final height = painter.preferredLineHeight;
-  painter.dispose();
-  return height;
-}
-
 const double collectionGridProgressHeight = 3;
 const double collectionGridMetadataGap = 2;
 double collectionGridMetadataPadding({required bool compact}) => compact ? Spacing.xs : Spacing.sm;

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/media/media_models.dart';
+import 'package:papyrus/media/media_storage_scope.dart';
 import 'package:papyrus/media/media_upload_queue.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/powersync/book_metadata_sync_state.dart';
@@ -45,8 +46,11 @@ class BookStorageStatusController extends ChangeNotifier {
   final MediaUploadQueue? _mediaUploadQueue;
   final LocalBookFileChecker _hasBookFile;
 
+  // Keep nearby books warm on a return scroll without retaining every ID visited.
+  static const _statusLimit = 4096;
   final Map<String, BookDeviceStatus> _deviceStatuses = {};
   final Map<String, Future<void>> _deviceChecks = {};
+  MediaStorageScope? _deviceScope;
   StreamSubscription<BookMetadataSyncState>? _metadataSubscription;
   BookMetadataSyncState _metadataState = const BookMetadataSyncState();
 
@@ -58,6 +62,7 @@ class BookStorageStatusController extends ChangeNotifier {
   }) : _authProvider = authProvider,
        _powerSyncService = powerSyncService,
        _mediaUploadQueue = mediaUploadQueue,
+       _deviceScope = mediaUploadQueue.activeScope,
        _hasBookFile = hasBookFile,
        _metadataState = powerSyncService.bookMetadataSyncState {
     authProvider.addListener(_notify);
@@ -105,12 +110,21 @@ class BookStorageStatusController extends ChangeNotifier {
     return _deviceStatuses[book.id] ?? BookDeviceStatus.checking;
   }
 
+  bool isCheckingDeviceStatus(Book book) => _deviceChecks.containsKey(book.id);
+
   Future<void> ensureDeviceStatus(Book book) {
-    if (book.isPhysical || _deviceStatuses.containsKey(book.id)) {
+    if (book.isPhysical) {
       return Future<void>.value();
     }
 
     final id = book.id;
+    final cached = _deviceStatuses.remove(id);
+
+    if (cached != null) {
+      _deviceStatuses[id] = cached;
+      return Future<void>.value();
+    }
+
     return _deviceChecks.putIfAbsent(id, () {
       late final Future<void> check;
       check = Future.sync(() => _hasBookFile(id))
@@ -122,8 +136,7 @@ class BookStorageStatusController extends ChangeNotifier {
             // A cache clear can invalidate an in-flight lookup.
             if (identical(_deviceChecks[id], check)) {
               _deviceChecks.remove(id);
-              _deviceStatuses[id] = exists ? BookDeviceStatus.available : BookDeviceStatus.missing;
-              notifyListeners();
+              _recordStatus(id, exists ? BookDeviceStatus.available : BookDeviceStatus.missing);
             }
           });
       return check;
@@ -132,13 +145,20 @@ class BookStorageStatusController extends ChangeNotifier {
 
   void markAvailable(String bookId) {
     _deviceChecks.remove(bookId);
+    _recordStatus(bookId, BookDeviceStatus.available);
+  }
 
-    if (_deviceStatuses[bookId] == BookDeviceStatus.available) {
-      return;
+  void _recordStatus(String bookId, BookDeviceStatus status) {
+    final previous = _deviceStatuses.remove(bookId);
+    _deviceStatuses[bookId] = status;
+
+    if (_deviceStatuses.length > _statusLimit) {
+      _deviceStatuses.remove(_deviceStatuses.keys.first);
     }
 
-    _deviceStatuses[bookId] = BookDeviceStatus.available;
-    notifyListeners();
+    if (previous != status) {
+      notifyListeners();
+    }
   }
 
   void invalidate(String bookId) => invalidateBooks({bookId});
@@ -152,10 +172,21 @@ class BookStorageStatusController extends ChangeNotifier {
     }
   }
 
-  void _notify() => notifyListeners();
+  void _notify() {
+    final scope = _mediaUploadQueue?.activeScope;
+
+    if (_deviceScope != scope) {
+      _deviceScope = scope;
+      _deviceStatuses.clear();
+      _deviceChecks.clear();
+    }
+
+    notifyListeners();
+  }
 
   @override
   void dispose() {
+    _deviceChecks.clear();
     _authProvider?.removeListener(_notify);
     _mediaUploadQueue?.removeListener(_notify);
     unawaited(_metadataSubscription?.cancel());

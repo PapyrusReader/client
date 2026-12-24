@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/widgets/book_details/book_collection_scroll_view.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/models/note.dart';
@@ -233,11 +234,13 @@ class _BookNotesState extends State<BookNotes> {
     required double separatorHeight,
     required bool showActionMenu,
   }) {
-    return ListView.separated(
-      padding: padding,
-      itemCount: notes.length,
-      separatorBuilder: (_, _) => SizedBox(height: separatorHeight),
-      itemBuilder: (context, index) => _buildNoteItem(notes[index], showActionMenu: showActionMenu),
+    return CollectionScrollView(
+      child: ListView.separated(
+        padding: padding,
+        itemCount: notes.length,
+        separatorBuilder: (_, _) => SizedBox(height: separatorHeight),
+        itemBuilder: (context, index) => _buildNoteItem(notes[index], showActionMenu: showActionMenu),
+      ),
     );
   }
 

@@ -38,6 +38,7 @@ class OpdsPublicationDetails extends StatelessWidget {
       final cover = ClipRRect(
         borderRadius: BorderRadius.circular(AppRadius.lg),
         child: OpdsCover(
+          thumbnail: false,
           catalog: catalog,
           uri: publication.coverLink?.uri,
           httpClient: httpClient,

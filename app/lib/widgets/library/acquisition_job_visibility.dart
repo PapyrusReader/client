@@ -32,8 +32,18 @@ AcquisitionLibraryItems buildAcquisitionLibraryItems({
   required Iterable<Book> books,
   required Iterable<AcquisitionJob> jobs,
 }) {
-  final bookList = books.toList();
   final jobList = jobs.toList();
+
+  if (jobList.every((job) => job.status == AcquisitionJobStatus.completed)) {
+    return const AcquisitionLibraryItems(
+      linkedJobsByBookId: {},
+      orphanJobs: [],
+      downloadingBookIds: {},
+      downloadingOrphanJobs: [],
+    );
+  }
+
+  final bookList = books.toList();
   final synchronizedBookIds = bookList.map((book) => book.id).toSet();
   final jobsByBookId = <String, AcquisitionJob>{};
 

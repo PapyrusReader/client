@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:papyrus/widgets/book/cover_thumbnail.dart';
 import 'package:papyrus/widgets/book/cover_loading_placeholder.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/media/cover_storage_bucket.dart';
@@ -28,6 +29,7 @@ class CoverImage extends StatefulWidget {
     this.imageUrl,
     this.mediaId,
     this.fit = BoxFit.cover,
+    this.thumbnail = false,
     required this.placeholder,
     this.loadPrivateCover,
     this.loadLocalBookCover,
@@ -39,6 +41,7 @@ class CoverImage extends StatefulWidget {
   final String? imageUrl;
   final String? mediaId;
   final BoxFit fit;
+  final bool thumbnail;
   final Widget placeholder;
   final PrivateCoverLoader? loadPrivateCover;
   final LocalBookCoverLoader? loadLocalBookCover;
@@ -53,6 +56,7 @@ class _PrivateBookCoverState extends State<CoverImage> {
   Future<Uint8List?>? _coverFuture;
   LocalCoverImageProvider? _localCoverProvider;
   String? _loadKey;
+  Uint8List? _inlineBytes;
 
   @override
   void initState() {
@@ -83,6 +87,7 @@ class _PrivateBookCoverState extends State<CoverImage> {
       _coverFuture = null;
       _localCoverProvider = null;
       _loadKey = null;
+      _inlineBytes = null;
       _configureInjectedLoader();
 
       if (!_hasInjectedLoaderForCurrentSource) {
@@ -173,7 +178,7 @@ class _PrivateBookCoverState extends State<CoverImage> {
       final bookId = _usableBookId;
 
       if (bookId != null) {
-        final key = '${scope.persistenceKey}:${CoverStorageBucket.pending.name}:$bookId';
+        final key = '${scope.persistenceKey}:${CoverStorageBucket.pending.name}:$bookId:$mediaId';
 
         if (_loadKey == key) {
           return;
@@ -189,6 +194,7 @@ class _PrivateBookCoverState extends State<CoverImage> {
           scopeKey: scope.persistenceKey,
           bucket: CoverStorageBucket.pending,
           fileId: bookId,
+          fallbackMediaId: mediaId,
           loadBytes: () async {
             final pending = await pendingLoader(scope, bookId);
 
@@ -321,24 +327,22 @@ class _PrivateBookCoverState extends State<CoverImage> {
       _configureProviderLoader(subscribe: true);
     }
 
-    if (_hasInlineDataUri) {
-      try {
-        final data = Uri.parse(widget.imageUrl!).data;
+    if (!widget.thumbnail) {
+      return _buildImage(context, CoverDecodeSize.original);
+    }
 
-        if (data != null && data.mimeType.startsWith('image/')) {
-          final bytes = data.contentAsBytes();
-          return Image.memory(
-            bytes,
-            fit: widget.fit,
-            frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
-            errorBuilder: (_, _, _) => widget.placeholder,
-          );
-        }
-      } on FormatException {
+    return CoverThumbnail(builder: _buildImage);
+  }
+
+  Widget _buildImage(BuildContext context, CoverDecodeSize size) {
+    if (_hasInlineDataUri) {
+      final bytes = _inlineBytes ??= _readInlineBytes();
+
+      if (bytes == null) {
         return widget.placeholder;
       }
 
-      return widget.placeholder;
+      return _memoryImage(bytes, size);
     }
 
     if (_hasPublicUrl) {
@@ -356,6 +360,7 @@ class _PrivateBookCoverState extends State<CoverImage> {
         fadeInDuration: AppMotion.duration(context, const Duration(milliseconds: 500)),
         fadeOutDuration: AppMotion.duration(context, const Duration(milliseconds: 1000)),
         imageUrl: widget.imageUrl!,
+        memCacheWidth: size.width,
         fit: widget.fit,
         placeholder: (_, _) => const CoverLoadingPlaceholder(),
         errorWidget: (_, _, _) => widget.placeholder,
@@ -366,7 +371,9 @@ class _PrivateBookCoverState extends State<CoverImage> {
 
     if (localCoverProvider != null) {
       return Image(
-        image: localCoverProvider,
+        // Keep the frame while resizing only within the same scoped cover.
+        key: ValueKey(localCoverProvider.key),
+        image: localCoverProvider.withSize(size),
         fit: widget.fit,
         gaplessPlayback: true,
         frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
@@ -389,21 +396,32 @@ class _PrivateBookCoverState extends State<CoverImage> {
 
         final bytes = snapshot.data;
 
-        if (bytes != null) {
-          return Image.memory(
-            bytes,
-            fit: widget.fit,
-            frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
-            errorBuilder: (_, _, _) => widget.placeholder,
-          );
-        }
-
-        if (snapshot.hasError) {
-          return widget.placeholder;
-        }
-
-        return widget.placeholder;
+        return bytes == null ? widget.placeholder : _memoryImage(bytes, size);
       },
+    );
+  }
+
+  Uint8List? _readInlineBytes() {
+    try {
+      final data = Uri.parse(widget.imageUrl!).data;
+
+      if (data != null && data.mimeType.startsWith('image/')) {
+        return data.contentAsBytes();
+      }
+    } on FormatException {
+      return null;
+    }
+
+    return null;
+  }
+
+  Widget _memoryImage(Uint8List bytes, CoverDecodeSize size) {
+    return Image.memory(
+      bytes,
+      cacheWidth: size.width,
+      fit: widget.fit,
+      frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
+      errorBuilder: (_, _, _) => widget.placeholder,
     );
   }
 }

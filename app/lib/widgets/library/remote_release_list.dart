@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/acquisition/acquisition_models.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/app_motion_control.dart';
@@ -21,6 +22,10 @@ class RemoteReleaseList extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
+    return CollectionScrollView(child: _results(colorScheme));
+  }
+
+  Widget _results(ColorScheme colorScheme) {
     return ListView.separated(
       padding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.sm),
       itemCount: releases.length,

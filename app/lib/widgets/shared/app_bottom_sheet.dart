@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/bottom_sheet_actions.dart';
 import 'package:papyrus/widgets/shared/bottom_sheet_header.dart';
@@ -87,7 +88,9 @@ class AppBottomSheet extends StatelessWidget {
             const Divider(height: 1),
             Flexible(
               fit: expandBody ? FlexFit.tight : FlexFit.loose,
-              child: buildBody(controller),
+              child: controller == null && !scrollable
+                  ? CollectionScrollView(child: buildBody(null))
+                  : buildBody(controller),
             ),
             if (footer != null) BottomSheetFooter(key: footerKey, child: footer!),
           ],

@@ -195,6 +195,13 @@ void main() {
         expect(await service.hasBookFile('cached-book'), isFalse);
         await service.storeBookFile('cached-book', 'epub', Uint8List.fromList([1, 2, 3]));
         expect(await service.hasBookFile('cached-book'), isTrue);
+        await service.storeBookFile('kindle-book', 'azw', Uint8List(1));
+        expect(await service.hasBookFile('kindle-book'), isTrue);
+        await service.storeBookFile('unknown-format', 'bin', Uint8List(1));
+        expect(await service.hasBookFile('unknown-format'), isTrue);
+        await File(p.join(tempDir.path, 'books', 'partial.pdf.tmp')).create();
+        expect(await service.hasBookFile('partial'), isFalse);
+        expect(await service.hasBookFile('../books/cached-book'), isFalse);
       });
     });
 

@@ -41,7 +41,8 @@ class OpdsResourceCache extends ChangeNotifier {
   final int maxBytes;
   final int maxEntryBytes;
   final int maxEntries;
-  final _entries = <String, Map<String, dynamic>>{};
+  final _entries = <String, _CacheEntry>{};
+  bool _saveScheduled = false;
   final _generations = <String, int>{};
   Future<void> _pending = Future.value();
   String? _scope;
@@ -96,13 +97,8 @@ class OpdsResourceCache extends ChangeNotifier {
       return null;
     }
 
-    try {
-      final resource = _decode(entry);
-      _entries[token._key] = entry;
-      return resource;
-    } catch (_) {
-      return null;
-    }
+    _entries[token._key] = entry;
+    return entry.resource;
   }
 
   Future<void> write(OpdsCacheToken token, OpdsResponse response) {
@@ -125,12 +121,14 @@ class OpdsResourceCache extends ChangeNotifier {
         'at': DateTime.now().toUtc().millisecondsSinceEpoch,
       };
 
-      if (!_fitsEntryLimit(entry)) {
+      final cached = _entry(entry, bytes: response.bytes);
+
+      if (cached == null) {
         return Future.value();
       }
 
       _entries.remove(token._key);
-      _entries[token._key] = entry;
+      _entries[token._key] = cached;
       _trim();
       return _persist();
     } catch (_) {
@@ -166,7 +164,12 @@ class OpdsResourceCache extends ChangeNotifier {
     return _persist();
   }
 
-  String _serialize() => jsonEncode({'version': 1, 'entries': _entries.values.toList()});
+  // Encode each response once. Joining cached JSON avoids re-encoding all
+  // previous covers each time a tile finishes loading.
+  static const _prefix = '{"version":1,"entries":[';
+  static const _suffix = ']}';
+
+  String _serialize() => '$_prefix${_entries.values.map((entry) => entry.json).join(',')}$_suffix';
 
   Future<void> clearScope(String scope) {
     if (_scope == scope) {
@@ -178,17 +181,34 @@ class OpdsResourceCache extends ChangeNotifier {
     return _persist();
   }
 
-  bool _fitsEntryLimit(Map<String, dynamic> entry) => utf8.encode(jsonEncode(entry)).length <= maxEntryBytes;
-
-  bool get _overCapacity => _entries.length > maxEntries || utf8.encode(_serialize()).length > maxBytes;
-
   void _trim() {
-    while (_entries.isNotEmpty && _overCapacity) {
-      _entries.remove(_entries.keys.first);
+    var bytes = _prefix.length + _suffix.length - 1;
+
+    for (final entry in _entries.values) {
+      bytes += entry.length + 1;
+    }
+
+    while (_entries.isNotEmpty) {
+      if (_entries.length <= maxEntries && bytes <= maxBytes) {
+        break;
+      }
+
+      bytes -= _entries.remove(_entries.keys.first)!.length + 1;
     }
   }
 
-  OpdsCachedResource _decode(Map<String, dynamic> entry) {
+  _CacheEntry? _entry(Map<String, dynamic> entry, {Uint8List? bytes}) {
+    final json = jsonEncode(entry);
+    final length = utf8.encode(json).length;
+
+    if (length > maxEntryBytes) {
+      return null;
+    }
+
+    return _CacheEntry(json, length, _decode(entry, bytes));
+  }
+
+  OpdsCachedResource _decode(Map<String, dynamic> entry, Uint8List? original) {
     final parts = jsonDecode(entry['key'] as String) as List;
 
     if (parts.length != 4 || parts.any((part) => part is! String)) {
@@ -197,7 +217,7 @@ class OpdsResourceCache extends ChangeNotifier {
 
     validateOpdsUri(Uri.parse(parts[2] as String));
     validateOpdsUri(Uri.parse(parts[3] as String));
-    final bytes = base64Decode(entry['bytes'] as String);
+    final bytes = original ?? base64Decode(entry['bytes'] as String);
 
     if (bytes.length > maxEntryBytes) {
       throw const FormatException('Oversized cache entry');
@@ -241,9 +261,10 @@ class OpdsResourceCache extends ChangeNotifier {
     try {
       final entry = Map<String, dynamic>.from(rawEntry as Map);
 
-      if (_fitsEntryLimit(entry)) {
-        _decode(entry);
-        _entries[entry['key'] as String] = entry;
+      final cached = _entry(entry);
+
+      if (cached != null) {
+        _entries[entry['key'] as String] = cached;
       }
     } catch (_) {
       // One damaged entry does not discard other catalogs.
@@ -252,14 +273,19 @@ class OpdsResourceCache extends ChangeNotifier {
 
   Future<void> _persist() {
     // Serialize writes so an older save cannot resurrect invalidated data.
-    _pending = _pending.then((_) async {
-      try {
-        final payload = _serialize();
+    if (_saveScheduled) {
+      return _pending;
+    }
 
-        if (_entries.isEmpty || utf8.encode(payload).length > maxBytes) {
+    _saveScheduled = true;
+    _pending = _pending.then((_) async {
+      _saveScheduled = false;
+
+      try {
+        if (_entries.isEmpty) {
           await _prefs.remove(_storageKey);
         } else {
-          final saved = await _prefs.setString(_storageKey, payload);
+          final saved = await _prefs.setString(_storageKey, _serialize());
 
           if (!saved) {
             await _prefs.remove(_storageKey);
@@ -277,4 +303,12 @@ class OpdsResourceCache extends ChangeNotifier {
 
     return _pending;
   }
+}
+
+class _CacheEntry {
+  const _CacheEntry(this.json, this.length, this.resource);
+
+  final String json;
+  final int length;
+  final OpdsCachedResource resource;
 }

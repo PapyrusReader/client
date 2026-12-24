@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/models/annotation.dart';
 import 'package:papyrus/models/bookmark.dart';
 import 'package:papyrus/models/note.dart';
@@ -95,14 +96,16 @@ class ReaderLibraryPanel extends StatelessWidget {
           ),
         )
       else
-        ListView.separated(
-          padding: EdgeInsets.only(
-            top: Spacing.sm,
-            bottom: action == null ? Spacing.sm : Spacing.md + Spacing.fabClearance,
+        CollectionScrollView(
+          child: ListView.separated(
+            padding: EdgeInsets.only(
+              top: Spacing.sm,
+              bottom: action == null ? Spacing.sm : Spacing.md + Spacing.fabClearance,
+            ),
+            itemCount: items.length,
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemBuilder: (context, index) => _entry(context, items[index]),
           ),
-          itemCount: items.length,
-          separatorBuilder: (_, _) => const Divider(height: 1),
-          itemBuilder: (context, index) => _entry(context, items[index]),
         ),
 
       if (action != null)

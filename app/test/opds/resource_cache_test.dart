@@ -56,6 +56,7 @@ void main() {
     expect(stored, isNot(contains('secret')));
     final restarted = OpdsResourceCache(prefs)..setScope('alice');
     final warm = restarted.read(restarted.capture(catalog, resource)!)!;
+    expect(restarted.read(restarted.capture(catalog, resource)!)!.response.bytes, same(warm.response.bytes));
     expect(warm.response.text, 'feed');
     expect(warm.response.uri.host, 'cdn.test');
     expect(warm.response.headers, {'content-type': 'application/opds+json'});

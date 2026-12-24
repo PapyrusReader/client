@@ -85,39 +85,49 @@ class BookImportSelectingSection extends StatelessWidget {
   Widget _buildFileList(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return ListView(
+    return ListView.builder(
       shrinkWrap: true,
       controller: scrollController,
       padding: const EdgeInsets.symmetric(horizontal: Spacing.lg, vertical: Spacing.md),
-      children: [
-        if (pickerError case final message?) ...[
-          Semantics(
-            liveRegion: true,
-            child: Text(message, style: TextStyle(color: colorScheme.error, fontSize: 13)),
-          ),
-          const SizedBox(height: Spacing.sm),
-        ],
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: Spacing.sm,
+      itemCount: files.length + 1,
+      itemBuilder: (context, index) {
+        if (index > 0) {
+          final file = files[index - 1];
+          return _FileSelectCard(file: file, onRemove: () => onRemoveFile(file));
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              '${files.length} ${files.length == 1 ? 'file' : 'files'} selected',
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
+            if (pickerError case final message?) ...[
+              Semantics(
+                liveRegion: true,
+                child: Text(message, style: TextStyle(color: colorScheme.error, fontSize: 13)),
+              ),
+              const SizedBox(height: Spacing.sm),
+            ],
             Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               spacing: Spacing.sm,
               children: [
-                TextButton(onPressed: isPicking ? null : onBrowse, child: const Text('Add files')),
-                TextButton(onPressed: isPicking ? null : onClearSelection, child: const Text('Reset')),
+                Text(
+                  '${files.length} ${files.length == 1 ? 'file' : 'files'} selected',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                Wrap(
+                  spacing: Spacing.sm,
+                  children: [
+                    TextButton(onPressed: isPicking ? null : onBrowse, child: const Text('Add files')),
+                    TextButton(onPressed: isPicking ? null : onClearSelection, child: const Text('Reset')),
+                  ],
+                ),
               ],
             ),
+            const SizedBox(height: Spacing.sm),
           ],
-        ),
-        const SizedBox(height: Spacing.sm),
-        ...files.map((file) => _FileSelectCard(file: file, onRemove: () => onRemoveFile(file))),
-      ],
+        );
+      },
     );
   }
 }
@@ -211,20 +221,21 @@ class BookImportSummarySection extends StatelessWidget {
       title: 'Import complete',
       canClose: !isClosing,
       onClose: onDone,
-      body: ListView(
+      body: ListView.builder(
         shrinkWrap: true,
         controller: scrollController,
         padding: const EdgeInsets.symmetric(horizontal: Spacing.lg, vertical: Spacing.md),
-        children: items
-            .map(
-              (item) => BookImportItemCard(
-                key: ValueKey(item.id),
-                item: item,
-                presentation: BookImportItemCardPresentation.summary,
-                onRetry: hasFailures && !isClosing ? () => onRetry(item.id) : null,
-              ),
-            )
-            .toList(),
+        itemCount: items.length,
+        itemBuilder: (context, index) {
+          final item = items[index];
+
+          return BookImportItemCard(
+            key: ValueKey(item.id),
+            item: item,
+            presentation: BookImportItemCardPresentation.summary,
+            onRetry: hasFailures && !isClosing ? () => onRetry(item.id) : null,
+          );
+        },
       ),
       footer: BookImportSheetActions(
         primary: FilledButton(onPressed: isClosing ? null : onDone, child: const Text('Done')),

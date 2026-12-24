@@ -7,7 +7,7 @@ import 'package:papyrus/providers/notes_provider.dart';
 import 'package:papyrus/reader/reader_book_adapter.dart';
 import 'package:papyrus/reader/reader_navigation.dart';
 import 'package:papyrus/themes/design_tokens.dart';
-import 'package:papyrus/widgets/shared/book_group_header.dart';
+import 'package:papyrus/widgets/shared/book_group_list.dart';
 import 'package:papyrus/widgets/book_details/note_action_sheet.dart';
 import 'package:papyrus/widgets/book_details/note_card.dart';
 import 'package:papyrus/widgets/book_details/note_dialog.dart';
@@ -32,7 +32,6 @@ class _NotesPageState extends State<NotesPage> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late NotesProvider _provider;
   final _searchController = TextEditingController();
-  final Set<String> _collapsedGroups = {};
 
   @override
   void initState() {
@@ -88,7 +87,7 @@ class _NotesPageState extends State<NotesPage> {
             ),
 
             // Tag filter chips
-            if (provider.hasNotes && provider.allTags.isNotEmpty) _buildTagFilterChips(provider),
+            _buildTagFilterChips(provider),
 
             const SizedBox(height: Spacing.sm),
 
@@ -117,7 +116,7 @@ class _NotesPageState extends State<NotesPage> {
           const SizedBox(height: Spacing.md),
 
           // Tag filter chips
-          if (provider.hasNotes && provider.allTags.isNotEmpty) _buildTagFilterChips(provider),
+          _buildTagFilterChips(provider),
 
           // Content
           Expanded(child: _buildContent(context, provider)),
@@ -164,45 +163,52 @@ class _NotesPageState extends State<NotesPage> {
   Widget _buildTagFilterChips(NotesProvider provider) {
     final sortedTags = provider.allTags.toList()..sort();
 
+    if (sortedTags.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final showClear = provider.activeTags.isNotEmpty;
+
     return SizedBox(
       height: 40,
-      child: ListView(
+      child: ListView.builder(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.symmetric(horizontal: libraryPageHorizontalPadding(context)),
-        children: [
-          // Clear chip (shown when filters are active)
-          if (provider.activeTags.isNotEmpty) ...[
-            AppMotionControl(
-              value: null,
-              builder: (focusNode) => ActionChip(
-                focusNode: focusNode,
-                chipAnimationStyle: appChipAnimationStyle(context),
-                label: const Text('Clear'),
-                onPressed: provider.clearTagFilters,
-                avatar: const Icon(Icons.clear, size: 16),
-              ),
-            ),
-            const SizedBox(width: Spacing.sm),
-          ],
-          // Tag chips
-          ...sortedTags.map((tag) {
-            final isSelected = provider.activeTags.contains(tag);
-
+        itemCount: sortedTags.length + (showClear ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (showClear && index == 0) {
             return Padding(
               padding: const EdgeInsets.only(right: Spacing.sm),
               child: AppMotionControl(
                 value: null,
-                builder: (focusNode) => FilterChip(
+                builder: (focusNode) => ActionChip(
                   focusNode: focusNode,
                   chipAnimationStyle: appChipAnimationStyle(context),
-                  selected: isSelected,
-                  label: Text(tag),
-                  onSelected: (_) => provider.toggleTagFilter(tag),
+                  label: const Text('Clear'),
+                  onPressed: provider.clearTagFilters,
+                  avatar: const Icon(Icons.clear, size: 16),
                 ),
               ),
             );
-          }),
-        ],
+          }
+
+          final tag = sortedTags[index - (showClear ? 1 : 0)];
+          final isSelected = provider.activeTags.contains(tag);
+
+          return Padding(
+            padding: const EdgeInsets.only(right: Spacing.sm),
+            child: AppMotionControl(
+              value: null,
+              builder: (focusNode) => FilterChip(
+                focusNode: focusNode,
+                chipAnimationStyle: appChipAnimationStyle(context),
+                selected: isSelected,
+                label: Text(tag),
+                onSelected: (_) => provider.toggleTagFilter(tag),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -216,78 +222,28 @@ class _NotesPageState extends State<NotesPage> {
       );
     }
 
-    if (!provider.hasResults) {
-      return EmptyState(
-        icon: Icons.search_off,
-        title: 'No notes found',
-        subtitle: 'Try adjusting your search or filters',
-        action: EmptyStateAction(
-          onPressed: () {
-            _searchController.clear();
-            provider.clearAllFilters();
-          },
-          label: 'Clear filters',
-        ),
-      );
-    }
+    return BookGroupList<Note>(
+      groups: provider.notesByBook,
+      itemLabel: 'note',
+      onClearFilters: () {
+        _searchController.clear();
+        provider.clearAllFilters();
+      },
+      itemBuilder: (note) => NoteCard(
+        note: note,
+        onTap: () {
+          final book = context.read<DataStore>().getBook(note.bookId);
+          final locator = ReaderBookAdapter.noteLocator(book, note);
 
-    return _buildNoteList(context, provider);
-  }
+          if (locator == null) {
+            _editNote(context, provider, note);
+            return;
+          }
 
-  Widget _buildNoteList(BuildContext context, NotesProvider provider) {
-    final groups = provider.notesByBook;
-    final items = <Widget>[];
-
-    for (final entry in groups.entries) {
-      final isCollapsed = _collapsedGroups.contains(entry.key);
-
-      items.add(
-        BookGroupHeader(
-          bookId: entry.key,
-          bookTitle: provider.getBookTitle(entry.key),
-          coverUrl: provider.getBookCoverUrl(entry.key),
-          coverMediaId: provider.getBookCoverMediaId(entry.key),
-          count: entry.value.length,
-          itemLabel: 'note',
-          isCollapsed: isCollapsed,
-          onToggle: () {
-            setState(() {
-              if (_collapsedGroups.contains(entry.key)) {
-                _collapsedGroups.remove(entry.key);
-              } else {
-                _collapsedGroups.add(entry.key);
-              }
-            });
-          },
-        ),
-      );
-
-      if (!isCollapsed) {
-        for (final note in entry.value) {
-          items.add(
-            NoteCard(
-              note: note,
-              onTap: () {
-                final book = context.read<DataStore>().getBook(note.bookId);
-                final locator = ReaderBookAdapter.noteLocator(book, note);
-
-                if (locator == null) {
-                  _editNote(context, provider, note);
-                  return;
-                }
-
-                openBookReader(context, note.bookId, locator: locator);
-              },
-              onLongPress: () => _showNoteActions(context, provider, note),
-            ),
-          );
-        }
-      }
-    }
-
-    return ListView(
-      padding: EdgeInsets.symmetric(horizontal: libraryPageHorizontalPadding(context)),
-      children: items,
+          openBookReader(context, note.bookId, locator: locator);
+        },
+        onLongPress: () => _showNoteActions(context, provider, note),
+      ),
     );
   }
 

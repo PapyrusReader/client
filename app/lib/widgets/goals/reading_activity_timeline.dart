@@ -252,6 +252,7 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(AppRadius.sm),
           child: CoverImage(
+            thumbnail: true,
             bookId: book?.id,
             imageUrl: book?.coverUrl,
             mediaId: book?.coverMediaId,

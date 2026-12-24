@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/folders/directory_access.dart';
 import 'package:papyrus/folders/folder_models.dart';
 import 'package:papyrus/folders/watched_folders.dart';
@@ -134,11 +135,13 @@ class _WatchedFoldersPageState extends State<WatchedFoldersPage> {
               )
             else ...[
               Expanded(
-                child: FolderTable(
-                  folders: folders.folders,
-                  busy: _picking || !folders.ready,
-                  padding: EdgeInsets.fromLTRB(padding, 0, padding, desktop ? Spacing.lg : Spacing.fabClearance),
-                  onAction: (folder, action) => _run(() => _action(folder, action)),
+                child: CollectionScrollView(
+                  child: FolderTable(
+                    folders: folders.folders,
+                    busy: _picking || !folders.ready,
+                    padding: EdgeInsets.fromLTRB(padding, 0, padding, desktop ? Spacing.lg : Spacing.fabClearance),
+                    onAction: (folder, action) => _run(() => _action(folder, action)),
+                  ),
                 ),
               ),
             ],

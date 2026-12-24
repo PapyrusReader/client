@@ -98,10 +98,10 @@ class DashboardProvider extends ChangeNotifier {
   int get monthOffset => _monthOffset;
 
   /// Total book count from DataStore.
-  int get totalBooks => _dataStore?.books.length ?? 0;
+  int get totalBooks => _dataStore?.bookCount ?? 0;
 
   /// Total shelf count from DataStore.
-  int get totalShelves => _dataStore?.shelves.length ?? 0;
+  int get totalShelves => _dataStore?.shelfCount ?? 0;
 
   /// Total tag count from DataStore.
   int get totalTopics => _dataStore?.tags.length ?? 0;

@@ -106,7 +106,7 @@ class LibraryFilterOptions {
       ),
       shelves: includeShelves
           ? _sortedOptions(
-              dataStore.shelves
+              dataStore.shelfNames
                   .where((shelf) => !isScoped || shelfIds.contains(shelf.id))
                   .map((shelf) => LibraryFilterOption(value: shelf.id, label: shelf.name)),
             )

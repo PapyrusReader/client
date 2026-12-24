@@ -5,6 +5,7 @@ import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/opds/opds_resource_cache.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/book/cover_thumbnail.dart';
 import 'package:papyrus/widgets/book/cover_loading_placeholder.dart';
 import 'package:papyrus/widgets/library/book_cover_stack.dart';
 import 'package:papyrus/widgets/library/collection_book_row.dart';
@@ -106,6 +107,7 @@ class OpdsCover extends StatefulWidget {
     required this.uri,
     required this.httpClient,
     this.credentials,
+    this.thumbnail = true,
     this.width = 40,
     this.height = 56,
   });
@@ -114,6 +116,7 @@ class OpdsCover extends StatefulWidget {
   final Uri? uri;
   final OpdsHttpClient httpClient;
   final OpdsCredentials? credentials;
+  final bool thumbnail;
   final double width;
   final double height;
 
@@ -223,18 +226,22 @@ class _OpdsCoverState extends State<OpdsCover> {
       ),
     );
 
+    Widget image({int? cacheWidth}) => Image.memory(
+      _bytes!,
+      cacheWidth: cacheWidth,
+      fit: BoxFit.cover,
+      frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
+      errorBuilder: (_, _, _) => placeholder,
+    );
+
     return SizedBox(
       width: widget.width,
       height: widget.height,
       child: switch (_loading) {
         true => const CoverLoadingPlaceholder(),
         false when _bytes == null => placeholder,
-        false => Image.memory(
-          _bytes!,
-          fit: BoxFit.cover,
-          frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
-          errorBuilder: (_, _, _) => placeholder,
-        ),
+        false when widget.thumbnail => CoverThumbnail(builder: (_, size) => image(cacheWidth: size.width)),
+        false => image(),
       },
     );
   }

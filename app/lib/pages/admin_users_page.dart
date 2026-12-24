@@ -1,3 +1,4 @@
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/config/page_history.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -64,7 +65,7 @@ typedef _DirectoryQuery = ({int page, DirectoryColumn column, bool descending});
 
 class _DirectoryState extends State<_Directory> {
   final _horizontal = ScrollController();
-  final _vertical = ScrollController(keepScrollOffset: false);
+  final _vertical = CollectionScrollController(keepScrollOffset: false);
   static const _initialQuery = (page: 1, column: DirectoryColumn.name, descending: false);
   _DirectoryQuery _requested = _initialQuery;
   _DirectoryQuery _displayed = _initialQuery;
@@ -176,30 +177,33 @@ class _DirectoryState extends State<_Directory> {
                   constraints.maxWidth >= Breakpoints.tablet * MediaQuery.textScalerOf(context).scale(1);
               final contentWidth = constraints.maxWidth - 2 * padding;
 
-              return ListView(
+              return CollectionScrollView(
                 controller: _vertical,
-                padding: EdgeInsets.fromLTRB(padding, wide ? Spacing.lg : Spacing.xs, padding, Spacing.lg),
-                children: [
-                  if (wide)
-                    Text(directory.rangeLabel)
-                  else
-                    _compactToolbar(context, directory.rangeLabel, contentWidth),
-                  SizedBox(height: wide ? Spacing.md : Spacing.sm),
-                  if (directory.users.isEmpty)
-                    const Text('No users on this page.')
-                  else if (wide)
-                    _table(directory, contentWidth)
-                  else
-                    for (final user in directory.users) _compactAccount(context, user, directory.quotaBytes),
-                  if (directory.lastPage > 1) ...[
-                    const SizedBox(height: Spacing.md),
-                    PaginationControls.indexed(
-                      page: directory.page - 1,
-                      pageCount: directory.lastPage,
-                      onChanged: (index) => _showPage(index + 1, _column, _descending),
-                    ),
+                child: ListView(
+                  controller: _vertical,
+                  padding: EdgeInsets.fromLTRB(padding, wide ? Spacing.lg : Spacing.xs, padding, Spacing.lg),
+                  children: [
+                    if (wide)
+                      Text(directory.rangeLabel)
+                    else
+                      _compactToolbar(context, directory.rangeLabel, contentWidth),
+                    SizedBox(height: wide ? Spacing.md : Spacing.sm),
+                    if (directory.users.isEmpty)
+                      const Text('No users on this page.')
+                    else if (wide)
+                      _table(directory, contentWidth)
+                    else
+                      for (final user in directory.users) _compactAccount(context, user, directory.quotaBytes),
+                    if (directory.lastPage > 1) ...[
+                      const SizedBox(height: Spacing.md),
+                      PaginationControls.indexed(
+                        page: directory.page - 1,
+                        pageCount: directory.lastPage,
+                        onChanged: (index) => _showPage(index + 1, _column, _descending),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               );
             },
           ),

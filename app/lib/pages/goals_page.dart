@@ -1,3 +1,4 @@
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/config/page_history.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -47,7 +48,7 @@ class _GoalsPageState extends State<GoalsPage> {
   late final _provider = GoalsProvider(now: widget.now);
   GoalType? _historyType;
   DateTimeRange? _historyDates;
-  final _historyScroll = ScrollController();
+  final _historyScroll = CollectionScrollController();
   static const _periodPageSize = 10;
   int _periodPage = 0;
 
@@ -91,7 +92,12 @@ class _GoalsPageState extends State<GoalsPage> {
                   )
                 else
                   _toolbar(context),
-                Expanded(child: _content(context, padding)),
+                Expanded(
+                  child: CollectionScrollView(
+                    controller: widget.history ? _historyScroll : null,
+                    child: _content(context, padding),
+                  ),
+                ),
               ],
             ),
           ),
@@ -337,7 +343,7 @@ class _GoalsPageState extends State<GoalsPage> {
       goal.selectedBookIds.length > 1
           ? '${goal.selectedBookIds.length} selected books'
           : _provider.store.getBook(goal.scopeId!)?.title ?? 'Removed book',
-    GoalScope.shelf => _provider.store.getShelf(goal.scopeId!)?.name ?? 'Removed shelf',
+    GoalScope.shelf => _provider.store.shelfName(goal.scopeId!) ?? 'Removed shelf',
   };
 
   List<Widget> _history(BuildContext context) {

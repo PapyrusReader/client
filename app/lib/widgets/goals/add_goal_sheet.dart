@@ -194,7 +194,7 @@ class _AddGoalSheetState extends State<AddGoalSheet> {
 
     final items = _scope == GoalScope.book
         ? {for (final book in store.books) book.id: book.title}
-        : {for (final shelf in store.shelves) shelf.id: shelf.name};
+        : {for (final shelf in store.shelfNames) shelf.id: shelf.name};
 
     return GoalControls(
       child: AppBottomSheet(

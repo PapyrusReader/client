@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:papyrus/models/collection_grid_size.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
-import 'package:papyrus/widgets/library/collection_grid_layout.dart';
+import 'package:papyrus/widgets/library/collection_line_height.dart';
 
 /// Fills library preview tiles and adapts missing-cover artwork to the tile.
 class CollectionCoverPreview extends StatelessWidget {
@@ -36,7 +36,7 @@ class CollectionCoverPreview extends StatelessWidget {
         final showTitle =
             !compact &&
             constraints.maxHeight >=
-                iconSize + Spacing.xs + collectionGridLineHeight(context, placeholderStyle) * 2 + overlaySpace * 2;
+                iconSize + Spacing.xs + collectionLineHeight(context, placeholderStyle) * 2 + overlaySpace * 2;
 
         return Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -64,6 +64,7 @@ class CollectionCoverPreview extends StatelessWidget {
       constraints: const BoxConstraints.expand(),
       color: colors.surfaceContainerHighest,
       child: CoverImage(
+        thumbnail: true,
         bookId: bookId,
         imageUrl: imageUrl,
         mediaId: mediaId,
