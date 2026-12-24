@@ -173,7 +173,8 @@ Future<void> _catalogSortOrder(WidgetTester tester) async {
 }
 
 Future<void> _sortPageBy(WidgetTester tester, String order) async {
-  await tester.ensureVisible(find.byTooltip('Sort this page'));
+  final row = find.descendant(of: find.byType(CollectionFilterRow), matching: find.byType(Scrollable));
+  await tester.scrollUntilVisible(find.byTooltip('Sort this page'), 100, scrollable: row);
   await tester.pumpAndSettle();
   await tester.tap(find.byTooltip('Sort this page'));
   await tester.pumpAndSettle();
@@ -238,10 +239,12 @@ Future<void> _localSearchAndSort(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text('Clear all'));
   await tester.pumpAndSettle();
-  expect(find.text('Grid'), findsOneWidget);
+  expect(find.text('List'), findsOneWidget);
+  expect(zebraFirst(), isTrue);
   expect(find.text('Default'), findsOneWidget);
   expect(find.text('Clear all'), findsNothing);
 
+  await chooseView(tester, 'Grid');
   final firstColumn = tester.getTopLeft(zebra).dx;
   expect(firstColumn, lessThan(tester.getTopLeft(book).dx));
   await _sortPageBy(tester, 'By author');

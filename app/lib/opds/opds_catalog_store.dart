@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:papyrus/opds/opds_models.dart';
+import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 abstract interface class OpdsSecretStorage {
@@ -112,6 +113,24 @@ class OpdsCatalogStore {
   Future<void> _pending = Future.value();
   String _key(String scope) => 'papyrus.opds.catalogs.${Uri.encodeComponent(scope)}';
   String _secretKey(String scope, String id) => '${_key(scope)}.${Uri.encodeComponent(id)}.credentials';
+  String _viewKey(String scope, String id) => '${_key(scope)}/view/${Uri.encodeComponent(id)}';
+
+  LibraryViewMode? viewMode(String scope, String id) => switch (_prefs.get(_viewKey(scope, id))) {
+    'grid' => LibraryViewMode.grid,
+    'list' => LibraryViewMode.list,
+    _ => null,
+  };
+
+  Future<bool> setViewMode(String scope, String id, LibraryViewMode? mode) async {
+    final key = _viewKey(scope, id);
+
+    try {
+      return mode == null ? await _prefs.remove(key) : await _prefs.setString(key, mode.name);
+    } catch (_) {
+      // The layout is optional. Its storage must not block browsing or catalog removal.
+      return false;
+    }
+  }
 
   List<OpdsCatalog> load(String scope) => _read(scope).saved;
 
@@ -165,6 +184,14 @@ class OpdsCatalogStore {
   Future<void> clearScope(String scope) => _serialize(() async {
     for (final catalog in load(scope)) {
       await _secrets.delete(_secretKey(scope, catalog.id));
+    }
+
+    final prefix = '${_key(scope)}/view/';
+
+    for (final key in _prefs.getKeys().where((key) => key.startsWith(prefix))) {
+      if (!await _prefs.remove(key)) {
+        throw const OpdsException('Could not remove saved catalog layouts.');
+      }
     }
 
     if (!await _prefs.remove(_key(scope))) {
@@ -229,6 +256,8 @@ class OpdsCatalogStore {
       await _restore(catalogKey, oldCatalogs, key, oldSecret);
       rethrow;
     }
+
+    await setViewMode(scope, id, null);
   });
 
   Future<void> _restore(String catalogKey, String? oldCatalogs, String secretKey, String? oldSecret) async {

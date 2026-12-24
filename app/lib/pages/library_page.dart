@@ -238,7 +238,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   LibraryFilterOptions _filterOptions(DataStore dataStore, List<Book> sourceBooks) {
     return widget.isShelfView
-        ? LibraryFilterOptions.fromDataStore(dataStore, books: sourceBooks)
+        ? LibraryFilterOptions.fromDataStore(dataStore, books: sourceBooks, includeShelves: widget.selectBooksForShelf)
         : LibraryFilterOptions.fromDataStore(dataStore);
   }
 
