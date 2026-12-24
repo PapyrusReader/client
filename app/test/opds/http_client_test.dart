@@ -74,9 +74,10 @@ void main() {
     );
 
     await expectLater(gateway.get(catalog, catalog.uri, maxBytes: 4), throwsA(isA<OpdsException>()));
-    final progress = <int>[];
-    await gateway.get(catalog, catalog.uri, onProgress: (received, total) => progress.add(received));
-    expect(progress.last, 5);
+    final progress = <(int, int?)>[];
+    await gateway.get(catalog, catalog.uri, onProgress: (received, total) => progress.add((received, total)));
+    expect(progress.first, (0, 5));
+    expect(progress.last, (5, 5));
   });
 
   test('cancelled operations cannot start requests', () async {

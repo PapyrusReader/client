@@ -48,6 +48,7 @@ final _link = OpdsLink(
 
 class _PendingHttp extends OpdsHttpClient {
   final response = Completer<OpdsResponse>();
+  void Function(int, int?)? reportProgress;
 
   @override
   Future<OpdsResponse> get(
@@ -58,6 +59,8 @@ class _PendingHttp extends OpdsHttpClient {
     void Function(int, int?)? onProgress,
     int maxBytes = 8 * 1024 * 1024,
   }) {
+    reportProgress = onProgress;
+
     cancellation?.addListener(() {
       if (!response.isCompleted) {
         response.completeError(const OpdsCancelled());
@@ -250,8 +253,6 @@ void main() {
     );
 
     addTearDown(() async {
-      downloads.cancel(downloads.jobs.single.key);
-      await tester.pump();
       await tester.pumpWidget(const SizedBox.shrink());
       downloads.dispose();
     });
@@ -264,7 +265,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.binding.hasScheduledFrame, isFalse);
     expect(tester.takeException(), isNull);
-    downloads.cancel(downloads.jobs.single.key);
+    downloads.reset();
     await operation;
   });
 
@@ -360,7 +361,7 @@ void main() {
     catalogs.dispose();
   });
 
-  testWidgets('downloads button opens a live sheet with progress and cancellation', (tester) async {
+  testWidgets('closing the downloads sheet leaves the transfer running', (tester) async {
     final gateway = _PendingHttp();
     final downloads = OpdsDownloads(httpClient: gateway, captureImport: _unusedSession);
     final operation = downloads.start(_catalog, _publication, _link);
@@ -370,21 +371,16 @@ void main() {
     await tester.tap(find.byTooltip('Downloads'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('opds-sheet-header')), findsOneWidget);
-    expect(find.text('Adding to library…'), findsOneWidget);
-    final stop = find.byTooltip('Cancel download');
-    expect(tester.getSize(stop), const Size.square(48));
-    expect(tester.getCenter(stop), tester.getCenter(find.byType(AppCircularProgressIndicator)));
+    expect(find.text('Downloading…'), findsOneWidget);
+    expect(find.byTooltip('Cancel download'), findsNothing);
+    expect(find.byIcon(Icons.stop_rounded), findsNothing);
     expect(find.byTooltip('Dismiss download'), findsNothing);
-    await tester.tap(find.byTooltip('Cancel download'));
-    await operation;
-    await tester.pumpAndSettle();
-    expect(find.text('Cancelled'), findsOneWidget);
-    await tester.tap(find.byTooltip('Dismiss download'));
-    await tester.pumpAndSettle();
-    expect(find.text('No downloads yet'), findsOneWidget);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsNothing);
+    expect(downloads.jobs.single.status, OpdsDownloadStatus.downloading);
+    downloads.reset();
+    await operation;
     expect(tester.takeException(), isNull);
   });
 
@@ -470,22 +466,29 @@ void main() {
     final ring = find.byType(AppCircularProgressIndicator);
     final element = tester.element(ring);
     final position = tester.getRect(ring);
-    void expectStableProgress() {
-      expect(find.text('Adding to library…'), findsOneWidget);
+
+    void expectStableProgress(String status, double? value) {
+      expect(find.text(status), findsOneWidget);
+      expect(tester.widget<AppCircularProgressIndicator>(ring).value, value);
       expect(tester.element(ring), same(element));
       expect(tester.getRect(ring), position);
     }
 
-    expectStableProgress();
+    gateway.reportProgress!(2, 3);
+    await tester.pump();
+    expectStableProgress('Downloading…', 0.66);
+    expect(find.text('66%'), findsOneWidget);
+
     gateway.response.complete(OpdsResponse(uri: _link.uri, bytes: Uint8List.fromList([1, 2, 3]), headers: const {}));
     await tester.pumpAndSettle();
     expect(downloads.jobs.single.status, OpdsDownloadStatus.importing);
-    expectStableProgress();
-    expect(find.byTooltip('Cancel download'), findsOneWidget);
+    expectStableProgress('Adding to library…', null);
+    expect(find.text('66%'), findsNothing);
+    expect(find.byTooltip('Cancel download'), findsNothing);
     importing.complete();
     await tester.pumpAndSettle();
     expect(downloads.jobs.single.status, OpdsDownloadStatus.committing);
-    expectStableProgress();
+    expectStableProgress('Adding to library…', null);
     expect(find.byTooltip('Cancel download'), findsNothing);
     expect(find.byTooltip('Dismiss download'), findsNothing);
     finish.complete(Book(id: 'imported', title: 'Book', author: 'Author', addedAt: DateTime(2026)));
