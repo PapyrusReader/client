@@ -118,7 +118,7 @@ class _DownloadsList extends StatelessWidget {
     );
 
     final actions = job.isActive
-        ? OpdsTransferProgress(job: job, downloads: downloads)
+        ? OpdsTransferProgress(job: job)
         : Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -184,9 +184,8 @@ class _DownloadsList extends StatelessWidget {
 }
 
 String opdsDownloadStatus(OpdsDownloadJob job) => switch (job.status) {
-  OpdsDownloadStatus.downloading ||
-  OpdsDownloadStatus.importing ||
-  OpdsDownloadStatus.committing => 'Adding to library…',
+  OpdsDownloadStatus.downloading => 'Downloading…',
+  OpdsDownloadStatus.importing || OpdsDownloadStatus.committing => 'Adding to library…',
   OpdsDownloadStatus.complete => 'Added to library',
   OpdsDownloadStatus.failed => 'Download failed',
   OpdsDownloadStatus.cancelled => 'Cancelled',

@@ -155,7 +155,7 @@ class _PublicationActionsState extends State<_PublicationActions> {
       if (active != null) {
         return SizedBox(
           height: size.height,
-          child: OpdsTransferProgress(job: active, downloads: widget.downloads),
+          child: OpdsTransferProgress(job: active),
         );
       }
 

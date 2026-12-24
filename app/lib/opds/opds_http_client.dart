@@ -176,6 +176,7 @@ class OpdsHttpClient {
       }
 
       final bytes = BytesBuilder(copy: false);
+      onProgress?.call(0, total);
 
       await for (final chunk in response.stream.timeout(const Duration(seconds: 35))) {
         cancellation?.check();
