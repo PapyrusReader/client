@@ -18,7 +18,9 @@ final _bookLocation = Uri(
 ).toString();
 
 void main() {
-  testWidgets('saved feed appears during refresh and stays usable after network failure', _offlineFeed);
+  testWidgets('rate-limited pagination waits for the relay before retrying the same page', _retryLimitedPage);
+  testWidgets('recent feed skips the network until manual refresh', _recentFeed);
+  testWidgets('failed background refresh stays quiet and manual failure offers retry', _offlineFeed);
 
   for (final width in [424.0, 1100.0]) {
     for (final listView in [false, true]) {
@@ -36,14 +38,90 @@ void main() {
   testWidgets('late parent authorization failure clears already-resolved book details', _invalidateOpenBook);
 }
 
+Future<void> _retryLimitedPage(WidgetTester tester) async {
+  var attempts = 0;
+
+  final harness = await CatalogPageHarness.mount(
+    tester,
+    (uri) {
+      if (uri.path == '/feed') {
+        return feedResponse(
+          'Books',
+          publications: [catalogBook()],
+          links: [
+            {'rel': 'next', 'href': '/next?start=20'},
+          ],
+        );
+      }
+
+      if (++attempts == 1) {
+        return http.Response('Too many requests', 429, headers: {'retry-after': '5'});
+      }
+
+      if (attempts == 2) {
+        return http.Response('{"error":{"code":"OPDS_RELAY_ERROR","details":{"retry_after":2}}}', 429);
+      }
+
+      return feedResponse('More books', publications: [catalogBook()]);
+    },
+    prepareCache: (_, _) async {},
+  );
+
+  await tester.tap(find.byTooltip('Next page'));
+  await settleNetwork(tester);
+  expect(find.text('Too many requests'), findsOneWidget);
+  expect(tester.widget<IconButton>(find.byKey(const Key('opds-refresh'))).onPressed, isNull);
+  await tester.tap(find.text('Retry in 5s'));
+  await tester.pump(const Duration(seconds: 4));
+  expect(find.text('Retry in 1s'), findsOneWidget);
+  await tester.pump(const Duration(seconds: 1));
+  expect(find.text('You can retry this page now.'), findsOneWidget);
+  await tester.tap(find.text('Retry'));
+  await settleNetwork(tester);
+  expect(find.text('Retry in 2s'), findsOneWidget);
+  await tester.pump(const Duration(seconds: 2));
+  await tester.tap(find.text('Retry'));
+  await settleNetwork(tester);
+  final target = Uri.parse('https://books.test/next?start=20');
+  expect(harness.requests.skip(1), [target, target, target]);
+  expect(find.text('A book'), findsOneWidget);
+}
+
+Future<void> _recentFeed(WidgetTester tester) async {
+  final response = Completer<http.Response>();
+
+  final harness = await CatalogPageHarness.mount(
+    tester,
+    (_) => response.future,
+    prepareCache: (cache, catalog) => _seedCache(cache, catalog, age: const Duration(minutes: 14)),
+  );
+
+  expect(harness.requests, isEmpty);
+  expect(find.text('A book'), findsOneWidget);
+  expect(find.byType(AppCircularProgressIndicator), findsNothing);
+  await tester.tap(find.byTooltip('Refresh catalog'));
+  await settleNetwork(tester);
+  expect(harness.requests, hasLength(1));
+  expect(find.byType(AppCircularProgressIndicator), findsOneWidget);
+  response.complete(feedResponse('Updated books', publications: [catalogBook()]));
+  await settleNetwork(tester);
+  expect(find.text('Updated books'), findsOneWidget);
+}
+
 Future<void> _offlineFeed(WidgetTester tester) async {
   final response = Completer<http.Response>();
-  await CatalogPageHarness.mount(tester, (_) => response.future, prepareCache: _seedCache);
+  final harness = await CatalogPageHarness.mount(tester, (_) => response.future, prepareCache: _seedCache);
+  expect(harness.requests, hasLength(1));
+  expect(find.byType(AppCircularProgressIndicator), findsNothing);
   expect(find.text('Saved books'), findsOneWidget);
   expect(find.text('A book'), findsOneWidget);
   response.completeError(http.ClientException('Offline'));
   await settleNetwork(tester);
   expect(find.text('A book'), findsOneWidget);
+  expect(find.textContaining('Showing saved content.'), findsNothing);
+  await tester.tap(find.byTooltip('Refresh catalog'));
+  await settleNetwork(tester);
+  expect(harness.requests, hasLength(2));
   expect(find.text('Showing saved content. Could not refresh this catalog.'), findsOneWidget);
   expect(find.text('Retry'), findsOneWidget);
   expect(find.text('Could not open this catalog'), findsNothing);
@@ -145,6 +223,7 @@ Future<void> _cachedMetadata(WidgetTester tester) async {
       await cache.write(
         cache.capture(catalog, catalog.uri)!,
         OpdsResponse(uri: catalog.uri, bytes: source.bodyBytes, headers: source.headers),
+        fetchedAt: DateTime.now().subtract(const Duration(minutes: 15)),
       );
 
       await cache.write(
@@ -222,11 +301,16 @@ Future<void> _invalidateOpenBook(WidgetTester tester) async {
   expect(find.text('Book unavailable'), findsOneWidget);
 }
 
-Future<void> _seedCache(OpdsResourceCache cache, OpdsCatalog catalog) async {
+Future<void> _seedCache(
+  OpdsResourceCache cache,
+  OpdsCatalog catalog, {
+  Duration age = const Duration(minutes: 15),
+}) async {
   final response = feedResponse('Saved books', publications: [catalogBook()]);
 
   await cache.write(
     cache.capture(catalog, catalog.uri)!,
     OpdsResponse(uri: catalog.uri, bytes: response.bodyBytes, headers: response.headers),
+    fetchedAt: DateTime.now().subtract(age),
   );
 }

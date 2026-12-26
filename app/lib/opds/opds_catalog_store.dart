@@ -34,6 +34,15 @@ class BuiltInCatalog extends OpdsCatalog {
     BuiltInCatalog._('ebooksgratuits', 'Ebooks libres et gratuits', 'https://www.ebooksgratuits.com/opds/'),
     BuiltInCatalog._('unglue', 'Unglue.it', 'https://unglue.it/api/opds/'),
     BuiltInCatalog._('emend', 'Modern Classics', 'https://emend.press/opds.atom'),
+    BuiltInCatalog._('margin', 'Margin Free Classics', 'https://marginpaper.com/opds.xml'),
+    BuiltInCatalog._(
+      'wikisource-en',
+      'English Wikisource',
+      'https://ws-export.wmcloud.org/opds/en/Ready_for_export.xml',
+    ),
+    BuiltInCatalog._('ebook-au', 'Australian Books', 'https://e-book.au/opds.xml'),
+    BuiltInCatalog._('common-weal-press', 'Common Weal Press', 'https://commonwealpress.org/opds.xml'),
+    BuiltInCatalog._('anarchist-library', 'The Anarchist Library', 'https://theanarchistlibrary.org/opds'),
   ]);
 
   bool _matches(Uri other) {
@@ -62,7 +71,10 @@ class _CatalogList {
           byId[source.id]!
         else if (!removed.contains(source.id) && !saved.any((catalog) => source._matches(catalog.uri)))
           source,
-    ];
+    ]..sort((left, right) {
+      final order = left.name.toLowerCase().compareTo(right.name.toLowerCase());
+      return order != 0 ? order : left.id.compareTo(right.id);
+    });
   }
 
   OpdsCatalog? upsert(OpdsCatalog catalog) {
@@ -250,7 +262,7 @@ class OpdsCatalogStore {
       await _secrets.delete(key);
 
       if (!await _prefs.setString(catalogKey, list.encode())) {
-        throw const OpdsException('Could not remove this catalog.');
+        throw const OpdsException('Could not delete this catalog.');
       }
     } catch (_) {
       await _restore(catalogKey, oldCatalogs, key, oldSecret);
