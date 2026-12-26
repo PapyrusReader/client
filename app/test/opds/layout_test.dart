@@ -475,7 +475,7 @@ Future<void> _checkSourceActions(WidgetTester tester, String label, double width
       if (action == 'edit') {
         expect(find.byKey(const Key('opds-name')), findsOneWidget);
       } else {
-        expect(find.text('Remove catalog'), findsOneWidget);
+        expect(find.text('Delete catalog'), findsOneWidget);
       }
 
       await tester.tap(find.text('Cancel'));
@@ -606,7 +606,7 @@ Future<void> _downloadBook(WidgetTester tester, String label, OpdsDownloads down
   await tester.tap(find.byTooltip('Downloads'));
   await _snapshot(tester, '$label-downloads');
   final reviewLink = selected.links.firstWhere(OpdsDownloads.supports);
-  final transfer = downloads.start(catalogs.catalogs.first, selected, reviewLink);
+  final transfer = downloads.start(catalogs.find('gutenberg')!, selected, reviewLink);
   await _settle(tester);
   await transfer;
   await _snapshot(tester, '$label-downloads-complete');

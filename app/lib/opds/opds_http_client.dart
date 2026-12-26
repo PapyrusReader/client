@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 import 'package:papyrus/auth/papyrus_api_config.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/opds/opds_resource_cache.dart';
@@ -14,6 +15,32 @@ class OpdsCancelled extends OpdsException {
 
 class OpdsAuthorizationException extends OpdsException {
   const OpdsAuthorizationException(super.message);
+}
+
+class OpdsRateLimitException extends OpdsException {
+  const OpdsRateLimitException(this.retrySeconds) : super('Too many requests. Please wait and retry.');
+
+  final int retrySeconds;
+
+  factory OpdsRateLimitException.fromResponse(String? header, Object? details) {
+    final seconds = int.tryParse(header ?? '');
+
+    if (seconds != null && seconds >= 0) {
+      return OpdsRateLimitException(seconds);
+    }
+
+    if (header != null) {
+      try {
+        final delay = parseHttpDate(header).difference(DateTime.now());
+        return OpdsRateLimitException(delay.isNegative ? 0 : (delay.inMilliseconds / 1000).ceil());
+      } on FormatException {
+        // The relay can also supply the delay in its error response.
+      }
+    }
+
+    final fallback = details is Map ? details['retry_after'] : null;
+    return OpdsRateLimitException(fallback is int && fallback > 0 ? fallback : 0);
+  }
 }
 
 class _OpdsRelayBusy extends OpdsException {
@@ -222,24 +249,23 @@ class OpdsHttpClient {
       bytes.add(chunk);
     }
 
-    try {
-      final body = jsonDecode(utf8.decode(bytes.takeBytes()));
+    final error = _errorBody(bytes.takeBytes());
 
-      if (body is Map && body['error'] is Map) {
-        final error = body['error'] as Map;
+    if (response.statusCode == 429) {
+      return OpdsRateLimitException.fromResponse(response.headers['retry-after'], error?['details']);
+    }
 
-        if (error['code'] == 'OPDS_RELAY_ERROR' && error['message'] is String) {
-          if (response.statusCode == 503 && error['details'] is Map && error['details']['retryable'] == true) {
-            return _OpdsRelayBusy(error['message'] as String);
-          }
+    if (error?['code'] == 'OPDS_RELAY_ERROR' && error?['message'] is String) {
+      final message = error!['message'] as String;
+      final details = error['details'];
 
-          return response.statusCode == 401 || response.statusCode == 403
-              ? OpdsAuthorizationException(error['message'] as String)
-              : OpdsException(error['message'] as String);
-        }
+      if (response.statusCode == 503 && details is Map && details['retryable'] == true) {
+        return _OpdsRelayBusy(message);
       }
-    } on FormatException {
-      // Gateways can return HTML instead of the API error envelope.
+
+      return response.statusCode == 401 || response.statusCode == 403
+          ? OpdsAuthorizationException(message)
+          : OpdsException(message);
     }
 
     final message = switch (response.statusCode) {
@@ -247,12 +273,22 @@ class OpdsHttpClient {
       403 => 'The catalog or Papyrus server denied access. Check the catalog settings.',
       404 => 'The catalog resource or server relay was not found. Check the URL and update your Papyrus server.',
       413 => 'This resource is too large to load.',
-      429 => 'Too many catalog requests. Please wait and retry.',
       _ => 'The catalog relay returned HTTP ${response.statusCode}. Please retry later.',
     };
 
     return response.statusCode == 401 || response.statusCode == 403
         ? OpdsAuthorizationException(message)
         : OpdsException(message);
+  }
+
+  Map<String, dynamic>? _errorBody(Uint8List bytes) {
+    try {
+      final body = jsonDecode(utf8.decode(bytes));
+      final error = body is Map ? body['error'] : null;
+      return error is Map<String, dynamic> ? error : null;
+    } on FormatException {
+      // Gateways can return HTML instead of the API error envelope.
+      return null;
+    }
   }
 }

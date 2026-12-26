@@ -116,9 +116,20 @@ Future<void> _mobileSearchActions(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(find.text('Downloads'), findsOneWidget);
   expect(find.text('Grid view'), findsNothing);
-  await tester.tap(find.text('Edit catalog'));
+  await tester.tap(find.text('Edit'));
   await tester.pumpAndSettle();
-  expect(find.byType(BottomSheet), findsOneWidget);
+  expect(find.text('Edit catalog'), findsOneWidget);
+  await tester.tap(find.text('Cancel'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byTooltip('Catalog options'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Delete'));
+  await tester.pumpAndSettle();
+  expect(find.text('Delete catalog'), findsOneWidget);
+  await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+  await settleNetwork(tester);
+  expect(find.byTooltip('Add catalog'), findsOneWidget);
+  expect(find.text('My catalog'), findsNothing);
   expect(tester.takeException(), isNull);
 }
 

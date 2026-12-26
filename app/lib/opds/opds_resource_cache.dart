@@ -101,13 +101,13 @@ class OpdsResourceCache extends ChangeNotifier {
     return entry.resource;
   }
 
-  Future<void> write(OpdsCacheToken token, OpdsResponse response) {
+  Future<void> write(OpdsCacheToken token, OpdsResponse response, {DateTime? fetchedAt}) {
     if (!isCurrent(token)) {
       return Future.value();
     }
 
     if (maxEntries <= 0 || response.bytes.length > maxEntryBytes) {
-      return Future.value();
+      return remove(token);
     }
 
     try {
@@ -118,13 +118,13 @@ class OpdsResourceCache extends ChangeNotifier {
         'uri': response.uri.toString(),
         'type': response.headers['content-type'],
         'bytes': base64Encode(response.bytes),
-        'at': DateTime.now().toUtc().millisecondsSinceEpoch,
+        'at': (fetchedAt ?? DateTime.now()).millisecondsSinceEpoch,
       };
 
       final cached = _entry(entry, bytes: response.bytes);
 
       if (cached == null) {
-        return Future.value();
+        return remove(token);
       }
 
       _entries.remove(token._key);
@@ -137,11 +137,10 @@ class OpdsResourceCache extends ChangeNotifier {
   }
 
   Future<void> remove(OpdsCacheToken token) {
-    if (!isCurrent(token)) {
+    if (!isCurrent(token) || _entries.remove(token._key) == null) {
       return Future.value();
     }
 
-    _entries.remove(token._key);
     return _persist();
   }
 

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:papyrus/opds/opds_browser.dart';
+import 'package:papyrus/opds/opds_filters.dart';
 import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/opds/opds_resource_cache.dart';
@@ -15,7 +16,7 @@ import 'relay_fixture_client.dart';
 void main() {
   final catalog = OpdsCatalog(id: 'c', name: 'Books', uri: Uri.parse('https://books.test/feed'));
 
-  Future<OpdsResourceCache> warmCache() async {
+  Future<OpdsResourceCache> warmCache({Duration age = const Duration(minutes: 15)}) async {
     SharedPreferences.setMockInitialValues({});
     final cache = OpdsResourceCache(await SharedPreferences.getInstance())..setScope('alice');
 
@@ -28,10 +29,47 @@ void main() {
         ),
         headers: {'content-type': 'application/opds+json'},
       ),
+      fetchedAt: DateTime.now().subtract(age),
     );
 
     return cache;
   }
+
+  test('combined pages reuse fresh sources and only update stale ones', () async {
+    final cache = await warmCache(age: const Duration(minutes: 14));
+    final other = catalog.uri.resolve('other');
+    final requests = <Uri>[];
+
+    final browser = OpdsBrowser(
+      httpClient: OpdsHttpClient(
+        cache: cache,
+        clientFactory: () => MockRelayClient((request) async {
+          requests.add(request.url);
+          return http.Response('{"metadata":{"title":"Updated"},"navigation":[]}', 200);
+        }),
+      ),
+    );
+
+    addTearDown(browser.dispose);
+
+    final filters = OpdsFilters(
+      OpdsFeed(uri: catalog.uri, title: 'Both'),
+      targets: [catalog.uri, other],
+    );
+
+    await cache.write(
+      cache.capture(catalog, other)!,
+      cache.read(cache.capture(catalog, catalog.uri)!)!.response,
+      fetchedAt: DateTime.now().subtract(const Duration(minutes: 15)),
+    );
+
+    await browser.load(catalog, catalog.uri, filters: filters);
+    expect(requests, [other]);
+    expect(browser.sources.map((feed) => feed.title), ['Cached', 'Updated']);
+    await browser.load(catalog, catalog.uri, filters: filters);
+    expect(requests, [other]);
+    expect(browser.sources, hasLength(2));
+  });
 
   test('shows cached feed immediately with redirect base while refreshing', () async {
     final cache = await warmCache();

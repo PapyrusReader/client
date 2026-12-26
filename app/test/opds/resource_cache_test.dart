@@ -162,9 +162,16 @@ void main() {
     }
 
     expect(utf8.encode(prefs.getKeys().map(prefs.get).join()).length, lessThanOrEqualTo(900));
-    final big = cache.capture(catalog, resource)!;
-    await cache.write(big, response('x' * 1000));
-    expect(cache.read(big), isNull);
+    final token = cache.capture(catalog, resource)!;
+
+    for (final size in [400, 1000]) {
+      await cache.write(token, response());
+      expect(cache.read(token), isNotNull);
+      await cache.write(token, response('x' * size));
+      expect(cache.read(token), isNull);
+      final restored = OpdsResourceCache(prefs)..setScope('alice');
+      expect(restored.read(restored.capture(catalog, resource)!), isNull);
+    }
   });
 
   test('corrupt persistence and quota failures do not break callers', () async {
