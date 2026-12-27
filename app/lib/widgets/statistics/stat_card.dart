@@ -172,6 +172,7 @@ class StatSectionCard extends StatelessWidget {
   /// The section title.
   final String title;
   final String? subtitle;
+  final Widget? titleTrailing;
 
   /// Optional action widget (e.g., button).
   final Widget? action;
@@ -187,6 +188,7 @@ class StatSectionCard extends StatelessWidget {
     required this.title,
     this.action,
     this.subtitle,
+    this.titleTrailing,
     required this.child,
     this.isDesktop = false,
   });
@@ -198,7 +200,6 @@ class StatSectionCard extends StatelessWidget {
 
     final shape = Theme.of(context).cardTheme.shape;
     final inset = isDesktop ? Spacing.lg : Spacing.md;
-    const headerPadding = EdgeInsets.symmetric(vertical: Spacing.md);
 
     return Container(
       padding: EdgeInsets.fromLTRB(inset, inset - Spacing.md, inset, inset),
@@ -211,38 +212,65 @@ class StatSectionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: subtitle == null ? CrossAxisAlignment.center : CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: headerPadding,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: textTheme.titleMedium),
-                      if (subtitle != null) ...[
-                        const SizedBox(height: Spacing.xs),
-                        Text(subtitle!, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              if (action != null) ...[
-                const SizedBox(width: Spacing.sm),
-                Expanded(
-                  child: Padding(
-                    padding: subtitle == null ? EdgeInsets.zero : headerPadding,
-                    child: Align(alignment: AlignmentDirectional.centerEnd, child: action!),
-                  ),
-                ),
-              ],
-            ],
-          ),
+          _header(textTheme, colorScheme),
           child,
         ],
       ),
+    );
+  }
+
+  Widget _header(TextTheme textTheme, ColorScheme colorScheme) {
+    const padding = EdgeInsets.symmetric(vertical: Spacing.md);
+    final heading = Padding(
+      padding: padding,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: textTheme.titleMedium),
+          if (subtitle != null) ...[
+            const SizedBox(height: Spacing.xs),
+            Text(subtitle!, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
+          ],
+        ],
+      ),
+    );
+
+    if (titleTrailing != null) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.only(bottom: Spacing.sm),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: heading),
+                titleTrailing!,
+              ],
+            ),
+            ?action,
+          ],
+        ),
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: subtitle == null ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+      children: [
+        Expanded(child: heading),
+        if (action != null) ...[
+          const SizedBox(width: Spacing.sm),
+          Expanded(
+            child: Padding(
+              padding: subtitle == null ? EdgeInsets.zero : padding,
+              child: Align(alignment: AlignmentDirectional.centerEnd, child: action!),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

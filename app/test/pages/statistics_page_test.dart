@@ -403,6 +403,17 @@ void main() {
     expect(controls.left, greaterThan(header.right));
     expect(controls.center.dy, greaterThan(header.center.dy));
     expect(controls.center.dy, lessThan(header.bottom + 24));
+
+    final help = find.byIcon(Icons.help_outline);
+    await tester.ensureVisible(find.text('Weekly'));
+    await tester.tap(help);
+    await tester.pumpAndSettle();
+    expect(find.text('Average reading time per day', findRichText: true), findsOneWidget);
+    await tester.tap(find.text('Time of day'));
+    await tester.pumpAndSettle();
+    await tester.tap(help);
+    await tester.pumpAndSettle();
+    expect(find.text('Total reading time in each 4-hour block', findRichText: true), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
