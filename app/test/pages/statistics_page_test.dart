@@ -330,7 +330,9 @@ void main() {
     expect(tester.getTopLeft(find.text('1h 30m').first).dy, tester.getBottomLeft(dateButton).dy + Spacing.lg);
     expect(find.textContaining('latest 60 days'), findsNothing);
     expect(find.text('Reading by genre'), findsOneWidget);
-    expect(find.text('1 book without a genre'), findsOneWidget);
+    expect(find.text('Unspecified'), findsOneWidget);
+    expect(find.text('1 book'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
     expect(find.text('Lifetime streaks'), findsNothing);
     expect(find.text('Current streak'), findsOneWidget);
     expect(find.text('Best streak'), findsOneWidget);

@@ -69,22 +69,16 @@ class _ReadingBreakdownState extends State<ReadingBreakdown> {
   ReadingCategory _category = ReadingCategory.genre;
 
   Future<void> _showBooks(ReadingGroup group) async {
-    final row = await showReadingBooks(context, _label(group), group.books);
+    final row = await showReadingBooks(context, group.label, group.books);
 
     if (mounted && row != null) {
       widget.onSelected?.call(row);
     }
   }
 
-  bool _withoutGenre(ReadingGroup group) =>
-      _category == ReadingCategory.genre && group.books.every((row) => row.book?.genre == null);
-
-  String _label(ReadingGroup group) => _withoutGenre(group) ? 'No genre' : group.label;
-
   @override
   Widget build(BuildContext context) {
     final groups = widget.statistics.readingGroups(_category);
-    final missingGenres = groups.length == 1 && _withoutGenre(groups.single);
 
     return StatSectionCard(
       title: 'Reading by ${_category.label.toLowerCase()}',
@@ -100,14 +94,7 @@ class _ReadingBreakdownState extends State<ReadingBreakdown> {
           for (final category in ReadingCategory.values) PopupMenuItem(value: category, child: Text(category.label)),
         ],
       ),
-      child: missingGenres
-          ? TextButton.icon(
-              onPressed: () => _showBooks(groups.single),
-              iconAlignment: IconAlignment.end,
-              icon: const Icon(Icons.chevron_right),
-              label: Text('${_bookCount(groups.single.books.length)} without a genre'),
-            )
-          : _distribution(context, groups),
+      child: _distribution(context, groups),
     );
   }
 
@@ -138,7 +125,7 @@ class _ReadingBreakdownState extends State<ReadingBreakdown> {
         else
           for (final group in groups.take(_expanded ? groups.length : 5))
             _Bar(
-              label: _label(group),
+              label: group.label,
               amount: _metric == BreakdownMetric.books
                   ? _bookCount(group.books.length)
                   : _metric.format(totals[group]!),
