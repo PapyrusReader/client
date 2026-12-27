@@ -21,7 +21,6 @@ class LibraryStatusCard extends StatelessWidget {
 
     return StatSectionCard(
       title: 'Books by status',
-      subtitle: 'Your library today (${BreakdownMetric.books.format(total)})',
       child: Column(
         children: [
           for (final entry in counts.entries)
