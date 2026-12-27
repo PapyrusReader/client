@@ -16,7 +16,6 @@ class ReadingPatternsCard extends StatefulWidget {
 
 class _ReadingPatternsCardState extends State<ReadingPatternsCard> {
   static const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  final _helpKey = GlobalKey<TooltipState>();
   bool _byTime = false;
 
   String _hour(int index) => (index * ReadingPatterns.hoursPerBand).toString().padLeft(2, '0');
@@ -29,17 +28,18 @@ class _ReadingPatternsCardState extends State<ReadingPatternsCard> {
     return StatSectionCard(
       title: 'Reading patterns',
       titleTrailing: Tooltip(
-        key: _helpKey,
         message: _byTime
             ? 'Total reading time in each ${ReadingPatterns.hoursPerBand}-hour block'
             : 'Average reading time per day',
         preferBelow: true,
         triggerMode: TooltipTriggerMode.manual,
-        child: IconButton(
-          icon: const Icon(Icons.help_outline),
-          iconSize: IconSizes.small,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-          onPressed: () => _helpKey.currentState?.ensureTooltipVisible(),
+        child: Builder(
+          builder: (context) => IconButton(
+            icon: const Icon(Icons.help_outline),
+            iconSize: IconSizes.small,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            onPressed: () => context.findAncestorStateOfType<TooltipState>()?.ensureTooltipVisible(),
+          ),
         ),
       ),
       action: Wrap(
