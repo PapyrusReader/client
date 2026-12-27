@@ -125,7 +125,9 @@ void _activityNavigation() {
       expect(tester.takeException(), isNull);
     });
   }
+}
 
+void _bookStatistics() {
   testWidgets('a phone can scroll and sort the book table without changing tabs', (tester) async {
     await pumpStatistics(tester, size: const Size(390, 844));
     final card = find.widgetWithText(StatSectionCard, 'Reading by book');
@@ -167,6 +169,7 @@ void _activityNavigation() {
 
 void main() {
   group('Activity navigation', _activityNavigation);
+  group('Reading by book', _bookStatistics);
 
   testWidgets('activity restores scroll and expansion independently', (tester) async {
     tester.view.devicePixelRatio = 1;
