@@ -24,8 +24,9 @@ class GoalsProvider extends ChangeNotifier {
 
   final DateTime Function() _now;
   DataStore? _store;
-  bool _sealing = false;
-  String? _error;
+  Object? _pendingSave;
+  String? _progressError;
+  String? _saveError;
   Timer? _clock;
   DataStore get store => _store!;
 
@@ -34,7 +35,7 @@ class GoalsProvider extends ChangeNotifier {
       return 'Your reading goals will appear when the connection is restored.';
     }
 
-    return _error;
+    return _progressError ?? _saveError;
   }
 
   bool get isLoading => (_loadingProgress || _store?.isLoaded != true) && error == null;
@@ -47,6 +48,10 @@ class GoalsProvider extends ChangeNotifier {
 
     _store?.removeListener(_changed);
     _store = dataStore;
+    _revision++;
+    _pendingSave = null;
+    _saveError = null;
+    _progressError = null;
     _progressEntries = null;
     _loadingProgress = loadProgress && dataStore.history != null;
     dataStore.addListener(_changed);
@@ -67,8 +72,15 @@ class GoalsProvider extends ChangeNotifier {
   void _changed() {
     final history = store.history;
     final revision = ++_revision;
+    _progressError = null;
     _progressEntries = null;
     _loadingProgress = false;
+
+    if (!store.isLoaded) {
+      _pendingSave = null;
+      _saveError = null;
+    }
+
     if (loadProgress && history != null && store.isLoaded) {
       final starts = [
         for (final goal in store.storedGoals) goal.startDate,
@@ -88,7 +100,7 @@ class GoalsProvider extends ChangeNotifier {
               },
               onError: (Object error) {
                 if (_revision != revision || _store?.history != history) return;
-                _error = 'Unable to load goal progress.';
+                _progressError = 'Unable to load goal progress.';
                 _loadingProgress = false;
                 notifyListeners();
               },
@@ -97,7 +109,7 @@ class GoalsProvider extends ChangeNotifier {
     }
     notifyListeners();
 
-    if (loadProgress && !_sealing && _store?.isLoaded == true) {
+    if (loadProgress && _pendingSave == null && _store?.isLoaded == true) {
       unawaited(_sealPeriods());
     }
   }
@@ -194,10 +206,12 @@ class GoalsProvider extends ChangeNotifier {
   }
 
   Future<void> _sealPeriods() async {
-    _sealing = true;
-    final target = store.trackingRepository;
+    final request = Object();
+    _pendingSave = request;
+    String? saveError;
 
     try {
+      final target = store.trackingRepository;
       final known = store.goalPeriods.map((value) => value.id).toSet();
       final records = <GoalPeriodRecord>[];
 
@@ -236,12 +250,13 @@ class GoalsProvider extends ChangeNotifier {
       if (records.isNotEmpty) {
         await store.commitTracking(periods: records, repository: target);
       }
-
-      _error = null;
     } catch (error) {
-      _error = 'Could not save goal history: $error';
-    } finally {
-      _sealing = false;
+      saveError = 'Could not save goal history: $error';
+    }
+
+    if (_pendingSave == request) {
+      _saveError = saveError;
+      _pendingSave = null;
     }
   }
 

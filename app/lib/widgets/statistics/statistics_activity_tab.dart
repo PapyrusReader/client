@@ -112,7 +112,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     _pending = true;
     _loading = true;
     _paging = false;
-    _applySelection(null);
+    _applySelection(widget.selection);
   }
 
   TabController? _tabs;
@@ -288,7 +288,14 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     final history = store.history;
     final ActivitySummary result;
     final Widget timeline;
-    if (history != null) {
+    final bookId = query.bookId;
+
+    // A drill-down may outlive its library. Keep its scope even when the new
+    // library has neither the book nor any remaining activity for it.
+    if (bookId != null && store.bookForHistory(bookId) == null && !store.hasHistory(bookId)) {
+      result = calculateActivity((ledger: const [], query: query)).summary;
+      timeline = _empty;
+    } else if (history != null) {
       final (summary, firstPage) = await (history.summary(query), history.page(query, 0)).wait;
       result = summary;
       timeline = firstPage.rows.isEmpty
@@ -384,11 +391,13 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
   );
 
   Future<void> _pickDates() async {
+    final today = DateUtils.dateOnly(widget.today ?? _provider.now.toLocal());
+    final selected = _filterDates;
     final dates = await showAppDateRangePicker(
       context: context,
       firstDate: DateTime(1900),
-      lastDate: DateTime.now(),
-      initialDateRange: _filterDates,
+      lastDate: today,
+      initialDateRange: selected != null && !selected.end.isAfter(today) ? selected : null,
     );
 
     if (dates != null && mounted) {

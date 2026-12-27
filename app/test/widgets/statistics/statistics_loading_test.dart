@@ -5,6 +5,7 @@ import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/pages/statistics_page.dart';
 import 'package:papyrus/providers/statistics_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
+import 'package:papyrus/widgets/goals/reading_activity_heatmap.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 import 'package:papyrus/widgets/statistics/statistics_activity_tab.dart';
 import 'package:provider/provider.dart';
@@ -17,6 +18,9 @@ final updating = find.byWidgetPredicate((w) => w is AppLinearProgressIndicator &
 void main() {
   testWidgets('Overview waits for the library and keeps results visible while changing periods', _overviewLoading);
   testWidgets('preset reuse stops when the ledger or calendar day changes', _presetCache);
+  testWidgets('Activity preserves the requested dates and book on library replacement', _replaceLibrary);
+  testWidgets('Activity limits the picker to the supplied day', _pickerDay);
+  testWidgets('Activity mounts the last week when switching between 53 and 54 weeks', _calendarWeeks);
   testWidgets('Activity keeps the calendar visible while applying and clearing a date', _activityLoading);
 }
 
@@ -139,4 +143,97 @@ Future<void> _activityLoading(WidgetTester tester) async {
     expect(updating, findsNothing);
   }
   expect(find.byTooltip('Clear dates'), findsNothing);
+}
+
+Future<void> _replaceLibrary(WidgetTester tester) async {
+  final date = DateTime(2026, 12, 24);
+  final selection = ActivitySelection(DateTimeRange(start: date, end: date), 'book');
+
+  Future<void> showLibrary(String name, String id) async {
+    final store = DataStore()..loadData();
+    addTearDown(store.dispose);
+
+    await store.commitTracking(
+      activities: [
+        _entry(id, name, date),
+        _entry('other', 'Other book', date),
+        _entry(id, 'Earlier', DateTime(2026, 12, 22)),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: MaterialApp(
+          home: Scaffold(
+            body: StatisticsActivityTab(now: () => now, selection: selection),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  await showLibrary('Original', 'book');
+  expect(find.text('Original'), findsWidgets);
+  await showLibrary('Replacement', 'book');
+  expect(find.text('Original'), findsNothing);
+  expect(find.byTooltip('Clear dates'), findsOneWidget);
+  expect(find.text('1m'), findsOneWidget);
+  expect(find.text('Replacement'), findsWidgets);
+
+  await showLibrary('Unrelated', 'different');
+  expect(find.text('Replacement'), findsNothing);
+  expect(find.text('No reading activity'), findsOneWidget);
+  expect(find.byTooltip('Clear dates'), findsOneWidget);
+}
+
+ReadingActivity _entry(String id, String title, DateTime start) => ReadingActivity(
+  id: title,
+  bookId: id,
+  bookTitle: title,
+  startTime: start,
+  endTime: start.add(const Duration(minutes: 1)),
+  createdAt: start,
+);
+
+Future<void> _pickerDay(WidgetTester tester) async {
+  final store = DataStore()..loadData();
+  addTearDown(store.dispose);
+  final today = DateTime(2026, 12, 21);
+
+  await tester.pumpWidget(
+    ChangeNotifierProvider.value(
+      value: store,
+      child: MaterialApp(
+        home: Scaffold(
+          body: StatisticsActivityTab(now: () => now, today: today),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Custom range'));
+  await tester.pumpAndSettle();
+  expect(tester.widget<DateRangePickerDialog>(find.byType(DateRangePickerDialog)).lastDate, today);
+}
+
+Future<void> _calendarWeeks(WidgetTester tester) async {
+  for (final year in [2011, 2012, 2013, 2012]) {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReadingActivityHeatmap(
+            now: now,
+            year: year,
+            timezone: 'UTC',
+            onYearChanged: (_) {},
+            onDaySelected: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Dec 31, $year: No reading'), findsOneWidget);
+  }
 }

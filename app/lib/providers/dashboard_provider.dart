@@ -301,6 +301,7 @@ class DashboardProvider extends ChangeNotifier {
   Future<void> _loadActivityData({bool refresh = true}) async {
     final revision = ++_revision;
     final store = _dataStore;
+    _error = null;
     if (refresh) _lifetimeMinutes = null;
     if (store == null || !store.isLoaded) {
       _period = null;
@@ -324,6 +325,8 @@ class DashboardProvider extends ChangeNotifier {
       _weeklyActivity = _generateActivityFromSessions(start, count);
     } catch (_) {
       if (revision != _revision) return;
+      _period = null;
+      _weeklyActivity = [];
       _error = 'Unable to load reading history.';
     }
     notifyListeners();

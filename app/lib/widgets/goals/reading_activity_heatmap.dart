@@ -429,6 +429,7 @@ class _HeatmapWeeks extends StatefulWidget {
 class _HeatmapWeeksState extends State<_HeatmapWeeks> {
   static const _batch = 6;
   int _count = 0;
+  bool _scheduled = false;
 
   @override
   void initState() {
@@ -436,11 +437,22 @@ class _HeatmapWeeksState extends State<_HeatmapWeeks> {
     _mountNextBatch();
   }
 
+  @override
+  void didUpdateWidget(_HeatmapWeeks oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _count = math.min(_count, widget.weeks.length);
+    _mountNextBatch();
+  }
+
   void _mountNextBatch() {
+    if (_scheduled || _count >= widget.weeks.length) return;
+    _scheduled = true;
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      setState(() => _count += _batch);
-      if (_count < widget.weeks.length) _mountNextBatch();
+      _scheduled = false;
+      if (!mounted || _count >= widget.weeks.length) return;
+      setState(() => _count = math.min(_count + _batch, widget.weeks.length));
+      _mountNextBatch();
     });
   }
 
