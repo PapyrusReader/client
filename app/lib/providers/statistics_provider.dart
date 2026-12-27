@@ -108,7 +108,7 @@ class StatisticsProvider extends ChangeNotifier {
 
   /// Attach to a DataStore instance.
   void attach(DataStore dataStore) {
-    if (_dataStore != dataStore) {
+    if (!identical(_dataStore, dataStore)) {
       _dataStore?.removeListener(_onDataStoreChanged);
       _clearResults();
       _dataStore = dataStore;
@@ -150,6 +150,11 @@ class StatisticsProvider extends ChangeNotifier {
       unawaited(_loadPeriod());
       return;
     }
+
+    // A synchronous result also supersedes any pending history request.
+    _revision++;
+    _isLoading = false;
+    _error = null;
 
     if (_dataStore != null) {
       _apply(calculateOverview(_input()));

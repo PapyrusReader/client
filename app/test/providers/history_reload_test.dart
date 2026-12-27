@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/activity_repository.dart';
@@ -6,9 +8,11 @@ import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
 import 'package:papyrus/providers/dashboard_provider.dart';
 import 'package:papyrus/providers/goals_provider.dart';
+import 'package:papyrus/providers/statistics_provider.dart';
 
 class _History extends Fake implements ActivityRepository {
   bool fail = false;
+  Completer<List<ReadingActivity>>? pending;
 
   @override
   Future<Map<DateTime, int>> dailyMicroseconds(String timezone, DateTime now) async => {};
@@ -16,6 +20,7 @@ class _History extends Fake implements ActivityRepository {
   @override
   Future<List<ReadingActivity>> entries({GoalRange? range, String? bookId, Set<String>? ids}) async {
     if (fail) throw StateError('History unavailable');
+    if (pending != null) return pending!.future;
     final start = range!.start;
     return [
       ReadingActivity(
@@ -36,6 +41,37 @@ class _Store extends DataStore {
 }
 
 void main() {
+  testWidgets('a synchronous library switch invalidates pending overview results', (tester) async {
+    final now = DateTime(2026, 12, 24, 12);
+    final previous = _Store()..loadData();
+    final current = DataStore()..loadData();
+    final pending = Completer<List<ReadingActivity>>();
+    previous.history.pending = pending;
+    final statistics = StatisticsProvider(now: () => now)..attach(previous);
+    addTearDown(previous.dispose);
+    addTearDown(current.dispose);
+    addTearDown(statistics.dispose);
+    await tester.pump();
+    expect(statistics.isLoading, isTrue);
+
+    statistics.attach(current);
+    pending.complete([
+      ReadingActivity(
+        id: 'old-entry',
+        bookId: 'old-book',
+        bookTitle: 'Previous library',
+        startTime: now.subtract(const Duration(minutes: 5)),
+        endTime: now,
+        createdAt: now,
+      ),
+    ]);
+    await tester.pump();
+    expect(statistics.bookStats, isEmpty);
+    expect(statistics.totalReadingSeconds, 0);
+    expect(statistics.isLoading, isFalse);
+    expect(statistics.error, isNull);
+  });
+
   test('dashboard drops the previous period on failure and recovers on navigation', () async {
     final store = _Store()..loadData();
     final dashboard = DashboardProvider()..attach(store);
