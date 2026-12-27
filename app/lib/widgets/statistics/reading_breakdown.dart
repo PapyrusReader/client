@@ -175,7 +175,7 @@ class _Bar extends StatelessWidget {
             const SizedBox(height: Spacing.xs),
             AppLinearProgressIndicator(
               value: share.clamp(0, 1),
-              minHeight: 4,
+              minHeight: 5,
               color: colors.primary,
               backgroundColor: colors.surfaceContainerHighest,
             ),

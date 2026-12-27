@@ -288,7 +288,7 @@ class ReadingBarChart extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final availableWidth = constraints.maxWidth - MediaQuery.textScalerOf(context).scale(60);
-          final barWidth = (availableWidth / bars.length * 0.6).clamp(4.0, isDesktop ? 20.0 : 16.0);
+          final barWidth = (availableWidth / bars.length * 0.7).clamp(4.0, isDesktop ? 24.0 : 20.0);
           final labelStep = _bottomLabelStep(context, constraints.maxWidth, bars);
 
           return BarChart(
