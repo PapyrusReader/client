@@ -350,6 +350,10 @@ void main() {
 
   testWidgets('custom dates do not falsely select Week and cancelling preserves the range', (tester) async {
     await pumpStatistics(tester, size: const Size(1200, 900));
+    final week = find.byKey(const ValueKey('statistics-period-week'));
+    final weekSemantics = find.ancestor(of: week, matching: find.byType(Semantics)).first;
+    bool? weekSelected() => tester.widget<Semantics>(weekSemantics).properties.selected;
+
     final dateButton = find.widgetWithIcon(OutlinedButton, Icons.date_range_outlined);
     final material = tester.widget<Material>(find.descendant(of: dateButton, matching: find.byType(Material)));
     expect(material.shape, isA<StadiumBorder>());
@@ -357,36 +361,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Apply').last);
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<Semantics>(
-            find
-                .ancestor(of: find.byKey(const ValueKey('statistics-period-week')), matching: find.byType(Semantics))
-                .first,
-          )
-          .properties
-          .selected,
-      isFalse,
-    );
-    expect(find.text('This week'), findsNothing);
+    expect(weekSelected(), isFalse);
     await tester.tap(dateButton);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<Semantics>(
-            find
-                .ancestor(of: find.byKey(const ValueKey('statistics-period-week')), matching: find.byType(Semantics))
-                .first,
-          )
-          .properties
-          .selected,
-      isFalse,
-    );
+    expect(weekSelected(), isFalse);
     await tester.tap(find.text('Week'));
     await tester.pumpAndSettle();
-    expect(find.text('This week'), findsWidgets);
+    expect(weekSelected(), isTrue);
+    expect(find.text('This week'), findsNothing);
     expect(find.widgetWithText(OutlinedButton, 'Custom range'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

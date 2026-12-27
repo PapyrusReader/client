@@ -422,7 +422,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
     return StatSectionCard(
       title: 'Reading habits',
-      subtitle: _periodTitle,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -484,8 +483,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
       },
     ),
   );
-
-  String get _periodTitle => _provider.hasCustomRange ? 'Custom range' : _provider.periodLabel;
 
   String _periodLabel(StatsPeriod period) => switch (period) {
     StatsPeriod.week => 'Week',
