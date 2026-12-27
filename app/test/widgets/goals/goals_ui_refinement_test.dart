@@ -321,7 +321,7 @@ void main() {
     });
   }
 
-  for (final metric in ['Books finished', 'Pages read', 'Reading time', 'Reading days']) {
+  for (final metric in ['Books completed', 'Pages read', 'Reading time', 'Reading days']) {
     testWidgets('$metric starts with Daily selected', (tester) async {
       final store = DataStore()..loadData();
       final goals = provider(store);
@@ -367,7 +367,7 @@ void main() {
     expect(formRoute, isNot(same(chooserRoute)));
     expect(formRoute.transitionDuration, Duration.zero);
     expect(formRoute.reverseTransitionDuration, Duration.zero);
-    expect(find.widgetWithText(ListTile, 'Books finished'), findsNothing);
+    expect(find.widgetWithText(ListTile, 'Books completed'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -394,7 +394,7 @@ void main() {
     final store = DataStore()..loadData(books: [book, other]);
     final goals = provider(store);
     await showSheet(tester, (context) => AddGoalSheet.show(context, provider: goals, initialTimezone: 'UTC'));
-    await tester.tap(find.widgetWithText(ListTile, 'Books finished'));
+    await tester.tap(find.widgetWithText(ListTile, 'Books completed'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(DropdownButtonFormField<GoalScope>, 'Include'));
     await tester.pumpAndSettle();

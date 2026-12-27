@@ -1784,7 +1784,41 @@ void main() {
         expect(renderedGridBooks(tester).map((book) => book.title), unorderedEquals(['The Hobbit', 'Foundation']));
       });
 
-      testWidgets('filters to finished books', (tester) async {
+      testWidgets('single and bulk status changes can be filtered without losing progress', (tester) async {
+        const size = Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(buildPage(screenSize: size));
+        await tester.pumpAndSettle();
+        await tester.longPress(find.byWidgetPredicate((widget) => widget is BookCard && widget.book.id == 'book-1'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Paused'));
+        await tester.tap(find.text('Paused'));
+        await tester.pumpAndSettle();
+        expect(dataStore.getBook('book-1')!.readingStatus, LibraryReadingStatus.paused);
+
+        libraryProvider
+          ..enterSelectionMode('book-1')
+          ..toggleBookSelection('book-4');
+
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Change reading status'));
+        await tester.pumpAndSettle();
+        expect(find.text('Change reading status for 2 books'), findsOneWidget);
+        await tester.ensureVisible(find.text('Abandoned'));
+        await tester.tap(find.text('Abandoned'));
+        await tester.pumpAndSettle();
+        expect(dataStore.getBook('book-1')!.currentPosition, 0.5);
+        await tester.tap(find.text('Status'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Abandoned'));
+        await tester.tap(find.text('Apply'));
+        await tester.pumpAndSettle();
+        expect(renderedGridBooks(tester).map((book) => book.id), unorderedEquals(['book-1', 'book-4']));
+      });
+
+      testWidgets('filters to completed books', (tester) async {
         libraryProvider.setStatusFilters({LibraryReadingStatus.completed});
         await tester.pumpWidget(buildPage());
         await tester.pumpAndSettle();

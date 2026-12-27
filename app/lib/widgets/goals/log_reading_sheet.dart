@@ -206,7 +206,7 @@ class _LogReadingSheetState extends State<LogReadingSheet> {
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('I finished this book'),
+                title: const Text('I completed this book'),
                 value: _finished,
                 onChanged: _saving ? null : (value) => setState(() => _finished = value!),
               ),
@@ -354,7 +354,7 @@ class ReadingActivityTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final summary = [
       if (activity.kind == 'completion')
-        'Finished book'
+        'Completed book'
       else if (activity.kind == 'reversal')
         'Correction'
       else ...[
@@ -450,7 +450,7 @@ class _ActivityDetailsState extends State<_ActivityDetails> {
               details: [
                 const SizedBox(height: Spacing.sm),
                 if (activity.kind == 'completion')
-                  _detailLine(context, Icons.check_circle_outline, 'Finished book')
+                  _detailLine(context, Icons.check_circle_outline, 'Completed book')
                 else if (activity.kind == 'reversal')
                   _detailLine(context, Icons.undo, 'Entry undone')
                 else if (activity.seconds > 0 || activity.pages > 0 || activity.endTime.isAfter(activity.startTime))

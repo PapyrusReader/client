@@ -40,8 +40,8 @@ class BulkActionBar extends StatelessWidget {
         ),
         const SizedBox(width: Spacing.xs),
         IconButton(
-          icon: const Icon(Icons.auto_stories),
-          tooltip: 'Change status',
+          icon: const Icon(Icons.auto_stories_outlined),
+          tooltip: 'Change reading status',
           onPressed: enabled ? onChangeStatus : null,
         ),
         const SizedBox(width: Spacing.xs),

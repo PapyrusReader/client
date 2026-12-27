@@ -129,7 +129,7 @@ class ContinueReadingCard extends StatelessWidget {
       ),
       child: EmptyState.compact(
         icon: Icons.menu_book_outlined,
-        title: 'No book in progress',
+        title: 'Nothing to continue reading',
         subtitle: 'Start reading from your library',
         action: EmptyStateAction(label: 'Browse library', onPressed: () => context.go('/library')),
       ),

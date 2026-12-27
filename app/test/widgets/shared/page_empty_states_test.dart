@@ -79,7 +79,7 @@ void main() {
     'No annotations yet': EmptyAnnotationsState(isPhysical: true),
     'No bookmarks yet': EmptyBookmarksState(isPhysical: true),
     'No notes yet': EmptyNotesState(),
-    'No book in progress': ContinueReadingCard(),
+    'Nothing to continue reading': ContinueReadingCard(),
     'No reading goals set': ReadingGoalCard(goals: []),
     'No books added recently': RecentlyAddedSection(books: []),
     'No reading data for this period': ReadingActivityBarChart(activities: []),

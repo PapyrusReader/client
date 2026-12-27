@@ -193,33 +193,16 @@ class _BookContextBottomSheet extends StatelessWidget {
               style: Theme.of(context).textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
           ),
-          _BottomSheetItem(
-            icon: Icons.auto_stories,
-            label: 'Reading',
-            isSelected: book.readingStatus == LibraryReadingStatus.inProgress,
-            onTap: () {
-              Navigator.pop(context);
-              onStatusChange?.call(LibraryReadingStatus.inProgress);
-            },
-          ),
-          _BottomSheetItem(
-            icon: Icons.check_circle_outline,
-            label: 'Completed',
-            isSelected: book.readingStatus == LibraryReadingStatus.completed,
-            onTap: () {
-              Navigator.pop(context);
-              onStatusChange?.call(LibraryReadingStatus.completed);
-            },
-          ),
-          _BottomSheetItem(
-            icon: Icons.bookmark_outline,
-            label: 'Unread',
-            isSelected: book.readingStatus == LibraryReadingStatus.unread,
-            onTap: () {
-              Navigator.pop(context);
-              onStatusChange?.call(LibraryReadingStatus.unread);
-            },
-          ),
+          for (final status in LibraryReadingStatus.values)
+            _BottomSheetItem(
+              icon: status.icon,
+              label: status.label,
+              isSelected: book.readingStatus == status,
+              onTap: () {
+                Navigator.pop(context);
+                onStatusChange?.call(status);
+              },
+            ),
 
           const Divider(),
 

@@ -4,6 +4,7 @@ import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/goals/goal_progress.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
+import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/providers/goals_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
@@ -232,7 +233,8 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
         : totals.pages;
 
     final summary = [
-      if ((metric == null || metric == GoalType.books) && totals.finishedBooks > 0) 'Finished',
+      if ((metric == null || metric == GoalType.books) && totals.finishedBooks > 0)
+        LibraryReadingStatus.completed.label,
       if ((metric == null || metric == GoalType.minutes || metric == GoalType.days) && seconds > 0)
         seconds < 60 ? '$seconds sec' : formatDuration(seconds ~/ 60),
       if ((metric == null || metric == GoalType.pages) && pages > 0) _pageLabel(pages),
@@ -259,7 +261,7 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
             placeholder: ColoredBox(
               color: colors.primaryContainer,
               child: Icon(
-                totals.finishedBooks > 0 ? Icons.check : Icons.menu_book_outlined,
+                totals.finishedBooks > 0 ? LibraryReadingStatus.completed.icon : Icons.menu_book_outlined,
                 color: colors.onPrimaryContainer,
                 size: 20,
               ),

@@ -551,7 +551,7 @@ class _GoalMetricSheet extends StatelessWidget {
                     leading: Icon(goalIcon(type), color: colors.primary),
                     title: Text(type.label),
                     subtitle: Text(switch (type) {
-                      GoalType.books => 'Finish books from your library',
+                      GoalType.books => 'Complete books from your library',
                       GoalType.pages => 'Read a set number of pages',
                       GoalType.minutes => 'Make time for reading',
                       GoalType.days => 'Read regularly throughout the week',
