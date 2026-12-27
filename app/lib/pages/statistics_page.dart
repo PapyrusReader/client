@@ -15,6 +15,7 @@ import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/widgets/statistics/reading_charts.dart';
 import 'package:papyrus/widgets/statistics/stat_card.dart';
 import 'package:papyrus/widgets/statistics/statistics_activity_tab.dart';
+import 'package:papyrus/widgets/statistics/statistics_date_range_button.dart';
 import 'package:papyrus/widgets/statistics/book_statistics_list.dart';
 import 'package:papyrus/widgets/statistics/reading_breakdown.dart';
 import 'package:papyrus/widgets/statistics/reading_patterns_card.dart';
@@ -198,73 +199,23 @@ class _StatisticsPageState extends State<StatisticsPage> {
         children: [
           Expanded(child: presets),
           const SizedBox(width: Spacing.sm),
-          if (_provider.hasCustomRange)
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: constraints.maxWidth - kMinInteractiveDimension - Spacing.sm),
-              child: _selectedRange(context, compact: compact),
-            )
-          else if (compact)
-            IconButton.outlined(
-              onPressed: _pickDates,
-              tooltip: 'Custom range',
-              icon: const Icon(Icons.date_range_outlined),
-            )
-          else
-            GoalControls(
-              child: OutlinedButton.icon(
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth - kMinInteractiveDimension - Spacing.sm),
+            child: GoalControls(
+              child: StatisticsDateRangeButton(
+                compact: compact,
+                dates: _provider.hasCustomRange
+                    ? DateTimeRange(start: _provider.customStartDate!, end: _provider.customEndDate!)
+                    : null,
                 onPressed: _pickDates,
-                icon: const Icon(Icons.date_range_outlined),
-                label: const Text('Custom range'),
+                onClear: () => _provider.setPeriod(_periodBeforeCustom ?? StatsPeriod.week),
               ),
             ),
+          ),
         ],
       );
     },
   );
-
-  Widget _selectedRange(BuildContext context, {required bool compact}) {
-    final label = formatDateRangeLabel(_provider.customStartDate!, _provider.customEndDate!);
-    final theme = Theme.of(context);
-    final vertical = compact ? 0.0 : Spacing.buttonPaddingVertical;
-
-    return Stack(
-      children: [
-        Semantics(
-          selected: true,
-          child: GoalControls(
-            child: OutlinedButton.icon(
-              onPressed: _pickDates,
-              style: OutlinedButton.styleFrom(
-                minimumSize: compact ? const Size(0, kMinInteractiveDimension) : null,
-                textStyle: compact ? theme.textTheme.labelLarge : null,
-                padding: EdgeInsetsDirectional.fromSTEB(
-                  compact ? Spacing.md : Spacing.buttonPaddingHorizontal,
-                  vertical,
-                  kMinInteractiveDimension,
-                  vertical,
-                ),
-              ),
-              icon: const Icon(Icons.date_range_outlined),
-              label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ),
-        ),
-        PositionedDirectional(
-          top: 0,
-          bottom: 0,
-          end: 0,
-          width: kMinInteractiveDimension,
-          child: IconButton(
-            tooltip: 'Clear dates',
-            onPressed: () => _provider.setPeriod(_periodBeforeCustom ?? StatsPeriod.week),
-            icon: const Icon(Icons.close),
-            iconSize: IconSizes.small,
-            color: theme.colorScheme.primary,
-          ),
-        ),
-      ],
-    );
-  }
 
   Widget _overview(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;

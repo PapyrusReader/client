@@ -114,7 +114,7 @@ void _activityNavigation() {
       for (var index = 0; index < 3; index++) {
         expect(tester.getSize(dropdowns.at(index)).width, heatmapWidth);
       }
-      await tester.scrollUntilVisible(find.text('Filter dates'), 180, scrollable: activityScroll);
+      await tester.scrollUntilVisible(find.text('Custom range'), 180, scrollable: activityScroll);
       await tester.pumpAndSettle();
       final offset = tester.state<ScrollableState>(activityScroll).position.pixels;
       expect(offset, greaterThan(0));
@@ -167,15 +167,16 @@ void _bookStatistics() {
     final bookFilter = find.widgetWithText(DropdownButtonFormField<String>, 'A book');
     expect(bookFilter, findsOneWidget);
     expect(find.text('Today'), findsNothing);
-    expect(find.text('Clear dates'), findsOneWidget);
+    expect(find.text('Clear dates'), findsNothing);
+    expect(find.byTooltip('Clear dates'), findsOneWidget);
     expect(find.text('1h 30m'), findsOneWidget);
     await tester.tap(bookFilter);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Any').last);
     await tester.pumpAndSettle();
     expect(bookFilter, findsNothing);
-    expect(find.text('Clear dates'), findsOneWidget);
-    await tester.tap(find.text('Clear dates'));
+    expect(find.byTooltip('Clear dates'), findsOneWidget);
+    await tester.tap(find.byTooltip('Clear dates'));
     await tester.pumpAndSettle();
     expect(find.text('30m'), findsWidgets);
     expect(tester.takeException(), isNull);
@@ -215,9 +216,14 @@ Future<void> _heatmapSelection(WidgetTester tester) async {
   await tester.tap(cell(29));
   await tester.pumpAndSettle();
   expect([outline(28), outline(29), outline(30)], [.5, 2, .5]);
-  await tester.tap(find.text('Clear dates'));
+  final range = find.widgetWithText(OutlinedButton, 'Mar 29');
+  final clear = find.byTooltip('Clear dates');
+  expect(tester.getRect(range).contains(tester.getCenter(clear)), isTrue);
+  await tester.tap(clear);
   await tester.pumpAndSettle();
   expect(outline(29), .5);
+  expect(clear, findsNothing);
+  expect(find.widgetWithText(OutlinedButton, 'Custom range'), findsOneWidget);
 }
 
 void _periodControls() {

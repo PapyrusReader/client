@@ -12,8 +12,10 @@ import 'package:papyrus/widgets/goals/goal_history_filters.dart';
 import 'package:papyrus/widgets/goals/reading_activity_heatmap.dart';
 import 'package:papyrus/widgets/goals/reading_activity_timeline.dart';
 import 'package:papyrus/widgets/library/library_page_header.dart';
+import 'package:papyrus/widgets/shared/app_date_picker.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
+import 'package:papyrus/widgets/statistics/statistics_date_range_button.dart';
 import 'package:provider/provider.dart';
 
 class ActivitySelection {
@@ -273,6 +275,22 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     ];
   }
 
+  Future<void> _pickDates() async {
+    final dates = await showAppDateRangePicker(
+      context: context,
+      firstDate: DateTime(1900),
+      lastDate: DateTime.now(),
+      initialDateRange: _filterDates,
+    );
+
+    if (dates != null && mounted) {
+      setState(() {
+        _filterDates = dates;
+        _activityYear = dates.end.year;
+      });
+    }
+  }
+
   Widget _filters(BuildContext context, Map<String, ReadingGoal> definitions, ReadingGoal? selected) {
     final store = _provider.store;
     final shelves = {for (final shelf in store.shelves) shelf.id: shelf.name};
@@ -308,15 +326,14 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
         _membership('Shelf', shelves, _shelfId, (value) => setState(() => _shelfId = value)),
       if (topics.isNotEmpty || _topicId != null)
         _membership('Topic', topics, _topicId, (value) => setState(() => _topicId = value)),
-      GoalDateFilter(
-        dates: _filterDates,
-        onChanged: (dates) => setState(() {
-          _filterDates = dates;
-
-          if (dates != null) {
-            _activityYear = dates.end.year;
-          }
-        }),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        widthFactor: 1,
+        child: StatisticsDateRangeButton(
+          dates: _filterDates,
+          onPressed: _pickDates,
+          onClear: () => setState(() => _filterDates = null),
+        ),
       ),
     ];
 
