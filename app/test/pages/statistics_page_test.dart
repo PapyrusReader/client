@@ -5,6 +5,7 @@ import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/widgets/statistics/statistics_activity_tab.dart';
+import 'package:papyrus/widgets/statistics/activity_search_filter.dart';
 import 'package:papyrus/widgets/statistics/book_statistics_sheet.dart';
 import 'package:papyrus/pages/statistics_page.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
@@ -109,7 +110,9 @@ void _activityNavigation() {
       await tester.tap(find.text('Filters'));
       await tester.pumpAndSettle();
       final heatmapWidth = tester.getSize(find.byKey(const Key('reading-activity-heatmap'))).width;
-      final dropdowns = find.byType(DropdownButtonFormField<String>);
+      final dropdowns = find.byWidgetPredicate(
+        (widget) => widget is DropdownButtonFormField<String> || widget is ActivitySearchFilter,
+      );
       expect(dropdowns, findsNWidgets(3));
       for (var index = 0; index < 3; index++) {
         expect(tester.getSize(dropdowns.at(index)).width, heatmapWidth);
@@ -164,7 +167,7 @@ void _bookStatistics() {
     expect(find.descendant(of: sheet, matching: find.text('1h 30m')), findsOneWidget);
     await tester.tap(find.text('View activity'));
     await tester.pumpAndSettle();
-    final bookFilter = find.widgetWithText(DropdownButtonFormField<String>, 'A book');
+    final bookFilter = find.widgetWithText(ActivitySearchFilter, 'A book');
     expect(bookFilter, findsOneWidget);
     expect(find.text('Today'), findsNothing);
     expect(find.text('Clear dates'), findsNothing);

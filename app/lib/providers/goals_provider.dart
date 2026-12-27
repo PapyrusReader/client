@@ -80,6 +80,30 @@ class GoalsProvider extends ChangeNotifier {
     for (final goal in store.goalDefinitions) goal.id: goal,
   };
 
+  ReadingGoal? historyGoal(String? id) {
+    if (id == null) {
+      return null;
+    }
+
+    return store.getReadingGoal(id) ??
+        store.storedGoalPeriods.where((record) => record.goalId == id).lastOrNull?.definition;
+  }
+
+  Iterable<ReadingGoal> get activityGoals sync* {
+    yield* store.storedGoals;
+
+    // Deleted goals may have multiple closed periods. Use the same last definition as history.
+    final past = <String, ReadingGoal>{};
+
+    for (final record in store.storedGoalPeriods) {
+      if (store.getReadingGoal(record.goalId) == null) {
+        past[record.goalId] = record.definition;
+      }
+    }
+
+    yield* past.values;
+  }
+
   List<GoalProgress> get history => periodHistory().toList();
 
   Iterable<GoalProgress> periodHistory({

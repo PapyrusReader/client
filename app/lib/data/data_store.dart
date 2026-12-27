@@ -70,9 +70,11 @@ class DataStore extends ChangeNotifier {
   }
 
   List<ReadingActivity> get effectiveReadingActivities => effectiveActivities(readingActivities);
-  List<GoalPeriodRecord> get goalPeriods =>
-      _goalPeriods.values.where((record) => isAfterStatisticsReset(record.definition.endDate)).toList();
-  List<ReadingGoal> get goalDefinitions => _readingGoals.values.toList();
+  Iterable<GoalPeriodRecord> get storedGoalPeriods =>
+      _goalPeriods.values.where((record) => isAfterStatisticsReset(record.definition.endDate));
+  Iterable<ReadingGoal> get storedGoals => _readingGoals.values;
+  List<GoalPeriodRecord> get goalPeriods => storedGoalPeriods.toList();
+  List<ReadingGoal> get goalDefinitions => storedGoals.toList();
 
   // Junction table data
   final _bookShelfRelations = BookRelations<BookShelfRelation>(
@@ -189,7 +191,8 @@ class DataStore extends ChangeNotifier {
     return completer.future;
   }
 
-  List<Book> get books => _books.values.toList();
+  Iterable<Book> get storedBooks => _books.values;
+  List<Book> get books => storedBooks.toList();
 
   int get bookCount => _books.length;
   int get shelfCount => _shelves.length;

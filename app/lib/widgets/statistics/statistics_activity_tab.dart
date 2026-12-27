@@ -15,6 +15,7 @@ import 'package:papyrus/widgets/library/library_page_header.dart';
 import 'package:papyrus/widgets/shared/app_date_picker.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
+import 'package:papyrus/widgets/statistics/activity_search_filter.dart';
 import 'package:papyrus/widgets/statistics/statistics_date_range_button.dart';
 import 'package:provider/provider.dart';
 
@@ -132,8 +133,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
   }
 
   List<Widget> _activityContent(BuildContext context) {
-    final definitions = _provider.historyDefinitions;
-    final selected = definitions[_filterGoal];
+    final selected = _provider.historyGoal(_filterGoal);
     final timezone = selected?.timezone ?? GoalCalendar.systemTimezone;
     final now = _provider.now;
     final year = _activityYear ?? GoalCalendar.local(now, timezone).year;
@@ -221,7 +221,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
         }),
       ),
       const SizedBox(height: Spacing.lg),
-      _filters(context, definitions, selected),
+      _filters(context, selected),
       const SizedBox(height: Spacing.lg),
       if (_activityKind != 'corrected')
         Container(
@@ -291,7 +291,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     }
   }
 
-  Widget _filters(BuildContext context, Map<String, ReadingGoal> definitions, ReadingGoal? selected) {
+  Widget _filters(BuildContext context, ReadingGoal? selected) {
     final store = _provider.store;
     final shelves = {for (final shelf in store.shelves) shelf.id: shelf.name};
     final topics = {for (final tag in store.tags) tag.id: tag.name};
@@ -316,12 +316,24 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
           onChanged: (value) => setState(() => _activityKind = value!),
         ),
       ),
-      GoalScopeFilter(
-        definitions: definitions,
-        selected: selected,
+      ActivitySearchFilter(
+        width: 280,
+        label: 'Goal',
+        resetLabel: 'Whole library',
+        selectedId: selected?.id,
+        selectedLabel: selected?.displayTitle,
+        options: _goalOptions,
         onChanged: (id) => setState(() => _filterGoal = id),
       ),
-      _membership('Book', _bookOptions(store), _bookId, (value) => setState(() => _bookId = value)),
+      ActivitySearchFilter(
+        width: 180,
+        label: 'Book',
+        resetLabel: 'Any',
+        selectedId: _bookId,
+        selectedLabel: _bookLabel(store),
+        options: _bookOptions,
+        onChanged: (id) => setState(() => _bookId = id),
+      ),
       if (shelves.isNotEmpty || _shelfId != null)
         _membership('Shelf', shelves, _shelfId, (value) => setState(() => _shelfId = value)),
       if (topics.isNotEmpty || _topicId != null)
@@ -373,14 +385,50 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     );
   }
 
-  Map<String, String> _bookOptions(DataStore store) {
-    final books = store.books..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+  String? _bookLabel(DataStore store) {
     final id = _bookId;
-    return {
-      if (id != null && store.getBook(id) == null)
-        id: store.readingActivities.where((entry) => entry.bookId == id).firstOrNull?.bookTitle ?? 'Removed book',
-      for (final book in books) book.id: book.title,
-    };
+
+    if (id == null) {
+      return null;
+    }
+
+    return store.getBook(id)?.title ??
+        store.readingActivities.where((entry) => entry.bookId == id).firstOrNull?.bookTitle ??
+        'Removed book';
+  }
+
+  Iterable<ActivityFilterOption> _bookOptions(String query) sync* {
+    final store = _provider.store;
+    final selectedId = _bookId;
+
+    if (selectedId != null && store.getBook(selectedId) == null) {
+      final title = _bookLabel(store)!;
+
+      if (title.toLowerCase().contains(query)) {
+        yield (id: selectedId, title: title, detail: '');
+      }
+    }
+
+    for (final book in store.storedBooks) {
+      if (query.isEmpty ||
+          book.title.toLowerCase().contains(query) ||
+          book.allAuthors.toLowerCase().contains(query) ||
+          (book.isbn ?? '').toLowerCase().contains(query) ||
+          (book.isbn13 ?? '').toLowerCase().contains(query)) {
+        yield (id: book.id, title: book.title, detail: book.allAuthors);
+      }
+    }
+  }
+
+  Iterable<ActivityFilterOption> _goalOptions(String query) sync* {
+    for (final goal in _provider.activityGoals) {
+      final title = goal.displayTitle;
+      final detail = goal.description;
+
+      if (query.isEmpty || title.toLowerCase().contains(query) || detail.toLowerCase().contains(query)) {
+        yield (id: goal.id, title: title, detail: title == detail ? '' : detail);
+      }
+    }
   }
 
   Widget _membership(String label, Map<String, String> options, String? id, ValueChanged<String?> onChanged) {
