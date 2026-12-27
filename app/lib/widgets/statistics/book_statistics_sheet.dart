@@ -78,7 +78,7 @@ class _BookStatisticsSheetState extends State<BookStatisticsSheet> {
               ),
             ),
           if (totals.pages > 0 || totals.seconds > 0) ...[
-            const SizedBox(height: Spacing.md),
+            const SizedBox(height: Spacing.sm),
             Wrap(
               spacing: Spacing.sm,
               children: [
@@ -90,7 +90,7 @@ class _BookStatisticsSheetState extends State<BookStatisticsSheet> {
                   ),
               ],
             ),
-            const SizedBox(height: Spacing.sm),
+            const SizedBox(height: Spacing.md),
             if (_pages ? totals.pages > 0 : totals.seconds > 0)
               ReadingActivityBarChart(
                 activities: widget.statistics.bookChart(row, allTime: _allTime),
