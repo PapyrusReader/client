@@ -257,7 +257,7 @@ void main() {
       expect(find.text('Nov 2, 2026 – Nov 8, 2026'), findsOneWidget);
 
       for (final metric in ['Time', 'Pages']) {
-        await tester.tap(find.text(metric));
+        await tester.tap(find.text(metric).first);
         await tester.pumpAndSettle();
         final chart = tester.widget<ReadingActivityBarChart>(find.byType(ReadingActivityBarChart));
         expect(chart.activities.length, 7);
@@ -284,7 +284,7 @@ void main() {
     await pumpStatistics(tester, size: const Size(1200, 900));
     expect(find.text('30m'), findsWidgets);
     expect(find.byType(ReadingActivityBarChart), findsOneWidget);
-    await tester.tap(find.text('Pages'));
+    await tester.tap(find.text('Pages').first);
     await tester.pumpAndSettle();
     expect(
       tester.widget<ReadingActivityBarChart>(find.byType(ReadingActivityBarChart)).metric,
@@ -292,7 +292,7 @@ void main() {
     );
     await tester.tap(find.text('All time'));
     await tester.pumpAndSettle();
-    expect(find.byType(StatSectionCard), findsNWidgets(4));
+    expect(find.byType(StatSectionCard), findsNWidgets(5));
     expect(find.text('Books completed'), findsOneWidget);
     expect(find.text('1.5h'), findsOneWidget);
     final dateButton = find.widgetWithIcon(OutlinedButton, Icons.date_range_outlined);
@@ -348,11 +348,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('adjacent panels match height and activity controls share the header', (tester) async {
+  testWidgets('independent columns follow content and activity controls share the header', (tester) async {
     await pumpStatistics(tester, size: const Size(1200, 1000));
     final cards = find.byType(StatSectionCard);
-    expect(tester.getSize(cards.at(0)).height, tester.getSize(cards.at(1)).height);
-    expect(tester.getSize(cards.at(2)).height, tester.getSize(cards.at(3)).height);
+    expect(tester.getTopLeft(cards.at(1)).dy, tester.getBottomLeft(cards.at(0)).dy + Spacing.lg);
+    expect(tester.getTopLeft(cards.at(3)).dy, tester.getBottomLeft(cards.at(2)).dy + Spacing.lg);
+    expect(find.text('Books by status'), findsOneWidget);
+    expect(find.text('Reading by book'), findsOneWidget);
     final header = tester.getRect(find.text('Reading activity'));
     final controls = tester.getRect(find.byType(ChoiceChip).first);
     expect(controls.left, greaterThan(header.right));
@@ -426,9 +428,9 @@ void main() {
 
       if (scenario.size.width < Breakpoints.desktopSmall) {
         final cards = find.byType(StatSectionCard);
-        expect(cards, findsNWidgets(4));
+        expect(cards, findsNWidgets(5));
 
-        for (var index = 1; index < 4; index++) {
+        for (var index = 1; index < 5; index++) {
           final gap = tester.getTopLeft(cards.at(index)).dy - tester.getBottomLeft(cards.at(index - 1)).dy;
           expect(gap, closeTo(Spacing.lg, 0.01));
         }

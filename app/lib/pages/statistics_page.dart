@@ -13,7 +13,8 @@ import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/widgets/statistics/reading_charts.dart';
 import 'package:papyrus/widgets/statistics/stat_card.dart';
 import 'package:papyrus/widgets/statistics/statistics_activity_tab.dart';
-import 'package:papyrus/widgets/statistics/statistics_row.dart';
+import 'package:papyrus/widgets/statistics/book_statistics_list.dart';
+import 'package:papyrus/widgets/statistics/reading_breakdown.dart';
 import 'package:provider/provider.dart';
 
 class StatisticsPage extends StatefulWidget {
@@ -261,18 +262,27 @@ class _StatisticsPageState extends State<StatisticsPage> {
       final stacked = constraints.maxWidth < 800 || MediaQuery.textScalerOf(context).scale(16) > 24;
       final activity = _activity(context, wide);
       final sessions = _sessions(context);
-      final consistency = _consistency(context);
-      final genres = _genres(context);
+      final books = BookStatisticsList(books: _provider.bookStats);
+      final statuses = LibraryStatusCard(statistics: _provider);
+      final genres = ReadingBreakdown(books: _provider.bookStats);
 
-      return Column(
+      Widget column(List<Widget> children) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: stacked ? Spacing.lg : Spacing.xl,
-        children: stacked
-            ? [activity, sessions, consistency, genres]
-            : [
-                StatisticsRow(main: activity, aside: sessions),
-                StatisticsRow(main: consistency, aside: genres),
-              ],
+        spacing: Spacing.lg,
+        children: children,
+      );
+
+      if (stacked) {
+        return column([activity, sessions, books, statuses, genres]);
+      }
+
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(flex: 5, child: column([activity, books])),
+          const SizedBox(width: Spacing.lg),
+          Expanded(flex: 3, child: column([sessions, statuses, genres])),
+        ],
       );
     },
   );
@@ -344,9 +354,11 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
   Widget _sessions(BuildContext context) {
     final sessions = _provider.sessionStats;
+    final streak = _provider.streak;
+    String days(int count) => '$count ${count == 1 ? 'day' : 'days'}';
 
     return StatSectionCard(
-      title: 'Your reading rhythm',
+      title: 'Reading habits',
       subtitle: _periodTitle,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -358,21 +370,8 @@ class _StatisticsPageState extends State<StatisticsPage> {
             message: 'Reading time per elapsed calendar day in the selected period, including days without reading',
             child: _detail(context, 'Daily average', _provider.averageReadingLabel),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _consistency(BuildContext context) {
-    final streak = _provider.streak;
-    String days(int count) => '$count ${count == 1 ? 'day' : 'days'}';
-
-    return StatSectionCard(
-      title: 'Reading consistency',
-      subtitle: 'Lifetime streaks',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+          const SizedBox(height: Spacing.sm),
+          Text('Lifetime streaks', style: Theme.of(context).textTheme.labelMedium),
           _detail(context, 'Current streak', days(streak.currentStreak)),
           _detail(context, 'Best streak', days(streak.bestStreak)),
         ],
@@ -380,53 +379,8 @@ class _StatisticsPageState extends State<StatisticsPage> {
     );
   }
 
-  Widget _genres(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final genres = [..._provider.genreDistribution]..sort((left, right) => right.bookCount.compareTo(left.bookCount));
-
-    return StatSectionCard(
-      title: 'Reading by genre',
-      subtitle: switch (_provider.selectedPeriod) {
-        StatsPeriod.week => 'Books read this week',
-        StatsPeriod.month => 'Books read this month',
-        StatsPeriod.year => 'Books read this year',
-        StatsPeriod.allTime => 'All books read',
-        StatsPeriod.custom => 'Books read in this range',
-      },
-      child: genres.isEmpty
-          ? const EmptyState.compact(
-              icon: Icons.category_outlined,
-              title: 'No genre data in this range',
-            )
-          : Column(
-              children: [
-                for (final genre in genres)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: Spacing.sm),
-                    child: Semantics(
-                      label: '${genre.genre}, ${genre.bookCount} books, ${(genre.percentage * 100).round()} percent',
-                      child: ExcludeSemantics(
-                        child: Column(
-                          children: [
-                            _detail(context, genre.genre, '${(genre.percentage * 100).round()}%'),
-                            AppLinearProgressIndicator(
-                              value: genre.percentage.clamp(0, 1),
-                              minHeight: 4,
-                              color: colors.primary,
-                              backgroundColor: colors.surfaceContainerHighest,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-    );
-  }
-
   Widget _detail(BuildContext context, String label, String value) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
+    padding: const EdgeInsets.symmetric(vertical: Spacing.xs),
     child: LayoutBuilder(
       builder: (context, constraints) {
         final textTheme = Theme.of(context).textTheme;

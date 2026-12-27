@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/daily_activity.dart';
+import 'package:papyrus/providers/book_statistics.dart';
+import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/models/genre_stats.dart';
 import 'package:papyrus/models/reading_streak.dart';
 import 'package:papyrus/models/reading_activity.dart';
@@ -119,7 +121,7 @@ class StatisticsProvider extends ChangeNotifier {
   // Chart data
   List<StatisticsActivity> _readingTimeData = [];
   List<StatisticsActivity> _pagesReadData = [];
-  List<GenreStats> _genreDistribution = [];
+
   ReadingStreak _streak = ReadingStreak.empty;
 
   /// Attach to a DataStore instance.
@@ -230,16 +232,19 @@ class StatisticsProvider extends ChangeNotifier {
   /// Uses the same five-minute qualification as reading-day goals and streaks.
   int get daysRead => _periodTotals?.days ?? 0;
 
-  Set<String> get _readBookIds {
-    final range = _getDateRangeForPeriod();
-    return {
-      for (final activity in _periodTotals?.activities ?? <ReadingActivity>[])
-        if (activity.kind == 'reading') activity.bookId,
-      ..._completedBooks(range.start, range.end),
-    };
-  }
+  List<BookStatistics> _bookStats = [];
+  List<BookStatistics> get bookStats => _bookStats;
+  int get booksRead => _bookStats.length;
 
-  int get booksRead => _readBookIds.length;
+  Map<LibraryReadingStatus, int> get libraryStatuses {
+    final counts = {for (final status in LibraryReadingStatus.values) status: 0};
+
+    for (final book in _dataStore!.books) {
+      counts[book.readingStatus] = counts[book.readingStatus]! + 1;
+    }
+
+    return counts;
+  }
 
   int get periodDays {
     final range = _getDateRangeForPeriod();
@@ -295,7 +300,10 @@ class StatisticsProvider extends ChangeNotifier {
 
   List<StatisticsActivity> get readingTimeData => _readingTimeData;
   List<StatisticsActivity> get pagesReadData => _pagesReadData;
-  List<GenreStats> get genreDistribution => _genreDistribution;
+  List<GenreStats> get genreDistribution => [
+    for (final group in groupBooks(bookStats, (row) => row.genre))
+      GenreStats(genre: group.label, bookCount: group.books.length, percentage: group.books.length / booksRead),
+  ];
   ReadingStreak get streak => _streak;
 
   /// Total reading time formatted (e.g., "3.5h").
@@ -474,19 +482,9 @@ class StatisticsProvider extends ChangeNotifier {
   void _updateDataForPeriod() {
     final range = _getDateRangeForPeriod();
     _periodTotals = _dataStore?.activityTotals(range.start, range.end);
-    final readBookIds = _readBookIds;
-    final genres = <String, int>{};
-
-    for (final bookId in readBookIds) {
-      final genre = _dataStore?.getBook(bookId)?.genre ?? 'Unspecified';
-      genres.update(genre, (count) => count + 1, ifAbsent: () => 1);
-    }
-
-    final count = genres.values.fold<int>(0, (total, value) => total + value);
-
-    _genreDistribution = genres.entries
-        .map((entry) => GenreStats(genre: entry.key, bookCount: entry.value, percentage: entry.value / count))
-        .toList();
+    _bookStats = _periodTotals == null
+        ? []
+        : readingByBook(_dataStore!, _periodTotals!, _completedBooks(range.start, range.end));
 
     final now = _now();
     final qualified = _dataStore?.activityTotals(DateTime.utc(1900), now.toUtc()).qualifiedDays.toList() ?? [];
