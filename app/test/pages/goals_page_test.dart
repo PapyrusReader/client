@@ -137,7 +137,7 @@ void main() {
       expect(find.byType(AppBar), findsNothing);
       await tester.tap(size.width < Breakpoints.desktopSmall ? find.byTooltip('New goal') : find.text('New goal'));
       await tester.pumpAndSettle();
-      expect(find.text('Books finished'), findsOneWidget);
+      expect(find.text('Books completed'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -171,7 +171,7 @@ void main() {
     expect(find.text('Goals').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('New goal'));
     await tester.pumpAndSettle();
-    expect(find.text('Books finished'), findsOneWidget);
+    expect(find.text('Books completed'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -204,7 +204,7 @@ void main() {
     expect(find.byType(FloatingActionButton), findsOneWidget);
     await tester.tap(fab);
     await tester.pumpAndSettle();
-    expect(find.text('Books finished'), findsOneWidget);
+    expect(find.text('Books completed'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     await tester.tap(log);

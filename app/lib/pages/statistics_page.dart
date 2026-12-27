@@ -224,7 +224,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
             for (final metric in [
               (_provider.totalReadingLabel, 'Reading time'),
               ('${_provider.pagesRead}', 'Pages read'),
-              ('${_provider.totalBooks}', 'Books finished'),
+              ('${_provider.totalBooks}', 'Books completed'),
               ('${_provider.daysRead}', 'Days read'),
             ])
               SizedBox(

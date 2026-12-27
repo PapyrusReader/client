@@ -1,6 +1,5 @@
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/book.dart';
-import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/utils/book_language.dart';
 
 class LibraryFilterOption<T> {
@@ -20,7 +19,6 @@ class LibraryFilterOptions {
   final List<LibraryFilterOption<String>>? shelves;
   final List<LibraryFilterOption<String>> publishers;
   final List<LibraryFilterOption<String>> series;
-  final List<LibraryFilterOption<LibraryReadingStatus>> readingStatuses;
   final List<int> ratings;
   final bool hasUnrated;
 
@@ -32,7 +30,6 @@ class LibraryFilterOptions {
     required this.shelves,
     required this.publishers,
     required this.series,
-    required this.readingStatuses,
     required this.ratings,
     required this.hasUnrated,
   });
@@ -48,7 +45,6 @@ class LibraryFilterOptions {
     final sourceBookIds = <String>{};
     final topicIds = <String>{};
     final shelfIds = <String>{};
-    final readingStatuses = <LibraryReadingStatus>{};
     final ratings = <int>{};
     var hasUnrated = false;
 
@@ -69,7 +65,6 @@ class LibraryFilterOptions {
       _addNormalized(formats, book.formatLabel);
       _addNormalized(publishers, book.publisher);
       _addNormalized(series, book.seriesName);
-      readingStatuses.add(book.readingStatus);
       final rating = book.rating;
 
       if (rating == null) {
@@ -113,10 +108,6 @@ class LibraryFilterOptions {
           : null,
       publishers: _stringOptions(publishers),
       series: _stringOptions(series),
-      readingStatuses: [
-        for (final status in LibraryReadingStatus.values)
-          if (!isScoped || readingStatuses.contains(status)) LibraryFilterOption(value: status, label: status.label),
-      ],
       ratings: isScoped ? (ratings.toList()..sort()) : const [1, 2, 3, 4, 5],
       hasUnrated: isScoped ? hasUnrated : true,
     );

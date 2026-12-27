@@ -131,7 +131,7 @@ class _GoalDetailsSheetState extends State<GoalDetailsSheet> {
                     iconSize: IconSizes.medium,
                     padding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.lg),
                     title: switch (progress.goal.type) {
-                      GoalType.books => 'No books finished yet',
+                      GoalType.books => 'No books completed yet',
                       GoalType.pages => 'No pages counted yet',
                       GoalType.minutes => 'No reading time yet',
                       GoalType.days => 'No qualifying reading days yet',

@@ -54,7 +54,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(book.author), findsOneWidget);
       expect(find.byType(CoverImagePreview), findsOneWidget);
-      expect(find.text('Finished book'), findsOneWidget);
+      expect(find.text('Completed book'), findsOneWidget);
       expect(find.text('Note'), findsOneWidget);
       expect(find.text(entry.note!), findsOneWidget);
       expect(find.text('Cancel'), findsNothing);

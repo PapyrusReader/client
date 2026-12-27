@@ -105,7 +105,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     bool matchesKind(ReadingActivity activity) => switch (_activityKind) {
       'reader' => activity.source == 'reader',
       'manual' => activity.source != 'reader',
-      'finished' => activity.kind == 'completion',
+      'completed' => activity.kind == 'completion',
       _ => true,
     };
 
@@ -175,7 +175,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
               _activityTotal(
                 context,
                 '${totals.finishedBooks}',
-                totals.finishedBooks == 1 ? 'book finished' : 'books finished',
+                totals.finishedBooks == 1 ? 'book completed' : 'books completed',
               ),
               _activityTotal(
                 context,
@@ -225,7 +225,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
               'all': 'All activity',
               'reader': 'Reader',
               'manual': 'Manual',
-              'finished': 'Finished books',
+              'completed': 'Completed books',
               'corrected': 'Corrected entries',
             }.entries)
               DropdownMenuItem(value: value.key, child: Text(value.value)),

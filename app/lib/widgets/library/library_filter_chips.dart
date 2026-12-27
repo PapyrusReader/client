@@ -62,17 +62,6 @@ class LibraryFilterChips extends StatelessWidget {
     final dataStore = context.watch<DataStore>();
     final filterOptions = this.filterOptions ?? LibraryFilterOptions.fromDataStore(dataStore);
 
-    final statusOptions = [
-      for (final option in filterOptions.readingStatuses)
-        CollectionChoice<LibraryReadingStatus>(value: option.value, label: option.label, icon: option.value.icon),
-    ];
-
-    final effectiveStatusOptions = _withSelectedSelectionOptions(
-      statusOptions,
-      provider.selectedStatuses,
-      (status) => status.label,
-    );
-
     final authorOptions = _withIcon(
       _withSelectedFilterOptions(
         filterOptions.authors,
@@ -121,8 +110,13 @@ class LibraryFilterChips extends StatelessWidget {
           category: 'Status',
           title: 'Reading status',
           semanticLabel: 'Reading status',
-          icon: Icons.auto_stories_outlined,
-          options: effectiveStatusOptions,
+          icon: provider.selectedStatuses.length == 1
+              ? provider.selectedStatuses.single.icon
+              : Icons.auto_stories_outlined,
+          options: [
+            for (final status in LibraryReadingStatus.values)
+              CollectionChoice(value: status, label: status.label, icon: status.icon),
+          ],
           selectedValues: provider.selectedStatuses,
           onSelected: (values) {
             provider.setStatusFilters(values);
@@ -289,19 +283,6 @@ class LibraryFilterChips extends StatelessWidget {
 
   static List<CollectionChoice<String>> _withIcon(List<LibraryFilterOption<String>> options, IconData icon) {
     return [for (final option in options) CollectionChoice(value: option.value, label: option.label, icon: icon)];
-  }
-
-  static List<CollectionChoice<T>> _withSelectedSelectionOptions<T>(
-    List<CollectionChoice<T>> options,
-    Set<T> selectedValues,
-    String Function(T value) labelForValue,
-  ) {
-    return [
-      ...options,
-      for (final value in selectedValues)
-        if (!options.any((option) => option.value == value))
-          CollectionChoice(value: value, label: labelForValue(value)),
-    ];
   }
 
   static List<LibraryFilterOption<String>> _withSelectedFilterOptions(

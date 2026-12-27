@@ -177,7 +177,7 @@ void main() {
     await openPage(1);
     expect(tester.takeException(), isNull);
     final scrollable = find.descendant(of: scrollKey, matching: find.byType(Scrollable)).first;
-    final finished = find.text('books finished');
+    final finished = find.text('books completed');
     await tester.scrollUntilVisible(finished, 120, scrollable: scrollable);
     final totals = find.ancestor(of: finished, matching: find.byType(Wrap)).first;
     final filters = find.ancestor(of: find.text('Filters'), matching: find.byType(Wrap)).first;
@@ -293,7 +293,7 @@ void main() {
     await tester.tap(find.text('All time'));
     await tester.pumpAndSettle();
     expect(find.byType(StatSectionCard), findsNWidgets(4));
-    expect(find.text('Books finished'), findsOneWidget);
+    expect(find.text('Books completed'), findsOneWidget);
     expect(find.text('1.5h'), findsOneWidget);
     final dateButton = find.widgetWithIcon(OutlinedButton, Icons.date_range_outlined);
     expect(tester.getTopLeft(find.text('1.5h')).dy, tester.getBottomLeft(dateButton).dy + Spacing.lg);

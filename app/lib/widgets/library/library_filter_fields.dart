@@ -52,6 +52,7 @@ class LibraryControlGroup extends StatelessWidget {
 Widget _selectionChip(
   BuildContext context, {
   required String label,
+  IconData? icon,
   required bool isSelected,
   required VoidCallback onSelected,
 }) {
@@ -64,6 +65,7 @@ Widget _selectionChip(
     builder: (focusNode) => FilterChip(
       focusNode: focusNode,
       chipAnimationStyle: appChipAnimationStyle(context),
+      avatar: icon == null || isSelected ? null : Icon(icon, size: IconSizes.small),
       label: Text(label),
       selected: isSelected,
       showCheckmark: true,
@@ -89,6 +91,7 @@ class LibrarySmallFacet<T> extends StatelessWidget {
   final String label;
   final bool showSummary;
   final List<LibraryFilterOption<T>> options;
+  final IconData Function(T)? iconFor;
   final Set<T> selectedValues;
   final ValueChanged<Set<T>> onChanged;
 
@@ -96,6 +99,7 @@ class LibrarySmallFacet<T> extends StatelessWidget {
     super.key,
     required this.label,
     this.showSummary = true,
+    this.iconFor,
     required this.options,
     required this.selectedValues,
     required this.onChanged,
@@ -118,6 +122,7 @@ class LibrarySmallFacet<T> extends StatelessWidget {
                 return _selectionChip(
                   context,
                   label: option.label,
+                  icon: iconFor?.call(option.value),
                   isSelected: isSelected,
                   onSelected: () {
                     final values = Set<T>.of(selectedValues);
