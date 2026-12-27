@@ -206,6 +206,16 @@ class _StatisticsPageState extends State<StatisticsPage> {
             : GoalControls(
                 child: OutlinedButton.icon(
                   onPressed: _pickDates,
+                  style: selected
+                      ? OutlinedButton.styleFrom(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                            Spacing.buttonPaddingHorizontal,
+                            Spacing.buttonPaddingVertical,
+                            kMinInteractiveDimension,
+                            Spacing.buttonPaddingVertical,
+                          ),
+                        )
+                      : null,
                   icon: const Icon(Icons.date_range_outlined),
                   label: Text(
                     selected
@@ -223,15 +233,17 @@ class _StatisticsPageState extends State<StatisticsPage> {
           overflowSpacing: Spacing.sm,
           children: [
             presets,
-            Wrap(
-              spacing: Spacing.sm,
-              runSpacing: Spacing.sm,
-              crossAxisAlignment: WrapCrossAlignment.center,
+            Stack(
+              alignment: AlignmentDirectional.centerEnd,
               children: [
                 picker,
-                TextButton(
+                IconButton(
+                  tooltip: 'Clear dates',
                   onPressed: () => _provider.setPeriod(_periodBeforeCustom ?? StatsPeriod.week),
-                  child: const Text('Clear dates'),
+                  icon: const Icon(Icons.close),
+                  iconSize: IconSizes.small,
+                  color: Theme.of(context).colorScheme.primary,
+                  style: IconButton.styleFrom(fixedSize: const Size.square(kMinInteractiveDimension)),
                 ),
               ],
             ),

@@ -522,12 +522,17 @@ void main() {
       await tester.tap(find.text('Apply').last);
       await tester.pumpAndSettle();
 
-      expect(find.widgetWithText(OutlinedButton, label).hitTestable(), findsOneWidget);
+      final range = find.widgetWithText(OutlinedButton, label);
+      expect(range.hitTestable(), findsOneWidget);
       expect(find.byKey(const ValueKey('statistics-period-week')).hitTestable(), findsOneWidget);
       expect(find.textContaining('·'), findsNothing);
-      await tester.tap(find.text('Clear dates'));
+      final clear = find.byTooltip('Clear dates');
+      expect(tester.getRect(range).contains(tester.getCenter(clear)), isTrue);
+      expect(tester.getRect(clear).left, greaterThanOrEqualTo(tester.getRect(find.text(label)).right));
+      await tester.tap(clear);
       await tester.pumpAndSettle();
-      expect(find.text('Clear dates'), findsNothing);
+      expect(clear, findsNothing);
+      expect(find.byType(DateRangePickerDialog), findsNothing);
       expect(tester.getRect(custom), customRect);
       final month = find.byKey(const ValueKey('statistics-period-month'));
       final selected = find.ancestor(of: month, matching: find.byType(Semantics)).first;
