@@ -125,6 +125,7 @@ class StatisticsProvider extends ChangeNotifier {
   final _bookGroups = <ReadingCategory, ReadingDistribution>{};
 
   void _clearResults() {
+    _cacheDay = null;
     _periodTotals = null;
     _bookStats = [];
     _readingTimeData = [];
@@ -415,6 +416,7 @@ class StatisticsProvider extends ChangeNotifier {
       if (revision != _revision) return;
 
       debugPrint('Loading statistics failed: $error\n$stack');
+      _clearResults();
       _error = 'Unable to load statistics.';
     }
 

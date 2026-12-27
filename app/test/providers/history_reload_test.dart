@@ -41,6 +41,45 @@ class _Store extends DataStore {
 }
 
 void main() {
+  testWidgets('a failed month load clears the week before retrying', (tester) async {
+    final now = DateTime(2026, 12, 24, 12);
+    final store = _Store()..loadData();
+    final entry = ReadingActivity(
+      id: 'entry',
+      bookId: 'book',
+      bookTitle: 'A book',
+      startTime: now.subtract(const Duration(minutes: 5)),
+      endTime: now,
+      createdAt: now,
+    );
+
+    store.history.pending = Completer<List<ReadingActivity>>()..complete([entry]);
+    final statistics = StatisticsProvider(now: () => now)..attach(store);
+    addTearDown(store.dispose);
+    addTearDown(statistics.dispose);
+    await tester.pump();
+    expect(statistics.totalReadingSeconds, 300);
+
+    store.history.fail = true;
+    statistics.setPeriod(StatsPeriod.month);
+    await tester.pump();
+    expect(statistics.error, 'Unable to load statistics.');
+    expect(statistics.isLoading, isFalse);
+    expect(statistics.hasResults, isFalse);
+    expect(statistics.bookStats, isEmpty);
+    expect(statistics.readingTimeData, isEmpty);
+    expect(statistics.previous, isNull);
+
+    store.history.fail = false;
+    final retry = statistics.refresh();
+    expect(statistics.hasResults, isFalse);
+    await tester.pump();
+    await retry;
+    expect(statistics.error, isNull);
+    expect(statistics.selectedPeriod, StatsPeriod.month);
+    expect(statistics.totalReadingSeconds, 300);
+  });
+
   testWidgets('a synchronous library switch invalidates pending overview results', (tester) async {
     final now = DateTime(2026, 12, 24, 12);
     final previous = _Store()..loadData();
