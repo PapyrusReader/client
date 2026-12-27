@@ -220,10 +220,71 @@ Future<void> _heatmapSelection(WidgetTester tester) async {
   expect(outline(29), .5);
 }
 
+void _periodControls() {
+  for (final size in [const Size(390, 844), const Size(1200, 900)]) {
+    testWidgets('presets keep their geometry and the picker shows the selected dates at ${size.width}', (tester) async {
+      await pumpStatistics(
+        tester,
+        size: size,
+        theme: size.width < 600 ? AppTheme.light : AppTheme.dark.copyWith(visualDensity: VisualDensity.compact),
+      );
+      final keys = ['week', 'month', 'year', 'allTime'];
+      Rect buttonRect(String key) => tester.getRect(find.byKey(ValueKey('statistics-period-$key')));
+      final original = {for (final key in keys) key: buttonRect(key)};
+      final custom = size.width < 600
+          ? find.widgetWithIcon(IconButton, Icons.date_range_outlined)
+          : find.widgetWithIcon(OutlinedButton, Icons.date_range_outlined);
+      final customRect = tester.getRect(custom);
+      expect(customRect.right, closeTo(size.width - (size.width < 600 ? 16 : 24), 1));
+
+      for (final period in ['week', 'month']) {
+        await tester.tap(find.byKey(ValueKey('statistics-period-$period')));
+        await tester.pumpAndSettle();
+
+        for (final key in keys) {
+          expect(buttonRect(key), original[key]);
+        }
+
+        expect(tester.getRect(custom), customRect);
+      }
+
+      final metricsTop = tester.getTopLeft(find.text('Reading time')).dy;
+      await tester.tap(custom);
+      await tester.pumpAndSettle();
+      final dates = tester.widget<DateRangePickerDialog>(find.byType(DateRangePickerDialog)).initialDateRange!;
+      final format = DateFormat.MMMd();
+      final label = '${format.format(dates.start)} – ${format.format(dates.end)}';
+      await tester.tap(find.text('Apply').last);
+      await tester.pumpAndSettle();
+
+      final range = find.widgetWithText(OutlinedButton, label);
+      expect(range.hitTestable(), findsOneWidget);
+      expect(tester.getRect(range).height, customRect.height);
+      expect(tester.getTopLeft(find.text('Reading time')).dy, metricsTop);
+      expect(find.byKey(const ValueKey('statistics-period-week')).hitTestable(), findsOneWidget);
+      expect(find.textContaining('·'), findsNothing);
+      final clear = find.byTooltip('Clear dates');
+      expect(tester.getRect(range).contains(tester.getCenter(clear)), isTrue);
+      expect(tester.getRect(clear).left, greaterThanOrEqualTo(tester.getRect(find.text(label)).right));
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(clear, findsNothing);
+      expect(find.byType(DateRangePickerDialog), findsNothing);
+      expect(tester.getRect(custom), customRect);
+      expect(tester.getTopLeft(find.text('Reading time')).dy, metricsTop);
+      final month = find.byKey(const ValueKey('statistics-period-month'));
+      final selected = find.ancestor(of: month, matching: find.byType(Semantics)).first;
+      expect(tester.widget<Semantics>(selected).properties.selected, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+  }
+}
+
 void main() {
   testWidgets('heatmap outlines the inclusive date range, a single day and then clears', _heatmapSelection);
   group('Activity navigation', _activityNavigation);
   group('Reading by book', _bookStatistics);
+  group('Period controls', _periodControls);
 
   testWidgets('activity restores scroll and expansion independently', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -490,56 +551,6 @@ void main() {
     expect(find.text('Select date range'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-
-  for (final size in [const Size(390, 844), const Size(1200, 900)]) {
-    testWidgets('presets keep their geometry and the picker shows the selected dates at ${size.width}', (tester) async {
-      await pumpStatistics(tester, size: size);
-      final keys = ['week', 'month', 'year', 'allTime'];
-      Rect buttonRect(String key) => tester.getRect(find.byKey(ValueKey('statistics-period-$key')));
-      final original = {for (final key in keys) key: buttonRect(key)};
-      final custom = size.width < 600
-          ? find.widgetWithIcon(IconButton, Icons.date_range_outlined)
-          : find.widgetWithIcon(OutlinedButton, Icons.date_range_outlined);
-      final customRect = tester.getRect(custom);
-      expect(customRect.right, closeTo(size.width - (size.width < 600 ? 16 : 24), 1));
-
-      for (final period in ['week', 'month']) {
-        await tester.tap(find.byKey(ValueKey('statistics-period-$period')));
-        await tester.pumpAndSettle();
-
-        for (final key in keys) {
-          expect(buttonRect(key), original[key]);
-        }
-
-        expect(tester.getRect(custom), customRect);
-      }
-
-      await tester.tap(custom);
-      await tester.pumpAndSettle();
-      final dates = tester.widget<DateRangePickerDialog>(find.byType(DateRangePickerDialog)).initialDateRange!;
-      final format = DateFormat.MMMd();
-      final label = '${format.format(dates.start)} – ${format.format(dates.end)}';
-      await tester.tap(find.text('Apply').last);
-      await tester.pumpAndSettle();
-
-      final range = find.widgetWithText(OutlinedButton, label);
-      expect(range.hitTestable(), findsOneWidget);
-      expect(find.byKey(const ValueKey('statistics-period-week')).hitTestable(), findsOneWidget);
-      expect(find.textContaining('·'), findsNothing);
-      final clear = find.byTooltip('Clear dates');
-      expect(tester.getRect(range).contains(tester.getCenter(clear)), isTrue);
-      expect(tester.getRect(clear).left, greaterThanOrEqualTo(tester.getRect(find.text(label)).right));
-      await tester.tap(clear);
-      await tester.pumpAndSettle();
-      expect(clear, findsNothing);
-      expect(find.byType(DateRangePickerDialog), findsNothing);
-      expect(tester.getRect(custom), customRect);
-      final month = find.byKey(const ValueKey('statistics-period-month'));
-      final selected = find.ancestor(of: month, matching: find.byType(Semantics)).first;
-      expect(tester.widget<Semantics>(selected).properties.selected, isTrue);
-      expect(tester.takeException(), isNull);
-    });
-  }
 
   for (final scenario in [
     (name: 'small phone', size: const Size(320, 740), scale: 1.0, theme: AppTheme.light),

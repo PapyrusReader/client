@@ -194,72 +194,77 @@ class _StatisticsPageState extends State<StatisticsPage> {
       );
 
       final presets = SingleChildScrollView(scrollDirection: Axis.horizontal, child: controls);
-      final selected = _provider.hasCustomRange;
-      final picker = Semantics(
-        selected: selected,
-        child: compact && !selected
-            ? IconButton.outlined(
-                onPressed: _pickDates,
-                tooltip: 'Custom range',
-                icon: const Icon(Icons.date_range_outlined),
-              )
-            : GoalControls(
-                child: OutlinedButton.icon(
-                  onPressed: _pickDates,
-                  style: selected
-                      ? OutlinedButton.styleFrom(
-                          padding: const EdgeInsetsDirectional.fromSTEB(
-                            Spacing.buttonPaddingHorizontal,
-                            Spacing.buttonPaddingVertical,
-                            kMinInteractiveDimension,
-                            Spacing.buttonPaddingVertical,
-                          ),
-                        )
-                      : null,
-                  icon: const Icon(Icons.date_range_outlined),
-                  label: Text(
-                    selected
-                        ? formatDateRangeLabel(_provider.customStartDate!, _provider.customEndDate!)
-                        : 'Custom range',
-                  ),
-                ),
-              ),
-      );
-
-      if (selected) {
-        return OverflowBar(
-          alignment: MainAxisAlignment.spaceBetween,
-          spacing: Spacing.sm,
-          overflowSpacing: Spacing.sm,
-          children: [
-            presets,
-            Stack(
-              alignment: AlignmentDirectional.centerEnd,
-              children: [
-                picker,
-                IconButton(
-                  tooltip: 'Clear dates',
-                  onPressed: () => _provider.setPeriod(_periodBeforeCustom ?? StatsPeriod.week),
-                  icon: const Icon(Icons.close),
-                  iconSize: IconSizes.small,
-                  color: Theme.of(context).colorScheme.primary,
-                  style: IconButton.styleFrom(fixedSize: const Size.square(kMinInteractiveDimension)),
-                ),
-              ],
-            ),
-          ],
-        );
-      }
-
       return Row(
         children: [
           Expanded(child: presets),
           const SizedBox(width: Spacing.sm),
-          picker,
+          if (_provider.hasCustomRange)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth - kMinInteractiveDimension - Spacing.sm),
+              child: _selectedRange(context, compact: compact),
+            )
+          else if (compact)
+            IconButton.outlined(
+              onPressed: _pickDates,
+              tooltip: 'Custom range',
+              icon: const Icon(Icons.date_range_outlined),
+            )
+          else
+            GoalControls(
+              child: OutlinedButton.icon(
+                onPressed: _pickDates,
+                icon: const Icon(Icons.date_range_outlined),
+                label: const Text('Custom range'),
+              ),
+            ),
         ],
       );
     },
   );
+
+  Widget _selectedRange(BuildContext context, {required bool compact}) {
+    final label = formatDateRangeLabel(_provider.customStartDate!, _provider.customEndDate!);
+    final theme = Theme.of(context);
+    final vertical = compact ? 0.0 : Spacing.buttonPaddingVertical;
+
+    return Stack(
+      children: [
+        Semantics(
+          selected: true,
+          child: GoalControls(
+            child: OutlinedButton.icon(
+              onPressed: _pickDates,
+              style: OutlinedButton.styleFrom(
+                minimumSize: compact ? const Size(0, kMinInteractiveDimension) : null,
+                textStyle: compact ? theme.textTheme.labelLarge : null,
+                padding: EdgeInsetsDirectional.fromSTEB(
+                  compact ? Spacing.md : Spacing.buttonPaddingHorizontal,
+                  vertical,
+                  kMinInteractiveDimension,
+                  vertical,
+                ),
+              ),
+              icon: const Icon(Icons.date_range_outlined),
+              label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        ),
+        PositionedDirectional(
+          top: 0,
+          bottom: 0,
+          end: 0,
+          width: kMinInteractiveDimension,
+          child: IconButton(
+            tooltip: 'Clear dates',
+            onPressed: () => _provider.setPeriod(_periodBeforeCustom ?? StatsPeriod.week),
+            icon: const Icon(Icons.close),
+            iconSize: IconSizes.small,
+            color: theme.colorScheme.primary,
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _overview(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
