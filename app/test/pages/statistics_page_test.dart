@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/widgets/statistics/statistics_activity_tab.dart';
 import 'package:papyrus/widgets/statistics/book_statistics_sheet.dart';
@@ -175,7 +176,46 @@ void _bookStatistics() {
   });
 }
 
+Future<void> _heatmapSelection(WidgetTester tester) async {
+  final zone = GoalCalendar.systemTimezone;
+  GoalCalendar.systemTimezone = 'Europe/Berlin';
+  addTearDown(() => GoalCalendar.systemTimezone = zone);
+  final store = DataStore()..loadData();
+  addTearDown(store.dispose);
+  final dates = DateTimeRange(start: DateTime(2026, 3, 28), end: DateTime(2026, 3, 30));
+
+  await tester.pumpWidget(
+    ChangeNotifierProvider.value(
+      value: store,
+      child: MaterialApp(
+        home: Scaffold(
+          body: StatisticsActivityTab(
+            now: () => DateTime.utc(2026, 12, 1),
+            selection: ActivitySelection(dates, null),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+
+  Finder cell(int day) => find.byTooltip('Mar $day, 2026: No reading');
+  double outline(int day) {
+    final tile = tester.widget<Material>(find.descendant(of: cell(day), matching: find.byType(Material)));
+    return (tile.shape! as RoundedRectangleBorder).side.width;
+  }
+
+  expect([for (var day = 27; day <= 31; day++) outline(day)], [.5, 2, 2, 2, .5]);
+  await tester.tap(cell(29));
+  await tester.pumpAndSettle();
+  expect([outline(28), outline(29), outline(30)], [.5, 2, .5]);
+  await tester.tap(find.text('Clear dates'));
+  await tester.pumpAndSettle();
+  expect(outline(29), .5);
+}
+
 void main() {
+  testWidgets('heatmap outlines the inclusive date range, a single day and then clears', _heatmapSelection);
   group('Activity navigation', _activityNavigation);
   group('Reading by book', _bookStatistics);
 

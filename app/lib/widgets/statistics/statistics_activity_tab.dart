@@ -139,9 +139,10 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
 
     // Overview uses local calendar dates even if the device time zone lookup was unavailable.
     final dates = _filterDates;
+    final selectedRange = goalDateRange(dates, timezone);
     final range = selected == null && dates != null
         ? GoalRange(DateUtils.dateOnly(dates.start), DateUtils.addDaysToDate(dates.end, 1))
-        : goalDateRange(dates, timezone) ?? yearRange;
+        : selectedRange ?? yearRange;
     final ledger = _provider.store.readingActivities;
     final store = _provider.store;
     final shelf = _shelfId == null ? null : store.getBooksInShelf(_shelfId!).map((book) => book.id).toSet();
@@ -206,9 +207,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
         year: year,
         timezone: timezone,
         now: now,
-        selectedDay: _filterDates?.start == _filterDates?.end && _filterDates != null
-            ? GoalCalendar.dayOffset(GoalCalendar.deadline(_filterDates!.start, timezone), -1, timezone)
-            : null,
+        selectedRange: selectedRange,
         onYearChanged: (value) => setState(() {
           _activityYear = value;
           _filterDates = null;
