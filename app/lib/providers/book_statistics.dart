@@ -20,6 +20,15 @@ class BookStatistics {
   String get timeLabel => totals.seconds == 0 ? '—' : statisticsTime(totals.seconds);
   String get pagesLabel => totals.pages == 0 ? '—' : '${totals.estimated ? '≈' : ''}${totals.pages.floor()}';
 
+  DateTime? get firstRead {
+    if (sessions.isEmpty) {
+      return null;
+    }
+
+    final first = sessions.last.startTime;
+    return (first.isBefore(totals.range.start) ? totals.range.start : first).toLocal();
+  }
+
   DateTime? get lastRead {
     if (sessions.isEmpty) {
       return null;

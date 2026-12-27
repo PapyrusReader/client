@@ -190,12 +190,14 @@ class ReadingActivityBarChart extends StatelessWidget {
   final List<DailyActivity> activities;
   final ReadingActivityMetric metric;
   final bool isDesktop;
+  final ValueChanged<int>? onSelected;
 
   const ReadingActivityBarChart({
     super.key,
     required this.activities,
     this.metric = ReadingActivityMetric.time,
     this.isDesktop = false,
+    this.onSelected,
   });
 
   double _value(DailyActivity activity) =>
@@ -243,6 +245,13 @@ class ReadingActivityBarChart extends StatelessWidget {
               maxY: yAxis.maxY,
               barTouchData: BarTouchData(
                 enabled: true,
+                touchCallback: (event, response) {
+                  final index = response?.spot?.touchedBarGroupIndex;
+
+                  if (event is FlTapUpEvent && index != null && _value(activities[index]) > 0) {
+                    onSelected?.call(index);
+                  }
+                },
                 touchTooltipData: BarTouchTooltipData(
                   getTooltipColor: (group) => colorScheme.inverseSurface,
                   tooltipBorderRadius: BorderRadius.circular(AppRadius.md),

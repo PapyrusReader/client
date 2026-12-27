@@ -243,6 +243,11 @@ void main() {
     provider.setPeriod(StatsPeriod.month);
     expect(provider.booksRead, 1);
     expect(provider.daysRead, 2);
+    expect(provider.bookStats.single.sessions.length, 2);
+    expect(provider.bookStats.single.totals.seconds, 1200);
+    expect(provider.libraryStatuses[LibraryReadingStatus.unread], 4);
+    expect(provider.previous!.range.start, DateTime(2026, 10, 1));
+    expect(provider.previous!.range.end, DateTime(2026, 10, 3));
     expect(provider.genreDistribution.single.genre, 'read');
     expect(provider.genreDistribution.single.bookCount, 1);
     expect(provider.genreDistribution.single.percentage, 1);
@@ -252,6 +257,7 @@ void main() {
     await store.updateBookAndWait(book, previous: store.getBook('read'));
 
     provider.setPeriod(StatsPeriod.allTime);
+    expect(provider.previous, isNull);
     expect(provider.booksRead, 2);
     expect(provider.genreDistribution.map((genre) => genre.genre), unorderedEquals(['read', 'old']));
 

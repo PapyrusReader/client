@@ -22,6 +22,7 @@ class ReadingActivityTimeline extends StatefulWidget {
     this.correctedIds = const {},
     this.range,
     this.goalProgress,
+    this.compact = false,
   });
 
   final List<ReadingActivity> activities;
@@ -30,6 +31,7 @@ class ReadingActivityTimeline extends StatefulWidget {
   final Set<String> correctedIds;
   final GoalRange? range;
   final GoalProgress? goalProgress;
+  final bool compact;
 
   @override
   State<ReadingActivityTimeline> createState() => _ReadingActivityTimelineState();
@@ -244,13 +246,13 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
     return ExpansionTile(
       // Expansion state must not share the enclosing list's saved scroll offset.
       key: PageStorageKey('activity-book-${entries.first.bookId}-${day.toIso8601String()}'),
-      tilePadding: const EdgeInsets.all(Spacing.md),
+      tilePadding: EdgeInsets.symmetric(horizontal: Spacing.md, vertical: widget.compact ? Spacing.xs : Spacing.md),
       childrenPadding: const EdgeInsets.symmetric(horizontal: Spacing.md),
       shape: const Border(),
       collapsedShape: const Border(),
       leading: SizedBox(
-        width: 36,
-        height: 54,
+        width: widget.compact ? 28 : 36,
+        height: widget.compact ? 42 : 54,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(AppRadius.sm),
           child: CoverImage(

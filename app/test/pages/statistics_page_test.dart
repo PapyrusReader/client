@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/widgets/statistics/statistics_activity_tab.dart';
+import 'package:papyrus/widgets/statistics/book_statistics_sheet.dart';
 import 'package:papyrus/pages/statistics_page.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,7 +27,7 @@ Future<void> pumpStatistics(
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
   final now = at ?? DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
+  final today = DateTime(now.year, now.month, now.day, 9);
   final store = DataStore()..loadData();
   addTearDown(store.dispose);
 
@@ -47,9 +48,9 @@ Future<void> pumpStatistics(
           id: 'previous-year',
           bookId: 'book',
           bookTitle: 'A book',
-          startTime: DateTime(now.year - 1),
-          endTime: DateTime(now.year - 1).add(const Duration(minutes: 60)),
-          createdAt: DateTime(now.year - 1),
+          startTime: DateTime(now.year - 1, 1, 1, 9),
+          endTime: DateTime(now.year - 1, 1, 1, 9).add(const Duration(minutes: 60)),
+          createdAt: DateTime(now.year - 1, 1, 1, 9),
           pages: 24,
         ),
       ],
@@ -294,14 +295,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(StatSectionCard), findsNWidgets(5));
     expect(find.text('Books completed'), findsOneWidget);
-    expect(find.text('1.5h'), findsOneWidget);
+    expect(find.text('1h 30m'), findsWidgets);
     final dateButton = find.widgetWithIcon(OutlinedButton, Icons.date_range_outlined);
-    expect(tester.getTopLeft(find.text('1.5h')).dy, tester.getBottomLeft(dateButton).dy + Spacing.lg);
+    expect(tester.getTopLeft(find.text('1h 30m').first).dy, tester.getBottomLeft(dateButton).dy + Spacing.lg);
     expect(find.textContaining('latest 60 days'), findsNothing);
     expect(find.text('Reading by genre'), findsOneWidget);
     expect(find.textContaining('Lifetime streaks'), findsOneWidget);
     expect(find.byType(ExpansionTile), findsNothing);
     expect(find.byType(Divider), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('book drill-down switches period and carries title and dates into Activity', (tester) async {
+    await pumpStatistics(tester, size: const Size(1440, 1000), at: DateTime(2026, 12, 26, 12));
+    await tester.tap(find.text('A book'));
+    await tester.pumpAndSettle();
+    final sheet = find.byType(BookStatisticsSheet);
+    expect(find.descendant(of: sheet, matching: find.text('30m')), findsWidgets);
+    await tester.tap(find.descendant(of: sheet, matching: find.text('All time')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: sheet, matching: find.text('1h 30m')), findsOneWidget);
+    await tester.tap(find.text('View activity'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(InputChip, 'A book'), findsOneWidget);
+    expect(find.text('Clear dates'), findsOneWidget);
+    expect(find.text('1h 30m'), findsOneWidget);
+    await tester.tap(find.text('Today'));
+    await tester.pumpAndSettle();
+    expect(find.text('30m'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 

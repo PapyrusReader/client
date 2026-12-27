@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
+import 'package:papyrus/providers/book_statistics.dart';
+import 'package:papyrus/widgets/statistics/book_statistics_sheet.dart';
 import 'package:papyrus/providers/statistics_provider.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
@@ -29,6 +31,29 @@ class StatisticsPage extends StatefulWidget {
 class _StatisticsPageState extends State<StatisticsPage> {
   late final _provider = StatisticsProvider(now: widget.now);
   bool _showPages = false;
+  ActivitySelection? _selection;
+
+  void _openActivity(BuildContext context, DateTime start, DateTime end, {String? bookId}) {
+    final last = end.subtract(const Duration(microseconds: 1)).toLocal();
+    final dates = DateTimeRange(start: DateUtils.dateOnly(start.toLocal()), end: DateUtils.dateOnly(last));
+    setState(() => _selection = ActivitySelection(dates, bookId));
+    DefaultTabController.of(context).animateTo(1);
+  }
+
+  Future<void> _openBook(BuildContext context, BookStatistics book) async {
+    final row = await showModalBottomSheet<BookStatistics>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 640),
+      sheetAnimationStyle: AppMotion.animationStyle(context),
+      builder: (_) => BookStatisticsSheet(book: book, statistics: _provider),
+    );
+
+    if (context.mounted && row != null) {
+      _openActivity(context, row.totals.range.start, row.totals.range.end, bookId: row.id);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -86,7 +111,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
                       child: TabBarView(
                         children: [
                           _statisticsOverview(padding),
-                          StatisticsActivityTab(now: widget.now),
+                          StatisticsActivityTab(now: widget.now, selection: _selection),
                         ],
                       ),
                     ),
@@ -211,6 +236,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
   Widget _overview(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
+    final previous = _provider.previous;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -223,10 +249,15 @@ class _StatisticsPageState extends State<StatisticsPage> {
           runSpacing: Spacing.lg,
           children: [
             for (final metric in [
-              (_provider.totalReadingLabel, 'Reading time'),
-              ('${_provider.pagesRead}', 'Pages read'),
-              ('${_provider.totalBooks}', 'Books completed'),
-              ('${_provider.daysRead}', 'Days read'),
+              (_provider.totalReadingLabel, 'Reading time', _provider.totalReadingSeconds, previous?.seconds),
+              (
+                '${_provider.hasEstimatedPages ? '≈' : ''}${_provider.pagesRead}',
+                'Pages read',
+                _provider.pagesRead,
+                previous?.pages,
+              ),
+              ('${_provider.totalBooks}', 'Books completed', _provider.totalBooks, previous?.completed),
+              ('${_provider.daysRead}', 'Days read', _provider.daysRead, previous?.days),
             ])
               SizedBox(
                 width: width,
@@ -248,6 +279,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
                       )
                     else
                       Text(metric.$2, style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+                    if (previous != null) _comparison(context, metric.$3 - metric.$4!, metric.$2 == 'Reading time'),
                   ],
                 ),
               ),
@@ -257,14 +289,37 @@ class _StatisticsPageState extends State<StatisticsPage> {
     );
   }
 
+  Widget _comparison(BuildContext context, int change, bool time) {
+    final range = _provider.previous!.range;
+    final date = DateFormat.yMMMd();
+    final end = range.end.subtract(const Duration(microseconds: 1));
+    final period = switch (_provider.selectedPeriod) {
+      StatsPeriod.week => 'last week',
+      StatsPeriod.month => 'last month',
+      StatsPeriod.year => 'last year',
+      _ => 'prior period',
+    };
+    final sign = change < 0 ? '−' : '+';
+    final value = time ? statisticsTime(change.abs()) : '${change.abs()}';
+    final label = change == 0 ? 'Same as $period' : '$sign$value vs $period';
+
+    return Tooltip(
+      message: 'Compared with ${date.format(range.start)} – ${date.format(end)}',
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.primary),
+      ),
+    );
+  }
+
   Widget _cards(bool wide) => LayoutBuilder(
     builder: (context, constraints) {
       final stacked = constraints.maxWidth < 800 || MediaQuery.textScalerOf(context).scale(16) > 24;
       final activity = _activity(context, wide);
       final sessions = _sessions(context);
-      final books = BookStatisticsList(books: _provider.bookStats);
+      final books = BookStatisticsList(books: _provider.bookStats, onSelected: (book) => _openBook(context, book));
       final statuses = LibraryStatusCard(statistics: _provider);
-      final genres = ReadingBreakdown(books: _provider.bookStats);
+      final genres = ReadingBreakdown(books: _provider.bookStats, onSelected: (book) => _openBook(context, book));
 
       Widget column(List<Widget> children) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -344,6 +399,12 @@ class _StatisticsPageState extends State<StatisticsPage> {
           else
             ReadingActivityBarChart(
               activities: activities,
+              onSelected: (index) {
+                final bucket = activities[index];
+                final now = widget.now?.call() ?? DateTime.now();
+                final tomorrow = DateTime(now.year, now.month, now.day + 1);
+                _openActivity(context, bucket.date, bucket.endDate.isAfter(tomorrow) ? tomorrow : bucket.endDate);
+              },
               metric: _showPages ? ReadingActivityMetric.pages : ReadingActivityMetric.time,
               isDesktop: wide,
             ),
