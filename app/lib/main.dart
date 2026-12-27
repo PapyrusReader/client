@@ -289,6 +289,7 @@ class _PapyrusState extends State<Papyrus> {
     _powerSyncService =
         widget._database ??
         PapyrusPowerSyncService(
+          deleteCachedCover: _bookImportService.deleteCoverFile,
           trackingCapability: () => fetchTrackingCapability(_syncSettingsProvider.activeApiConfig),
           connectorFactory: () => PapyrusPowerSyncConnector(
             supportsStatisticsReset: () => _powerSyncService.supportsStatisticsReset,

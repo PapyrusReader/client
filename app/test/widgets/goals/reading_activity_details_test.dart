@@ -6,6 +6,7 @@ import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/providers/goals_provider.dart';
 import 'package:papyrus/themes/app_theme.dart';
 import 'package:papyrus/widgets/book_details/book_cover_image.dart';
+import 'package:papyrus/widgets/goals/goal_controls.dart';
 import 'package:papyrus/widgets/goals/log_reading_sheet.dart';
 import 'package:papyrus/widgets/shared/searchable_book_field.dart';
 
@@ -33,25 +34,9 @@ void main() {
 
       final store = DataStore()..loadData(books: [book]);
       await store.commitTracking(activities: [entry]);
-      final provider = GoalsProvider(watchClock: false)..attach(store);
-      addTearDown(provider.dispose);
-      addTearDown(store.dispose);
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.dark,
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(width < 500 ? 2 : 1)),
-            child: child!,
-          ),
-          home: Scaffold(
-            body: ReadingActivityTile(activity: entry, provider: provider),
-          ),
-        ),
-      );
-
-      await tester.tap(find.text(book.title));
-      await tester.pumpAndSettle();
+      tester.platformDispatcher.textScaleFactorTestValue = width < 500 ? 2 : 1;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _openActivity(tester, store, entry, theme: AppTheme.dark);
       expect(find.text(book.author), findsOneWidget);
       expect(find.byType(CoverImagePreview), findsOneWidget);
       expect(find.text('Completed book'), findsOneWidget);
@@ -61,11 +46,18 @@ void main() {
       final done = find.widgetWithText(FilledButton, 'Done');
       expect(done.hitTestable(), findsOneWidget);
       expect(tester.getRect(done).bottom, lessThanOrEqualTo(952));
-      await tester.ensureVisible(find.text('Undo this entry'));
-      await tester.tap(find.text('Undo this entry'));
+      final deleteActivity = find.text('Delete activity');
+      expect(deleteActivity.hitTestable(), findsOneWidget);
+      await tester.tap(deleteActivity);
       await tester.pumpAndSettle();
-      expect(find.text('Undo reading entry?'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, 'Undo entry'));
+      expect(find.text('Delete activity?'), findsOneWidget);
+      final confirm = find.widgetWithText(FilledButton, 'Delete');
+      expect(tester.widget<FilledButton>(confirm).style?.backgroundColor?.resolve({}), AppTheme.dark.colorScheme.error);
+      expect(
+        FilledButtonTheme.of(tester.element(confirm)).style?.minimumSize,
+        AppTheme.dark.filledButtonTheme.style?.minimumSize,
+      );
+      await tester.tap(confirm);
       await tester.pumpAndSettle();
 
       expect(
@@ -77,7 +69,7 @@ void main() {
     });
   }
 
-  testWidgets('correction uses fixed book context and saves to the original book', (tester) async {
+  testWidgets('updating activity keeps the footer height and saves to the original book', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1200, 1000);
     addTearDown(tester.view.reset);
@@ -96,29 +88,19 @@ void main() {
 
     final store = DataStore()..loadData(books: [book]);
     await store.commitTracking(activities: [entry]);
-    final provider = GoalsProvider(watchClock: false)..attach(store);
-    addTearDown(provider.dispose);
-    addTearDown(store.dispose);
+    await _openActivity(tester, store, entry, theme: AppTheme.dark.copyWith(visualDensity: VisualDensity.compact));
+    double height(Finder button) =>
+        tester.getSize(find.descendant(of: button, matching: find.byType(Material)).first).height;
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.dark,
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => LogReadingSheet.show(context, provider: provider, book: book, correcting: entry),
-              child: const Text('Correct'),
-            ),
-          ),
-        ),
-      ),
-    );
-
-    await tester.tap(find.text('Correct'));
+    final doneHeight = height(find.widgetWithText(FilledButton, 'Done'));
+    await tester.tap(find.text('Update activity'));
     await tester.pumpAndSettle();
+    expect(find.text('Update activity'), findsOneWidget);
+    expect(height(find.widgetWithText(OutlinedButton, 'Cancel')), doneHeight);
+    expect(height(find.widgetWithText(FilledButton, 'Update')), doneHeight);
     expect(find.byType(SearchableBookField), findsNothing);
     expect(find.byIcon(Icons.search), findsNothing);
-    expect(find.text(book.title), findsOneWidget);
+    expect(find.descendant(of: find.byType(LogReadingSheet), matching: find.text(book.title)), findsOneWidget);
     expect(find.text(book.author), findsOneWidget);
     expect(find.byType(CoverImagePreview), findsOneWidget);
 
@@ -127,7 +109,7 @@ void main() {
     );
 
     await tester.enterText(note, 'Updated note');
-    await tester.tap(find.widgetWithText(FilledButton, 'Save reading'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Update'));
     await tester.pumpAndSettle();
 
     expect(
@@ -141,40 +123,78 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('removed book retains title and precise reader duration without correction controls', (tester) async {
-    final now = DateTime.now().toUtc();
-
-    final entry = ReadingActivity(
-      id: 'entry',
-      bookId: 'removed',
-      bookTitle: 'Remembered book',
-      source: 'reader',
-      startTime: now.subtract(const Duration(seconds: 34)),
-      endTime: now,
-      createdAt: now,
+  testWidgets('removed book shows its retained author, cover and session details without editing', (tester) async {
+    final entry = _removedEntry(source: 'manual');
+    final book = Book(
+      id: entry.bookId,
+      title: entry.bookTitle,
+      author: 'A. Writer',
+      coverMediaId: 'retained-cover',
+      addedAt: entry.createdAt,
     );
-
-    final store = DataStore();
-    final provider = GoalsProvider(watchClock: false)..attach(store);
-    addTearDown(provider.dispose);
-    addTearDown(store.dispose);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light,
-        home: Scaffold(
-          body: ReadingActivityTile(activity: entry, provider: provider),
-        ),
-      ),
-    );
-
-    await tester.tap(find.text(entry.bookTitle));
-    await tester.pumpAndSettle();
+    final store = DataStore()..loadData(books: [book]);
+    await store.commitTracking(activities: [entry]);
+    store.replaceBooksFromSync([]);
+    await _openActivity(tester, store, entry, theme: AppTheme.light);
     expect(find.text(entry.bookTitle), findsWidgets);
+    expect(find.text(book.author), findsOneWidget);
+    expect(tester.widget<CoverImagePreview>(find.byType(CoverImagePreview)).mediaId, book.coverMediaId);
+    expect(find.text('01:45 – 01:46'), findsOneWidget);
     expect(find.text('34 sec'), findsOneWidget);
-    expect(find.text('This book is no longer in your library.'), findsOneWidget);
-    expect(find.text('Correct entry'), findsNothing);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('Delete activity'), findsOneWidget);
+    expect(find.byTooltip('Removed from library'), findsOneWidget);
+    expect(find.text('Update activity'), findsNothing);
     expect(find.text('Cancel'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('a reader entry without a retained book falls back to its recorded title', (tester) async {
+    final entry = _removedEntry(source: 'reader');
+    await _openActivity(tester, DataStore(), entry, theme: AppTheme.light);
+    expect(find.text(entry.bookTitle), findsWidgets);
+    expect(find.text('Unknown author'), findsOneWidget);
+    expect(find.text('34 sec'), findsOneWidget);
+    expect(find.byTooltip('Removed from library'), findsOneWidget);
+  });
+}
+
+Future<void> _openActivity(
+  WidgetTester tester,
+  DataStore store,
+  ReadingActivity entry, {
+  required ThemeData theme,
+}) async {
+  final provider = GoalsProvider(watchClock: false)..attach(store);
+  addTearDown(provider.dispose);
+  addTearDown(store.dispose);
+
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: theme,
+      home: Scaffold(
+        body: GoalControls(
+          child: ReadingActivityTile(activity: entry, provider: provider),
+        ),
+      ),
+    ),
+  );
+
+  await tester.tap(find.text(entry.bookTitle));
+  await tester.pumpAndSettle();
+}
+
+ReadingActivity _removedEntry({required String source}) {
+  final now = DateTime(2026, 12, 23, 1, 46).toUtc();
+
+  return ReadingActivity(
+    id: 'entry',
+    bookId: 'removed',
+    bookTitle: 'Remembered book',
+    source: source,
+    pages: source == 'manual' ? 2 : 0,
+    startTime: now.subtract(const Duration(seconds: 34)),
+    endTime: now,
+    createdAt: now,
+  );
 }

@@ -5,6 +5,8 @@ import 'package:papyrus/auth/papyrus_api_config.dart';
 import 'package:papyrus/powersync/papyrus_powersync_connector.dart';
 import 'package:papyrus/powersync/powersync_book_mapper.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as image;
+import 'package:papyrus/media/history_thumbnail.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
@@ -216,7 +218,9 @@ void main() {
     await first.activateGuest();
     await first.upsert(book);
     await first.trackingRepository.commitTracking(goals: [goal], activities: [activity]);
-    await first.delete(book.id);
+    await first.upsert(book.copyWith(author: 'Updated', coAuthors: const ['Coauthor']));
+    final preview = await historyThumbnail(() async => image.encodePng(image.Image(width: 200, height: 300)));
+    await (first.scopedBooks as ScopedBooks).deleteWithThumbnail(book.id, preview!);
     await first.close();
     final second = service();
     await second.activateGuest();
@@ -227,7 +231,40 @@ void main() {
     expect(snapshot.activities.single.session.endPosition, 0.35);
     expect(snapshot.activities.single.session.deviceType, 'android');
     expect(snapshot.books, isEmpty);
+    final history = snapshot.removedBooks[book.id]!;
+    expect(history.allAuthors, 'Updated, Coauthor');
+    expect(image.decodeJpg(Uri.parse(history.coverUrl!).data!.contentAsBytes())!.height, 162);
+    await second.trackingRepository.commitTracking(statisticsResetAt: activity.endTime);
+    final reset = await second.watchLibrary().firstWhere((item) => item.statisticsResetAt == activity.endTime);
+    expect(reset.removedBooks, isEmpty);
     await second.close();
+  });
+
+  test('offline deletion retains a preview, prefers synced metadata and clears local history on reset', () async {
+    final db = PowerSyncDatabase(path: '${directory.path}/byline.db', schema: papyrusAccountSchema);
+    await db.initialize();
+    addTearDown(db.close);
+    final library = LibraryDatabase(db, () async {}, profileId: 'owner');
+    await library.books.upsert(book);
+    await library.commitTracking(activities: [activity]);
+    const preview = 'data:image/jpeg;base64,abc';
+    await library.books.deleteWithThumbnail(book.id, preview);
+    final retained = (await library.snapshot()).removedBooks[book.id]!;
+    expect(retained.allAuthors, 'Author');
+    expect(retained.coverUrl, preview);
+    expect(await db.getAll("SELECT * FROM ps_crud WHERE data LIKE '%removed_books%'"), isEmpty);
+    final auth = CapturingUploadRepository();
+    await PapyrusPowerSyncConnector(
+      authRepository: auth,
+      config: PapyrusApiConfig(serverBaseUri: Uri.parse('https://example.invalid')),
+    ).uploadData(db);
+    final deletion = auth.batches.expand((batch) => batch).singleWhere((entry) => entry['op'] == 'DELETE');
+    expect(deletion['data'], {'last_read_at': activity.endTime.toIso8601String(), 'cover_image_url': preview});
+    await db.execute('INSERT INTO removed_books (id, author) VALUES (?, ?)', [book.id, 'Synced']);
+    expect((await library.snapshot()).removedBooks[book.id]!.allAuthors, 'Synced');
+    await library.commitTracking(statisticsResetAt: activity.endTime);
+    expect((await library.snapshot()).removedBooks, isEmpty);
+    expect(await db.getAll('SELECT * FROM local_removed_books'), isEmpty);
   });
 
   test('old-server tracking stays outside CRUD and promotes atomically on capability upgrade', () async {
@@ -370,15 +407,18 @@ void main() {
     await db.upsert(book);
     final original = db.trackingRepository;
     await original.commitTracking(goals: [goal], activities: [activity], statisticsResetAt: now);
+    await db.delete(book.id);
     await db.activateAuthenticated('one');
     expect(original.isCurrent, isFalse);
     await expectLater(original.commitTracking(activities: [activity]), throwsStateError);
     final empty = await db.watchLibrary().firstWhere((item) => item.activities.isEmpty && item.books.isEmpty);
     expect(empty.goals, isEmpty);
+    expect(empty.removedBooks, isEmpty);
     expect(empty.statisticsResetAt, isNull);
     await db.activateGuest();
     final restored = await db.watchLibrary().firstWhere((item) => item.activities.isNotEmpty);
     expect(restored.goals.single.id, goal.id);
+    expect(restored.removedBooks[book.id]!.allAuthors, 'Author');
     expect(restored.statisticsResetAt, now);
     await db.close();
   });

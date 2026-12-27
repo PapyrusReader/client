@@ -10,6 +10,7 @@ from papyrus.core.exceptions import ForbiddenError
 from papyrus.models import User
 from papyrus.schemas.sync import PowerSyncCrudMutation
 from papyrus.services import media as media_service
+from papyrus.services.book_history import finalize_book_history
 from papyrus.services.library_sync import apply_library_mutation
 from papyrus.services.reading_timer_sync import apply_timer_transaction
 
@@ -31,7 +32,7 @@ async def apply_powersync_upload_batch(
 ) -> int:
     """Serialize each owner's queue transactions and commit mixed batches atomically."""
     applied_count = 0
-    media_paths_to_delete: list[Path] = []
+    thumbnails: list[Path] = []
 
     try:
         await lock_owner_mutations(session, user_id)
@@ -43,18 +44,41 @@ async def apply_powersync_upload_batch(
 
             applied_count += 1
 
-        for mutation in batch:
-            if mutation.table == "reading_timers":
-                continue
-
-            applied, deleted_media_paths = await apply_library_mutation(session, user_id, mutation)
-            applied_count += applied
-            media_paths_to_delete.extend(deleted_media_paths)
-
+        count, media_paths_to_delete = await _apply_library_batch(session, user_id, batch, thumbnails)
+        applied_count += count
         await session.commit()
     except Exception:
         await session.rollback()
+        media_service.delete_physical_paths(thumbnails)
         raise
 
     media_service.delete_physical_paths(media_paths_to_delete)
     return applied_count
+
+
+async def _apply_library_batch(
+    session: AsyncSession,
+    user_id: UUID,
+    batch: list[PowerSyncCrudMutation],
+    thumbnails: list[Path],
+) -> tuple[int, list[Path]]:
+    applied_count = 0
+    deleted_books: dict[UUID, PowerSyncCrudMutation] = {}
+    reset = False
+    for mutation in batch:
+        if mutation.table == "reading_timers":
+            continue
+
+        applied = await apply_library_mutation(session, user_id, mutation)
+        applied_count += applied
+        if not applied:
+            continue
+
+        if mutation.table == "books" and mutation.op.upper() == "DELETE":
+            deleted_books[UUID(mutation.id)] = mutation
+        elif mutation.table == "statistics_resets":
+            reset = True
+
+    media_paths_to_delete = await finalize_book_history(session, user_id, deleted_books, thumbnails, reset=reset)
+
+    return applied_count, media_paths_to_delete

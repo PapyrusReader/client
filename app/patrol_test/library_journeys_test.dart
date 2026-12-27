@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/widgets/book_details/note_card.dart';
-import 'package:papyrus/widgets/goals/log_reading_sheet.dart';
 import 'package:papyrus/widgets/shared/searchable_book_field.dart';
 import 'package:patrol/patrol.dart';
 
@@ -35,13 +34,9 @@ void main() {
     await checkTotals(10, 12);
     await $('Activity').tap();
     await $(book.title).tap();
-    final entry = find.byType(ReadingActivityTile);
-    await $(entry).waitUntilExists();
-    await $.tester.ensureVisible(entry);
-    await $(entry).tap();
-    await $('Correct entry').tap();
+    await $(find.textContaining(RegExp(r'^Update( activity)?$'))).tap();
     await $.fill('Pages read', '7');
-    await $('Save reading').tap();
+    await $(find.widgetWithText(FilledButton, 'Update')).tap();
     await checkTotals(7, 7);
     await $.reopenGuest();
     await checkTotals(7, 7);

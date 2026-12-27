@@ -178,6 +178,7 @@ class ReadingActivityBarChart extends StatelessWidget {
     }
 
     final pages = _pagesRead(activity);
+    if (pages > 0 && pages < 1) return '<1 page';
     final count = pages == pages.roundToDouble() ? '${pages.round()}' : pages.toStringAsFixed(1);
     return '$count ${pages == 1 ? 'page' : 'pages'}';
   }
@@ -288,7 +289,7 @@ class ReadingBarChart extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final availableWidth = constraints.maxWidth - MediaQuery.textScalerOf(context).scale(60);
-          final barWidth = (availableWidth / bars.length * 0.7).clamp(4.0, isDesktop ? 24.0 : 20.0);
+          final barWidth = (availableWidth / bars.length * 0.7).clamp(1.0, isDesktop ? 24.0 : 20.0);
           final labelStep = _bottomLabelStep(context, constraints.maxWidth, bars);
 
           return BarChart(

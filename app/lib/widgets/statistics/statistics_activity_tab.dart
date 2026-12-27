@@ -1,11 +1,13 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/data/repositories/activity_repository.dart';
 import 'package:papyrus/goals/goal_calendar.dart';
-import 'package:papyrus/goals/goal_progress.dart';
-import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
 import 'package:papyrus/providers/goals_provider.dart';
+import 'package:papyrus/providers/statistics_activity.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/goals/goal_controls.dart';
 import 'package:papyrus/widgets/goals/goal_history_filters.dart';
@@ -13,10 +15,11 @@ import 'package:papyrus/widgets/goals/reading_activity_heatmap.dart';
 import 'package:papyrus/widgets/goals/reading_activity_timeline.dart';
 import 'package:papyrus/widgets/library/library_page_header.dart';
 import 'package:papyrus/widgets/shared/app_date_picker.dart';
-import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/widgets/statistics/activity_search_filter.dart';
 import 'package:papyrus/widgets/statistics/statistics_date_range_button.dart';
+import 'package:papyrus/widgets/statistics/statistics_loading.dart';
 import 'package:provider/provider.dart';
 
 class ActivitySelection {
@@ -26,16 +29,17 @@ class ActivitySelection {
 }
 
 class StatisticsActivityTab extends StatefulWidget {
-  const StatisticsActivityTab({super.key, this.now, this.selection});
+  const StatisticsActivityTab({super.key, this.now, this.selection, this.today});
   final ActivitySelection? selection;
   final DateTime Function()? now;
+  final DateTime? today;
 
   @override
   State<StatisticsActivityTab> createState() => _StatisticsActivityTabState();
 }
 
 class _StatisticsActivityTabState extends State<StatisticsActivityTab> with AutomaticKeepAliveClientMixin {
-  late final _provider = GoalsProvider(now: widget.now);
+  late final _provider = GoalsProvider(now: widget.now, loadProgress: false, watchClock: false);
   String? _filterGoal;
   String? _bookId;
   String? _shelfId;
@@ -44,33 +48,34 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
   @override
   void initState() {
     super.initState();
-    _applySelection();
+    _provider.addListener(_requestLoad);
+    _applySelection(widget.selection);
   }
 
   @override
   void didUpdateWidget(StatisticsActivityTab oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    if (widget.selection != oldWidget.selection) {
-      _applySelection();
+    final selectionChanged = widget.selection != oldWidget.selection;
+
+    if (selectionChanged) {
+      _applySelection(widget.selection);
+    }
+
+    if (selectionChanged || widget.today != oldWidget.today) {
+      _requestLoad();
     }
   }
 
-  void _applySelection() {
-    final selection = widget.selection;
-
-    if (selection == null) {
-      return;
-    }
-
+  void _applySelection(ActivitySelection? selection) {
     _activityKind = 'all';
     _filterGoal = null;
-    _bookId = selection.bookId;
+    _bookId = selection?.bookId;
     _shelfId = null;
     _topicId = null;
-    _showFilters = true;
-    _filterDates = selection.dates;
-    _activityYear = selection.dates.end.year;
+    _showFilters = selection != null;
+    _filterDates = selection?.dates;
+    _activityYear = selection?.dates.end.year;
   }
 
   DateTimeRange? _filterDates;
@@ -84,55 +89,173 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _provider.attach(context.watch<DataStore>());
+    final tabs = DefaultTabController.maybeOf(context);
+    if (_tabs != tabs) {
+      _tabs?.removeListener(_activate);
+      _tabs = tabs;
+      _tabs?.addListener(_activate);
+    }
+
+    final store = context.watch<DataStore>();
+    if (_store != null && !identical(_store, store)) {
+      _clearLibrary();
+    }
+
+    _store = store;
+    _activate();
   }
+
+  void _clearLibrary() {
+    _revision++;
+    _results = null;
+    _failed = false;
+    _pending = true;
+    _loading = true;
+    _paging = false;
+    _applySelection(null);
+  }
+
+  TabController? _tabs;
+  bool _pending = true;
+
+  // TabBarView creates the destination during the slide. Wait until it has
+  // settled before attaching goal history or building the calendar.
+  void _activate() {
+    final tabs = _tabs;
+    if (!_pending || (tabs != null && (tabs.indexIsChanging || tabs.index != 1))) return;
+
+    _pending = false;
+    if (_attached != _store) {
+      _attached = _store;
+      _provider.attach(_store!);
+    } else {
+      _reload();
+    }
+  }
+
+  void _requestLoad() {
+    // A profile switch unloads the same store even when this tab is offstage.
+    if (_store?.isLoaded == false) {
+      setState(_clearLibrary);
+      return;
+    }
+
+    _pending = true;
+    _activate();
+  }
+
+  DataStore? _attached;
+  DataStore? _store;
+  int _revision = 0;
+  bool _loading = true;
+  bool _paging = false;
+  bool _failed = false;
+  ({ReadingActivityHeatmap heatmap, ActivitySummary data, Widget timeline})? _results;
 
   @override
   void dispose() {
+    _tabs?.removeListener(_activate);
+    _provider.removeListener(_requestLoad);
     _provider.dispose();
     super.dispose();
+  }
+
+  void _filter(VoidCallback change) {
+    change();
+    _reload();
+  }
+
+  void _pageLoadingChanged(bool loading) {
+    // The timeline can refresh or leave the viewport during layout.
+    scheduleMicrotask(() {
+      if (mounted && _paging != loading) setState(() => _paging = loading);
+    });
+  }
+
+  Future<void> _reload() async {
+    final revision = ++_revision;
+    setState(() {
+      _loading = true;
+      _failed = false;
+
+      if (!_provider.store.isLoaded) {
+        _results = null;
+      }
+    });
+
+    if (!_provider.store.isLoaded) return;
+
+    await WidgetsBinding.instance.endOfFrame;
+
+    if (!mounted || revision != _revision) return;
+
+    try {
+      final result = await _calculate();
+
+      if (!mounted || revision != _revision) return;
+
+      setState(() {
+        _loading = false;
+        _results = result;
+      });
+    } catch (error, stack) {
+      if (!mounted || revision != _revision) return;
+
+      debugPrint('Loading activity failed: $error\n$stack');
+      setState(() {
+        _failed = true;
+        _loading = false;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final padding = libraryPageHorizontalPadding(context);
 
+    if (_attached != _store) {
+      return const StatisticsLoading(activity: true, loading: true, child: null);
+    }
+
+    if (!_provider.store.isLoaded && _provider.error != null) {
+      return const EmptyState(
+        icon: Icons.cloud_off_outlined,
+        title: 'Waiting for your library',
+        subtitle: 'Your activity will appear when the connection is restored.',
+      );
+    }
+
+    final results = _results;
     return GoalControls(
-      child: ListenableBuilder(
-        listenable: _provider,
-        builder: (context, _) {
-          if (_provider.isLoading) {
-            return const Center(child: AppCircularProgressIndicator());
-          }
-
-          if (!_provider.store.isLoaded && _provider.error != null) {
-            return const EmptyState(
-              icon: Icons.cloud_off_outlined,
-              title: 'Waiting for your library',
-              subtitle: 'Your activity will appear when the connection is restored.',
-            );
-          }
-
-          return CollectionScrollView(
-            child: ListView(
-              key: widget.selection == null
-                  ? const PageStorageKey('statistics-activity-scroll')
-                  : ObjectKey(widget.selection),
-              padding: EdgeInsets.all(padding),
-              children: [
-                ..._activityContent(context),
-                if (_provider.error != null)
-                  Text(_provider.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-              ],
-            ),
-          );
-        },
+      child: StatisticsLoading(
+        activity: true,
+        loading: _loading || _paging,
+        onRetry: _failed ? _reload : null,
+        child: results == null
+            ? null
+            : CollectionScrollView(
+                child: ListView(
+                  key: widget.selection == null
+                      ? const PageStorageKey('statistics-activity-scroll')
+                      : ObjectKey(widget.selection),
+                  padding: EdgeInsets.all(libraryPageHorizontalPadding(context)),
+                  children: [
+                    results.heatmap,
+                    const SizedBox(height: Spacing.lg),
+                    _filters(context, _provider.historyGoal(_filterGoal)),
+                    const SizedBox(height: Spacing.lg),
+                    if (_activityKind != 'corrected') _totals(context, results.data),
+                    IgnorePointer(ignoring: _loading, child: results.timeline),
+                    if (_provider.error != null)
+                      Text(_provider.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  ],
+                ),
+              ),
       ),
     );
   }
 
-  List<Widget> _activityContent(BuildContext context) {
+  Future<({ReadingActivityHeatmap heatmap, ActivitySummary data, Widget timeline})> _calculate() async {
     final selected = _provider.historyGoal(_filterGoal);
     final timezone = selected?.timezone ?? GoalCalendar.systemTimezone;
     final now = _provider.now;
@@ -145,135 +268,120 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     final range = selected == null && dates != null
         ? GoalRange(DateUtils.dateOnly(dates.start), DateUtils.addDaysToDate(dates.end, 1))
         : selectedRange ?? yearRange;
-    final ledger = _provider.store.readingActivities;
     final store = _provider.store;
     final shelf = _shelfId == null ? null : store.getBooksInShelf(_shelfId!).map((book) => book.id).toSet();
     final topic = _topicId == null ? null : store.getBooksWithTag(_topicId!).map((book) => book.id).toSet();
 
-    final scoped = ledger
-        .where(
-          (activity) =>
-              (_bookId == null || _bookId == activity.bookId) &&
-              (shelf == null || shelf.contains(activity.bookId)) &&
-              (topic == null || topic.contains(activity.bookId)) &&
-              (selected == null || matchesGoal(selected, activity)),
-        )
-        .toList();
-
-    final corrected = ledger
-        .where((activity) => activity.kind == 'reversal')
-        .map((activity) => activity.correctionOf)
-        .whereType<String>()
-        .toSet();
-
-    bool matchesKind(ReadingActivity activity) => switch (_activityKind) {
-      'reader' => activity.source == 'reader',
-      'manual' => activity.source != 'reader',
-      'completed' => activity.kind == 'completion',
-      _ => true,
-    };
-
-    // Resolve reversals before filtering by source, since a manual correction can undo reader activity.
-    final filtered = _activityKind == 'corrected'
-        ? scoped.where((activity) => corrected.contains(activity.id) && activity.kind != 'reversal').toList()
-        : effectiveActivities(scoped).where(matchesKind).toList();
-
-    final visible = filtered.where((activity) {
-      if (activity.kind == 'reading' && activity.endTime.isAfter(activity.startTime)) {
-        return activity.endTime.isAfter(range.start) && activity.startTime.isBefore(range.end);
-      }
-
-      return range.contains(activity.endTime);
-    }).toList();
-
-    final totals = projectGoal(
-      ReadingGoal(
-        id: 'activity-summary',
-        type: GoalType.minutes,
-        targetValue: 1,
-        period: GoalPeriod.custom,
-        createdAt: range.start,
-        startDate: range.start,
-        endDate: range.end,
-        timezone: timezone,
-        isRecurring: false,
-      ),
-      visible,
-      now,
-      period: range,
+    final ActivityQuery query = (
+      selected: selected,
+      shelf: shelf,
+      topic: topic,
+      bookId: _bookId,
+      kind: _activityKind,
+      timezone: timezone,
+      now: now,
+      range: range,
+      yearRange: yearRange,
+      year: year,
     );
+    final key = ValueKey((selected?.id, _activityKind, _bookId, _shelfId, _topicId, range.start, range.end));
+    final history = store.history;
+    final ActivitySummary result;
+    final Widget timeline;
+    if (history != null) {
+      final (summary, firstPage) = await (history.summary(query), history.page(query, 0)).wait;
+      result = summary;
+      timeline = firstPage.rows.isEmpty
+          ? _empty
+          : ReadingActivityTimeline(
+              key: key,
+              provider: _provider,
+              timezone: timezone,
+              range: range,
+              showSessionTable: true,
+              paged: (history: history, query: query, first: firstPage),
+              onPageLoadingChanged: _pageLoadingChanged,
+            );
+    } else {
+      final input = (ledger: store.readingActivities, query: query);
+      final local = input.ledger.length < 200
+          ? calculateActivity(input)
+          : await compute(calculateActivity, input, debugLabel: 'statistics-activity');
+      result = local.summary;
+      timeline = local.groups.isEmpty
+          ? _empty
+          : ReadingActivityTimeline(
+              showSessionTable: true,
+              key: key,
+              groups: local.groups,
+              provider: _provider,
+              timezone: timezone,
+              correctedIds: local.corrected,
+              range: range,
+            );
+    }
 
-    return [
-      ReadingActivityHeatmap(
-        activities: _activityKind == 'corrected' ? const [] : filtered,
+    return (
+      data: result,
+      heatmap: ReadingActivityHeatmap(
+        calendar: result.calendar,
+        availableYears: result.years,
         year: year,
         timezone: timezone,
         now: now,
         selectedRange: selectedRange,
-        onYearChanged: (value) => setState(() {
+        onYearChanged: (value) => _filter(() {
           _activityYear = value;
           _filterDates = null;
         }),
-        onDaySelected: (day) => setState(() {
+        onDaySelected: (day) => _filter(() {
           final local = GoalCalendar.local(day, timezone);
           final civil = DateTime(local.year, local.month, local.day);
           _filterDates = DateTimeRange(start: civil, end: civil);
         }),
       ),
-      const SizedBox(height: Spacing.lg),
-      _filters(context, selected),
-      const SizedBox(height: Spacing.lg),
-      if (_activityKind != 'corrected')
-        Container(
-          padding: const EdgeInsets.only(top: Spacing.sm, bottom: Spacing.md),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(AppRadius.xl),
-          ),
-          child: Wrap(
-            spacing: Spacing.xl,
-            runSpacing: Spacing.md,
-            children: [
-              _activityTotal(
-                context,
-                '${totals.finishedBooks}',
-                totals.finishedBooks == 1 ? 'book completed' : 'books completed',
-              ),
-              _activityTotal(
-                context,
-                '${totals.pages.floor()}',
-                'pages read',
-              ),
-              _activityTotal(
-                context,
-                totals.seconds < 60 ? '${totals.seconds} sec' : formatDuration(totals.seconds ~/ 60),
-                'reading time',
-              ),
-            ],
-          ),
-        ),
-      if (visible.isEmpty)
-        const Padding(
-          padding: EdgeInsets.only(top: Spacing.lg),
-          child: EmptyState.compact(
-            icon: Icons.history_outlined,
-            title: 'No reading activity',
-            subtitle: 'Reading and manual logs will appear here.',
-            alignment: Alignment.topCenter,
-          ),
-        )
-      else
-        ReadingActivityTimeline(
-          compact: true,
-          key: ValueKey((selected?.id, _activityKind, _bookId, _shelfId, _topicId, range.start, range.end)),
-          activities: visible,
-          provider: _provider,
-          timezone: timezone,
-          correctedIds: corrected,
-          range: range,
-        ),
-    ];
+      timeline: timeline,
+    );
   }
+
+  static const _empty = Padding(
+    padding: EdgeInsets.only(top: Spacing.lg),
+    child: EmptyState.compact(
+      icon: Icons.history_outlined,
+      title: 'No reading activity',
+      subtitle: 'Reading and manual logs will appear here.',
+      alignment: Alignment.topCenter,
+    ),
+  );
+
+  Widget _totals(BuildContext context, ActivitySummary totals) => Container(
+    padding: const EdgeInsets.only(top: Spacing.sm, bottom: Spacing.md),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(AppRadius.xl),
+    ),
+    child: Wrap(
+      spacing: Spacing.xl,
+      runSpacing: Spacing.md,
+      children: [
+        _activityTotal(
+          context,
+          '${totals.finishedBooks}',
+          totals.finishedBooks == 1 ? 'book completed' : 'books completed',
+        ),
+        _activityTotal(
+          context,
+          '${totals.pages}',
+          'pages read',
+        ),
+        _activityTotal(
+          context,
+          totals.seconds < 60 ? '${totals.seconds} sec' : formatDuration(totals.seconds ~/ 60),
+          'reading time',
+        ),
+      ],
+    ),
+  );
 
   Future<void> _pickDates() async {
     final dates = await showAppDateRangePicker(
@@ -284,7 +392,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     );
 
     if (dates != null && mounted) {
-      setState(() {
+      _filter(() {
         _filterDates = dates;
         _activityYear = dates.end.year;
       });
@@ -313,7 +421,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
             }.entries)
               DropdownMenuItem(value: value.key, child: Text(value.value)),
           ],
-          onChanged: (value) => setState(() => _activityKind = value!),
+          onChanged: (value) => _filter(() => _activityKind = value!),
         ),
       ),
       ActivitySearchFilter(
@@ -323,7 +431,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
         selectedId: selected?.id,
         selectedLabel: selected?.displayTitle,
         options: _goalOptions,
-        onChanged: (id) => setState(() => _filterGoal = id),
+        onChanged: (id) => _filter(() => _filterGoal = id),
       ),
       ActivitySearchFilter(
         width: 180,
@@ -332,19 +440,19 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
         selectedId: _bookId,
         selectedLabel: _bookLabel(store),
         options: _bookOptions,
-        onChanged: (id) => setState(() => _bookId = id),
+        onChanged: (id) => _filter(() => _bookId = id),
       ),
       if (shelves.isNotEmpty || _shelfId != null)
-        _membership('Shelf', shelves, _shelfId, (value) => setState(() => _shelfId = value)),
+        _membership('Shelf', shelves, _shelfId, (value) => _filter(() => _shelfId = value)),
       if (topics.isNotEmpty || _topicId != null)
-        _membership('Topic', topics, _topicId, (value) => setState(() => _topicId = value)),
+        _membership('Topic', topics, _topicId, (value) => _filter(() => _topicId = value)),
       Align(
         alignment: AlignmentDirectional.centerStart,
         widthFactor: 1,
         child: StatisticsDateRangeButton(
           dates: _filterDates,
           onPressed: _pickDates,
-          onClear: () => setState(() => _filterDates = null),
+          onClear: () => _filter(() => _filterDates = null),
         ),
       ),
     ];
@@ -392,7 +500,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
       return null;
     }
 
-    return store.getBook(id)?.title ??
+    return store.bookForHistory(id)?.title ??
         store.readingActivities.where((entry) => entry.bookId == id).firstOrNull?.bookTitle ??
         'Removed book';
   }
@@ -401,7 +509,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     final store = _provider.store;
     final selectedId = _bookId;
 
-    if (selectedId != null && store.getBook(selectedId) == null) {
+    if (selectedId != null && store.bookForHistory(selectedId) == null) {
       final title = _bookLabel(store)!;
 
       if (title.toLowerCase().contains(query)) {
@@ -409,7 +517,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
       }
     }
 
-    for (final book in store.storedBooks) {
+    for (final book in store.historyBooks) {
       if (query.isEmpty ||
           book.title.toLowerCase().contains(query) ||
           book.allAuthors.toLowerCase().contains(query) ||

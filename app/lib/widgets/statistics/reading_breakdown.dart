@@ -117,10 +117,7 @@ class _ReadingBreakdownState extends State<ReadingBreakdown> {
         if (overlaps) Text('Books can appear in more than one group.', style: Theme.of(context).textTheme.bodySmall),
         if (total == 0)
           EmptyState.compact(
-            icon: Icons.category_outlined,
-            title: _metric == BreakdownMetric.books
-                ? 'No books in your library'
-                : 'No data for current books in this range',
+            title: _metric == BreakdownMetric.books ? 'No books in your library' : 'No data in this range',
           )
         else
           for (final group in groups.take(_expanded ? groups.length : 5))

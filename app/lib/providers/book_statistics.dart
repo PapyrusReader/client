@@ -6,58 +6,92 @@ import 'package:papyrus/models/reading_goal.dart';
 
 String statisticsTime(int seconds) => seconds < 60 ? '${seconds}s' : formatDuration(seconds ~/ 60);
 
+String statisticsPages(num pages) => pages > 0 && pages < 1 ? '<1' : pages.floor().toString();
+
 class BookStatistics {
-  BookStatistics(this.id, this.book, this.totals)
-    : sessions = groupReadingActivities(totals.activities.where((entry) => entry.kind == 'reading'));
+  BookStatistics(this.id, this.book, this.totals, {required this.isRemoved, List<ReadingActivity>? sessions})
+    : sessions = sessions ?? _sessions(totals);
 
   final String id;
   final Book? book;
+  final bool isRemoved;
+  String get authors => (book?.allAuthors ?? '').trim();
   final GoalProgress totals;
   final List<ReadingActivity> sessions;
 
   String get title => book?.title ?? totals.activities.firstOrNull?.bookTitle ?? 'Removed book';
   String get timeLabel => totals.seconds == 0 ? '—' : statisticsTime(totals.seconds);
-  String get pagesLabel => totals.pages == 0 ? '—' : '${totals.estimated ? '≈' : ''}${totals.pages.floor()}';
+  String get pagesLabel => totals.pages == 0 ? '—' : statisticsPages(totals.pages);
 
-  DateTime? get firstRead {
-    if (sessions.isEmpty) {
-      return null;
+  String get readingSpeedLabel {
+    if (totals.pages <= 0 || totals.seconds <= 0) {
+      return '—';
     }
 
-    final first = sessions.last.startTime;
-    return (first.isBefore(totals.range.start) ? totals.range.start : first).toLocal();
+    final pagesPerHour = totals.pages * Duration.secondsPerHour / totals.seconds;
+    return '${pagesPerHour.toStringAsFixed(1)} pages/hr';
   }
 
-  late final DateTime? lastRead = _lastRead();
+  late final _dates = _readingDates();
+  DateTime? get firstRead => _dates.first;
+  DateTime? get lastRead => _dates.last;
 
-  DateTime? _lastRead() {
-    if (sessions.isEmpty) {
-      return null;
+  ({DateTime? first, DateTime? last}) _readingDates() {
+    DateTime? first;
+    DateTime? last;
+
+    for (final entry in totals.activities) {
+      if (entry.kind != 'reading') continue;
+
+      final start = entry.startTime.isBefore(totals.range.start) ? totals.range.start : entry.startTime;
+      final end = entry.endTime.isAfter(totals.elapsedEnd) ? totals.elapsedEnd : entry.endTime;
+      // Intervals end exclusively. A pages-only log belongs to its exact timestamp.
+      final point = end.isAfter(start) ? end.subtract(const Duration(microseconds: 1)) : end;
+
+      if (first == null || start.isBefore(first)) first = start;
+      if (last == null || point.isAfter(last)) last = point;
     }
 
-    final end = sessions.map((session) => session.endTime).reduce((left, right) => left.isAfter(right) ? left : right);
-    final last = end.isAfter(totals.range.end) ? totals.range.end : end;
-    return (last.isAfter(firstRead!) ? last.subtract(const Duration(microseconds: 1)) : last).toLocal();
+    return (first: first?.toLocal(), last: last?.toLocal());
   }
+}
+
+List<ReadingActivity> _sessions(GoalProgress totals) =>
+    groupReadingActivities(totals.activities.where((entry) => entry.kind == 'reading'));
+
+typedef BookReadingTotals = ({String id, GoalProgress totals, List<ReadingActivity> sessions});
+
+GoalProgress lifetimeBookTotals(String id, List<ReadingActivity> entries, DateTime now, String timezone) {
+  final today = now.toLocal();
+  final start = entries.fold(
+    today,
+    (first, entry) => entry.startTime.isBefore(first) ? entry.startTime.toLocal() : first,
+  );
+  return projectReadingTotals(
+    entries,
+    DateTime(start.year, start.month, start.day),
+    DateTime(today.year, today.month, today.day + 1),
+    timezone: timezone,
+    bookId: id,
+    now: now,
+  );
 }
 
 /// Partition credited records once so each projection only scans its own book.
 /// Completion-only titles can predate the reading ledger.
-List<BookStatistics> readingByBook(DataStore store, GoalProgress period, Set<String> completed) {
+List<BookReadingTotals> readingByBook(GoalProgress period, Set<String> completed, {required bool allTime}) {
   final groups = <String, List<ReadingActivity>>{for (final id in completed) id: []};
 
   for (final entry in period.activities) {
     groups.putIfAbsent(entry.bookId, () => []).add(entry);
   }
 
-  return [
-    for (final group in groups.entries)
-      BookStatistics(
-        group.key,
-        store.getBook(group.key),
-        projectGoal(period.goal, group.value, period.range.end, period: period.range),
-      ),
-  ];
+  return groups.entries.map((group) {
+    final totals = allTime
+        ? lifetimeBookTotals(group.key, group.value, period.elapsedEnd, period.goal.timezone)
+        : projectGoal(period.goal, group.value, period.elapsedEnd, period: period.range);
+    return (id: group.key, totals: totals, sessions: _sessions(totals));
+  }).toList();
 }
 
 enum BreakdownMetric {
@@ -79,7 +113,7 @@ enum BreakdownMetric {
     return switch (this) {
       books => '$count ${count == 1 ? 'book' : 'books'}',
       time => statisticsTime(value.round()),
-      pages => '$count ${count == 1 ? 'page' : 'pages'}',
+      pages => '${statisticsPages(value)} ${value > 0 && count <= 1 ? 'page' : 'pages'}',
     };
   }
 }
@@ -122,7 +156,7 @@ enum ReadingCategory {
 
 typedef ReadingDistribution = ({List<ReadingGroup> groups, double total, bool overlaps});
 
-/// All categories describe the current library. Only Time and Pages use the selected period.
+/// Counts reflect the library. Time and pages also include retained reading history.
 ReadingDistribution groupBooks(
   DataStore store,
   List<BookStatistics> period,
@@ -134,6 +168,7 @@ ReadingDistribution groupBooks(
   var overlaps = false;
 
   void add(Book book, double value) {
+    if (value <= 0) return;
     final labels = category.labels(book, store);
     total += value;
     overlaps |= labels.length > 1;
@@ -151,6 +186,8 @@ ReadingDistribution groupBooks(
     }
   } else {
     for (final row in period) {
+      // A removed book has no current shelf membership.
+      if (category == ReadingCategory.shelf && row.isRemoved) continue;
       final book = row.book;
 
       if (book != null) {

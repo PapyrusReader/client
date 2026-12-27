@@ -1,6 +1,6 @@
 import 'package:papyrus/goals/goal_progress.dart';
 
-typedef _Interval = (double, double);
+typedef _Interval = (int, int);
 
 class ReadingPatterns {
   const ReadingPatterns(this.weekdays, this.timeOfDay);
@@ -31,10 +31,14 @@ class ReadingPatterns {
     int? average(int index) {
       final offset = (index + 1 - first.weekday) % 7;
       final occurrences = (count + 6 - offset) ~/ 7;
-      return occurrences == 0 ? null : (unionLength(days[index]) / occurrences).round();
+      return occurrences == 0
+          ? null
+          : (unionMicroseconds(days[index]) / Duration.microsecondsPerSecond / occurrences).round();
     }
 
-    return ReadingPatterns(List.generate(7, average), [for (final band in bands) unionLength(band).round()]);
+    return ReadingPatterns(List.generate(7, average), [
+      for (final band in bands) (unionMicroseconds(band) / Duration.microsecondsPerSecond).round(),
+    ]);
   }
 
   // Split in civil time, measure in elapsed seconds, and merge overlaps across books.
@@ -42,10 +46,10 @@ class ReadingPatterns {
     var start = interval.$1;
 
     while (start < interval.$2) {
-      final local = DateTime.fromMicrosecondsSinceEpoch((start * 1000000).round());
+      final local = DateTime.fromMicrosecondsSinceEpoch(start);
       final index = local.hour ~/ hoursPerBand;
       final boundary = DateTime(local.year, local.month, local.day, (index + 1) * hoursPerBand);
-      final next = boundary.microsecondsSinceEpoch / 1000000;
+      final next = boundary.microsecondsSinceEpoch;
       final stop = next < interval.$2 ? next : interval.$2;
       days[local.weekday - 1].add((start, stop));
       bands?[index].add((start, stop));

@@ -1,57 +1,26 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
-import 'package:intl/intl.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:papyrus/providers/statistics_overview.dart';
 import 'package:papyrus/data/data_store.dart';
-import 'package:papyrus/models/daily_activity.dart';
+
 import 'package:papyrus/providers/book_statistics.dart';
 import 'package:papyrus/providers/reading_patterns.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/models/genre_stats.dart';
+import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/reading_streak.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
 import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/goals/goal_progress.dart';
 
+export 'package:papyrus/providers/statistics_overview.dart'
+    show StatisticsActivity, StatisticsBucketSize, PreviousPeriod;
+
 /// Time period for statistics filtering.
 enum StatsPeriod { week, month, year, allTime, custom }
-
-enum StatisticsBucketSize { day, month, year }
-
-typedef PreviousPeriod = ({GoalRange range, int seconds, int pages, int completed, int days});
-
-/// A chart interval with exact values and explicit calendar boundaries.
-class StatisticsActivity extends DailyActivity {
-  StatisticsActivity({
-    required super.date,
-    required this.endDate,
-    required this.seconds,
-    required this.pages,
-    required this.bucketSize,
-    required super.booksRead,
-  }) : super(readingMinutes: seconds ~/ 60, pagesRead: pages.floor());
-
-  final DateTime endDate;
-  final int seconds;
-  final double pages;
-  final StatisticsBucketSize bucketSize;
-
-  double get minutes => seconds / 60;
-
-  String get intervalLabel => switch (bucketSize) {
-    StatisticsBucketSize.day => DateFormat.yMMMd().format(date),
-    StatisticsBucketSize.month => DateFormat.yMMM().format(date),
-    StatisticsBucketSize.year => DateFormat.y().format(date),
-  };
-
-  String get axisLabel => switch (bucketSize) {
-    StatisticsBucketSize.day => DateFormat.MMMd().format(date),
-    StatisticsBucketSize.month => DateFormat('MMM yy').format(date),
-    StatisticsBucketSize.year => DateFormat.y().format(date),
-  };
-
-  @override
-  String get readingTimeLabel => seconds > 0 && seconds < 60 ? '${seconds}s' : super.readingTimeLabel;
-}
 
 /// Reading session statistics.
 class SessionStats {
@@ -104,12 +73,19 @@ class SessionStats {
 /// Provider for statistics page state management.
 /// Uses DataStore as the single source of truth.
 class StatisticsProvider extends ChangeNotifier {
-  StatisticsProvider({DateTime Function()? now}) : _now = now ?? DateTime.now;
+  StatisticsProvider({DateTime Function()? now, this.deferLoading = false}) : _now = now ?? DateTime.now;
+
+  final bool deferLoading;
+  int _revision = 0;
+  bool get hasResults => _periodTotals != null;
+  int _completed = 0;
+  ({DateTime start, DateTime end})? _range;
 
   final DateTime Function() _now;
   GoalProgress? _periodTotals;
-  ReadingPatterns? _patterns;
-  ReadingPatterns get patterns => _patterns ??= ReadingPatterns.fromPeriod(_periodTotals!);
+  static const _emptyPatterns = ReadingPatterns([null, null, null, null, null, null, null], [0, 0, 0, 0, 0, 0]);
+  ReadingPatterns _patterns = _emptyPatterns;
+  ReadingPatterns get patterns => _patterns;
   PreviousPeriod? _previous;
   PreviousPeriod? get previous => _previous;
   DataStore? _dataStore;
@@ -127,7 +103,6 @@ class StatisticsProvider extends ChangeNotifier {
 
   // Chart data
   List<StatisticsActivity> _readingTimeData = [];
-  List<StatisticsActivity> _pagesReadData = [];
 
   ReadingStreak _streak = ReadingStreak.empty;
 
@@ -135,20 +110,57 @@ class StatisticsProvider extends ChangeNotifier {
   void attach(DataStore dataStore) {
     if (_dataStore != dataStore) {
       _dataStore?.removeListener(_onDataStoreChanged);
+      _clearResults();
       _dataStore = dataStore;
       _dataStore!.addListener(_onDataStoreChanged);
-      _updateDataForPeriod();
-      notifyListeners();
+      _onDataStoreChanged();
     }
   }
 
+  // Only keep the three bounded presets. Custom and lifetime ranges can
+  // include the whole ledger, so retain those only while displayed.
+  final _presets = <StatsPeriod, OverviewResult>{};
+  (DateTime, String)? _cacheDay;
+  Map<LibraryReadingStatus, int>? _statuses;
+  final _bookGroups = <ReadingCategory, ReadingDistribution>{};
+
+  void _clearResults() {
+    _periodTotals = null;
+    _bookStats = [];
+    _readingTimeData = [];
+    _patterns = _emptyPatterns;
+    _previous = null;
+    _completed = 0;
+    _streak = ReadingStreak.empty;
+  }
+
   void _onDataStoreChanged() {
-    _updateDataForPeriod();
+    _firstRead = null;
+    _statuses = null;
+    _bookGroups.clear();
+    _presets.clear();
+    _cacheDay = null;
+    _periodChanged();
+  }
+
+  void _periodChanged() {
+    _range = null;
+
+    if (deferLoading || _dataStore?.history != null) {
+      unawaited(_loadPeriod());
+      return;
+    }
+
+    if (_dataStore != null) {
+      _apply(calculateOverview(_input()));
+    }
+
     notifyListeners();
   }
 
   @override
   void dispose() {
+    _revision++;
     _dataStore?.removeListener(_onDataStoreChanged);
     super.dispose();
   }
@@ -161,44 +173,10 @@ class StatisticsProvider extends ChangeNotifier {
   DateTime? get customEndDate => _customEndDate;
 
   /// Total books completed in the selected period.
-  int get totalBooks {
-    if (_dataStore == null) {
-      return 0;
-    }
-
-    final range = _getDateRangeForPeriod();
-    return _completedBooks(range.start, range.end).length;
-  }
-
-  Set<String> _completedBooks(DateTime start, DateTime end) {
-    final store = _dataStore;
-
-    if (store == null) {
-      return {};
-    }
-
-    final trackedBooks = store.readingActivities
-        .where((activity) => activity.kind == 'completion')
-        .map((activity) => activity.bookId)
-        .toSet();
-
-    return {
-      for (final activity in store.effectiveReadingActivities)
-        if (activity.kind == 'completion' && !activity.endTime.isBefore(start) && activity.endTime.isBefore(end))
-          activity.bookId,
-      // Pre-ledger completion dates remain history without contributing to new goals.
-      for (final book in store.books)
-        if (!trackedBooks.contains(book.id) &&
-            book.completedAt != null &&
-            store.isAfterStatisticsReset(book.completedAt!) &&
-            !book.completedAt!.isBefore(start) &&
-            book.completedAt!.isBefore(end))
-          book.id,
-    };
-  }
+  int get totalBooks => _completed;
 
   /// Goals completed in the selected period.
-  int get goalsCompleted {
+  Future<int> get goalsCompleted async {
     if (_dataStore == null) {
       return 0;
     }
@@ -221,18 +199,19 @@ class StatisticsProvider extends ChangeNotifier {
       }
     }
 
-    return periods.values
-        .where(
-          (goal) =>
-              !goal.endDate.isBefore(range.start) &&
-              goal.endDate.isBefore(range.end) &&
-              projectGoal(goal, _dataStore!.readingActivities, now).reached,
-        )
-        .length;
+    final relevant = periods.values.where(
+      (goal) => !goal.endDate.isBefore(range.start) && goal.endDate.isBefore(range.end),
+    );
+    if (relevant.isEmpty) return 0;
+    final start = relevant.map((goal) => goal.startDate).reduce((a, b) => a.isBefore(b) ? a : b);
+    final store = _dataStore!;
+    final entries = await store.history?.entries(range: GoalRange(start, range.end)) ?? store.readingActivities;
+    return relevant.where((goal) => projectGoal(goal, entries, now).reached).length;
   }
 
   int get totalReadingSeconds => _periodTotals?.seconds ?? 0;
   int get totalReadingMinutes => totalReadingSeconds ~/ 60;
+  String get pagesReadLabel => statisticsPages(_periodTotals?.pages ?? 0);
   int get pagesRead => (_periodTotals?.pages ?? 0).floor();
   bool get hasEstimatedPages => _periodTotals?.estimated ?? false;
 
@@ -243,7 +222,9 @@ class StatisticsProvider extends ChangeNotifier {
   List<BookStatistics> get bookStats => _bookStats;
   int get booksRead => _bookStats.length;
 
-  Map<LibraryReadingStatus, int> get libraryStatuses {
+  Map<LibraryReadingStatus, int> get libraryStatuses => _statuses ??= _countStatuses();
+
+  Map<LibraryReadingStatus, int> _countStatuses() {
     final counts = {for (final status in LibraryReadingStatus.values) status: 0};
 
     for (final book in _dataStore!.storedBooks) {
@@ -255,11 +236,12 @@ class StatisticsProvider extends ChangeNotifier {
 
   int get periodDays {
     final range = _getDateRangeForPeriod();
-    return DateTime.utc(
-      range.end.year,
-      range.end.month,
-      range.end.day,
-    ).difference(DateTime.utc(range.start.year, range.start.month, range.start.day)).inDays.clamp(1, 1000000);
+    return _calendarDays(range.start, range.end);
+  }
+
+  int _calendarDays(DateTime start, DateTime end) {
+    DateTime date(DateTime value) => DateTime.utc(value.year, value.month, value.day);
+    return date(end).difference(date(start)).inDays.clamp(1, 1000000);
   }
 
   String get activityIntervalLabel => switch (bucketSize) {
@@ -273,11 +255,15 @@ class StatisticsProvider extends ChangeNotifier {
       return StatisticsBucketSize.month;
     }
 
-    if (periodDays <= 60) {
+    return _bucketFor(periodDays);
+  }
+
+  StatisticsBucketSize _bucketFor(int days) {
+    if (days <= 60) {
       return StatisticsBucketSize.day;
     }
 
-    return periodDays <= 366 * 5 ? StatisticsBucketSize.month : StatisticsBucketSize.year;
+    return days <= 366 * 5 ? StatisticsBucketSize.month : StatisticsBucketSize.year;
   }
 
   SessionStats get sessionStats => SessionStats(
@@ -288,10 +274,17 @@ class StatisticsProvider extends ChangeNotifier {
   );
 
   List<StatisticsActivity> get readingTimeData => _readingTimeData;
-  List<StatisticsActivity> get pagesReadData => _pagesReadData;
-  ReadingDistribution readingGroups(ReadingCategory category, BreakdownMetric metric) => _dataStore == null
-      ? (groups: const [], total: 0.0, overlaps: false)
-      : groupBooks(_dataStore!, bookStats, category, metric);
+  List<StatisticsActivity> get pagesReadData => _readingTimeData;
+  ReadingDistribution readingGroups(ReadingCategory category, BreakdownMetric metric) {
+    final store = _dataStore;
+    if (store == null) return (groups: const [], total: 0.0, overlaps: false);
+
+    if (metric == BreakdownMetric.books) {
+      return _bookGroups.putIfAbsent(category, () => groupBooks(store, bookStats, category, metric));
+    }
+
+    return groupBooks(store, bookStats, category, metric);
+  }
 
   /// Only build rows for inactive books when their group is opened.
   List<BookStatistics> booksForGroup(ReadingGroup group) {
@@ -300,7 +293,7 @@ class StatisticsProvider extends ChangeNotifier {
     late final empty = projectGoal(period.goal, const [], period.range.end, period: period.range);
 
     return [
-      for (final id in group.bookIds) byId[id] ?? BookStatistics(id, _dataStore!.getBook(id), empty),
+      for (final id in group.bookIds) byId[id] ?? BookStatistics(id, _dataStore!.getBook(id), empty, isRemoved: false),
     ];
   }
 
@@ -369,21 +362,94 @@ class StatisticsProvider extends ChangeNotifier {
   bool get hasCustomRange =>
       _selectedPeriod == StatsPeriod.custom && _customStartDate != null && _customEndDate != null;
 
-  /// Loads statistics data. With DataStore, this is mainly for loading state UX.
-  Future<void> loadStatistics() async {
-    _isLoading = true;
+  Future<void> loadStatistics() {
+    _cacheDay = null;
+    return _loadPeriod();
+  }
+
+  Future<void> _loadPeriod() async {
+    final revision = ++_revision;
+    _range = null;
+    final store = _dataStore;
     _error = null;
+    _isLoading = true;
+
+    if (store == null || !store.isLoaded) {
+      _clearResults();
+      _isLoading = store?.libraryLoadError == null;
+      if (!_isLoading) {
+        _error = 'Unable to load your library.';
+      }
+
+      notifyListeners();
+      return;
+    }
+
     notifyListeners();
 
     try {
-      _updateDataForPeriod();
-      _isLoading = false;
-      notifyListeners();
-    } catch (error) {
-      _error = 'Failed to load statistics: $error';
-      _isLoading = false;
-      notifyListeners();
+      // Let the selected control and progress indicator paint first.
+      await SchedulerBinding.instance.endOfFrame;
+
+      if (revision != _revision) return;
+
+      final now = _now();
+      final day = (DateTime(now.year, now.month, now.day), GoalCalendar.systemTimezone);
+      if (_cacheDay != day) _presets.clear();
+
+      final result = _presets[_selectedPeriod] ?? await _calculatePeriod(_cacheDay == day ? _streak : null);
+
+      if (revision != _revision) return;
+
+      _cacheDay = day;
+      if (_selectedPeriod != StatsPeriod.custom && _selectedPeriod != StatsPeriod.allTime) {
+        _presets[_selectedPeriod] = result;
+      }
+      _apply(result);
+    } catch (error, stack) {
+      if (revision != _revision) return;
+
+      debugPrint('Loading statistics failed: $error\n$stack');
+      _error = 'Unable to load statistics.';
     }
+
+    _isLoading = false;
+    notifyListeners();
+  }
+
+  DateTime? _firstRead;
+
+  Future<OverviewResult> _calculatePeriod(ReadingStreak? streak) async {
+    final history = _dataStore!.history;
+    final revision = _revision;
+    List<ReadingActivity>? ledger;
+    if (history != null) {
+      final now = _now();
+      final timezone = GoalCalendar.systemTimezone;
+      if (_selectedPeriod == StatsPeriod.allTime) {
+        final first = await history.firstRead();
+        if (revision != _revision) throw StateError('Range changed');
+        _firstRead = first?.toLocal();
+        _range = null;
+      }
+      final range = _getDateRangeForPeriod();
+      final previous = _comparisonRange(range.start, range.end);
+      if (streak == null) {
+        final daily = await history.dailyMicroseconds(timezone, now);
+        streak = readingStreak(
+          daily.keys.where((day) => daily[day]! >= 5 * Duration.microsecondsPerMinute),
+          now,
+          timezone,
+        );
+      }
+      if (revision != _revision) throw StateError('Range changed');
+      ledger = await history.entries(range: GoalRange(previous?.start ?? range.start, range.end));
+      if (revision != _revision) throw StateError('Range changed');
+    }
+    final input = _input(streak: streak, ledger: ledger);
+    return input.ledger.length < 200
+        ? calculateOverview(input)
+        : compute(calculateOverview, input, debugLabel: 'statistics-overview');
   }
 
   /// Sets the selected time period and reloads data.
@@ -396,8 +462,7 @@ class StatisticsProvider extends ChangeNotifier {
         _customEndDate = null;
       }
 
-      _updateDataForPeriod();
-      notifyListeners();
+      _periodChanged();
     }
   }
 
@@ -406,8 +471,7 @@ class StatisticsProvider extends ChangeNotifier {
     _selectedPeriod = StatsPeriod.custom;
     _customStartDate = startDate;
     _customEndDate = endDate;
-    _updateDataForPeriod();
-    notifyListeners();
+    _periodChanged();
   }
 
   /// Refreshes statistics data.
@@ -415,10 +479,13 @@ class StatisticsProvider extends ChangeNotifier {
     await loadStatistics();
   }
 
-  ({DateTime start, DateTime end}) _getDateRangeForPeriod([StatsPeriod? period]) {
+  ({DateTime start, DateTime end}) _getDateRangeForPeriod([StatsPeriod? period]) =>
+      period == null ? _range ??= _periodRange(_selectedPeriod) : _periodRange(period);
+
+  ({DateTime start, DateTime end}) _periodRange(StatsPeriod period) {
     final now = _now();
 
-    switch (period ?? _selectedPeriod) {
+    switch (period) {
       case StatsPeriod.week:
         final weekStart = DateTime(now.year, now.month, now.day - now.weekday + 1);
         return (
@@ -435,16 +502,16 @@ class StatisticsProvider extends ChangeNotifier {
             if (activity.kind == 'completion') activity.bookId,
         };
 
-        final dates = <DateTime>[
+        final first = <DateTime>[
+          ?_firstRead,
           for (final activity in _dataStore?.effectiveReadingActivities ?? <ReadingActivity>[])
             activity.startTime.toLocal(),
-          for (final book in _dataStore?.books ?? [])
+          for (final book in _dataStore?.historyBooks ?? <Book>[])
             if (book.completedAt != null &&
                 _dataStore!.isAfterStatisticsReset(book.completedAt!) &&
                 !trackedBooks.contains(book.id))
               book.completedAt!.toLocal(),
-        ].where((date) => !date.isAfter(now)).toList()..sort();
-        final first = dates.isEmpty ? now : dates.first;
+        ].fold(now, (earliest, date) => date.isBefore(earliest) ? date : earliest);
         return (start: DateTime(first.year, first.month, first.day), end: DateTime(now.year, now.month, now.day + 1));
       case StatsPeriod.custom:
         if (_customStartDate != null && _customEndDate != null) {
@@ -492,146 +559,72 @@ class StatisticsProvider extends ChangeNotifier {
     }
   }
 
-  void _updateComparison(DateTime start, DateTime end) {
-    final range = _comparisonRange(start, end);
-    final store = _dataStore;
-
-    if (range == null || store == null) {
-      _previous = null;
-      return;
-    }
-
-    final totals = store.activityTotals(range.start, range.end);
-    _previous = (
-      range: range,
-      seconds: totals.seconds,
-      pages: totals.pages.floor(),
-      completed: _completedBooks(range.start, range.end).length,
-      days: totals.days,
-    );
-  }
-
-  BookStatistics allTimeBook(BookStatistics row) {
-    final range = _getDateRangeForPeriod(StatsPeriod.allTime);
-    final totals = _dataStore!.activityTotals(range.start, range.end, bookId: row.id);
-    return BookStatistics(row.id, row.book, totals);
+  Future<BookStatistics> allTimeBook(BookStatistics row) async {
+    final store = _dataStore!;
+    final history = store.history;
+    final entries = history == null
+        ? store.effectiveReadingActivities.where((entry) => entry.bookId == row.id).toList()
+        : await history.entries(bookId: row.id);
+    if (_dataStore != store || store.history != history) throw StateError('The library changed.');
+    final totals = lifetimeBookTotals(row.id, entries, _now(), GoalCalendar.systemTimezone);
+    return BookStatistics(row.id, row.book, totals, isRemoved: row.isRemoved);
   }
 
   List<StatisticsActivity> bookChart(BookStatistics row, {required bool allTime}) {
     final range = row.totals.range;
-    final days = range.end.difference(range.start).inDays;
-    final size = switch (days) {
-      <= 60 => StatisticsBucketSize.day,
-      <= 366 * 5 => StatisticsBucketSize.month,
-      _ => StatisticsBucketSize.year,
-    };
-
-    return _generateActivityData(book: row, lifetimeSize: allTime ? size : null);
-  }
-
-  void _updateDataForPeriod() {
-    final range = _getDateRangeForPeriod();
-    _periodTotals = _dataStore?.activityTotals(range.start, range.end);
-    _patterns = null;
-    _updateComparison(range.start, range.end);
-    _bookStats = _periodTotals == null
-        ? []
-        : readingByBook(_dataStore!, _periodTotals!, _completedBooks(range.start, range.end));
-
-    final now = _now();
-    final qualified = _dataStore?.activityTotals(DateTime.utc(1900), now.toUtc()).qualifiedDays.toList() ?? [];
-    qualified.sort();
-    var best = 0;
-    var run = 0;
-    DateTime? previous;
-
-    for (final day in qualified) {
-      run = previous != null && GoalCalendar.nextDay(previous, GoalCalendar.systemTimezone) == day ? run + 1 : 1;
-
-      if (run > best) {
-        best = run;
-      }
-
-      previous = day;
-    }
-
-    final days = qualified.toSet();
-    var cursor = GoalCalendar.midnight(now, GoalCalendar.systemTimezone);
-
-    if (!days.contains(cursor)) {
-      cursor = GoalCalendar.dayOffset(cursor, -1, GoalCalendar.systemTimezone);
-    }
-
-    var current = 0;
-
-    while (days.contains(cursor)) {
-      current++;
-      cursor = GoalCalendar.dayOffset(cursor, -1, GoalCalendar.systemTimezone);
-    }
-
-    final local = GoalCalendar.local(now, GoalCalendar.systemTimezone);
-
-    _streak = ReadingStreak(
-      currentStreak: current,
-      bestStreak: best,
-      daysThisMonth: qualified.where((date) {
-        final day = GoalCalendar.local(date, GoalCalendar.systemTimezone);
-        return day.year == local.year && day.month == local.month;
-      }).length,
-      totalDaysInMonth: DateTime(local.year, local.month + 1, 0).day,
+    final chart = _getChartDateRange();
+    return readingChart(
+      row.totals,
+      allTime ? range.start.toLocal() : chart.start,
+      allTime ? range.end.toLocal() : chart.end,
+      allTime ? _bucketFor(_calendarDays(range.start.toLocal(), range.end.toLocal())) : bucketSize,
     );
-
-    _readingTimeData = _generateActivityData();
-    _pagesReadData = _readingTimeData;
   }
 
-  List<StatisticsActivity> _generateActivityData({BookStatistics? book, StatisticsBucketSize? lifetimeSize}) {
-    final store = _dataStore;
+  OverviewInput _input({ReadingStreak? streak, List<ReadingActivity>? ledger}) {
+    final store = _dataStore!;
+    final range = _getDateRangeForPeriod();
+    final tracked = {
+      for (final entry in store.readingActivities)
+        if (entry.kind == 'completion') entry.bookId,
+    };
+    return (
+      allTime: _selectedPeriod == StatsPeriod.allTime,
+      ledger: ledger ?? store.readingActivities,
+      streak: streak,
+      legacyCompletions: {
+        for (final book in store.historyBooks)
+          if (!tracked.contains(book.id) && book.completedAt != null && store.isAfterStatisticsReset(book.completedAt!))
+            book.id: book.completedAt!,
+      },
+      timezone: GoalCalendar.systemTimezone,
+      now: _now(),
+      start: range.start,
+      end: range.end,
+      chartEnd: _getChartDateRange().end,
+      size: bucketSize,
+      previous: _comparisonRange(range.start, range.end),
+    );
+  }
 
-    if (store == null) {
-      return [];
-    }
-
-    final range = lifetimeSize == null
-        ? _getChartDateRange()
-        : (start: book!.totals.range.start.toLocal(), end: book.totals.range.end.toLocal());
-    final elapsedEnd = book?.totals.range.end.toLocal() ?? _getDateRangeForPeriod().end;
-    final size = lifetimeSize ?? bucketSize;
-    final activities = <StatisticsActivity>[];
-    var cursor = range.start;
-
-    while (cursor.isBefore(range.end)) {
-      final boundary = switch (size) {
-        StatisticsBucketSize.day => DateTime(cursor.year, cursor.month, cursor.day + 1),
-        StatisticsBucketSize.month => DateTime(cursor.year, cursor.month + 1),
-        StatisticsBucketSize.year => DateTime(cursor.year + 1),
-      };
-
-      final end = boundary.isAfter(range.end) ? range.end : boundary;
-      final dataEnd = end.isAfter(elapsedEnd) ? elapsedEnd : end;
-      GoalProgress? totals;
-
-      if (cursor.isBefore(dataEnd)) {
-        totals = book == null
-            ? store.activityTotals(cursor, dataEnd)
-            : projectGoal(book.totals.goal, book.totals.activities, dataEnd, period: GoalRange(cursor, dataEnd));
-      }
-
-      activities.add(
-        StatisticsActivity(
-          date: cursor,
-          endDate: end,
-          seconds: totals?.seconds ?? 0,
-          pages: totals?.pages ?? 0,
-          bucketSize: size,
-          booksRead: book == null && cursor.isBefore(dataEnd) ? _completedBooks(cursor, dataEnd).toList() : const [],
+  void _apply(OverviewResult result) {
+    final store = _dataStore!;
+    _periodTotals = result.period;
+    _patterns = result.patterns;
+    _previous = result.previous;
+    _completed = result.completed;
+    _bookStats = [
+      for (final row in result.books)
+        BookStatistics(
+          row.id,
+          store.bookForHistory(row.id),
+          row.totals,
+          isRemoved: store.getBook(row.id) == null,
+          sessions: row.sessions,
         ),
-      );
-
-      cursor = end;
-    }
-
-    return activities;
+    ];
+    _streak = result.streak;
+    _readingTimeData = result.chart;
   }
 
   String _formatShortDate(DateTime date) {

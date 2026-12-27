@@ -72,7 +72,7 @@ void main() {
     expect(provider.readingGroups(ReadingCategory.genre, BreakdownMetric.time).total, 0);
   });
 
-  test('removing a book keeps its reading history and excludes its time from all category shares', () async {
+  test('removed books contribute to historical metrics without rejoining the library', () async {
     final now = DateTime(2026, 12, 27, 12);
     final store = DataStore()
       ..loadData(
@@ -112,12 +112,13 @@ void main() {
     expect(provider.sessionStats.totalSessions, 2);
     expect(provider.daysRead, 1);
     expect(provider.totalBooks, 1);
-    expect(provider.bookStats.singleWhere((row) => row.book == null).title, 'b');
+    expect(provider.bookStats.singleWhere((row) => row.isRemoved).title, 'b');
     for (final category in ReadingCategory.values) {
       final time = provider.readingGroups(category, BreakdownMetric.time);
-      expect(time.total, 300);
-      expect(time.groups.single.value, 300);
-      expect(provider.booksForGroup(time.groups.single).single.id, 'a');
+      final ids = category == ReadingCategory.shelf ? ['a'] : ['a', 'b'];
+      expect(time.total, ids.length * 300);
+      expect(time.groups.expand(provider.booksForGroup).map((book) => book.id), unorderedEquals(ids));
+      expect(provider.readingGroups(category, BreakdownMetric.books).total, 1);
     }
   });
 }

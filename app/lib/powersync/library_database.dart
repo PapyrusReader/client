@@ -1,17 +1,19 @@
 import 'dart:convert';
-import 'package:papyrus/data/repositories/reading_timer_repository.dart';
-import 'package:papyrus/timer/reading_timer.dart';
-import 'package:papyrus/providers/enums/library_reading_status.dart';
-import 'package:papyrus/powersync/tracking_schema_version.dart';
-import 'package:papyrus/data/repositories/tracking_repository.dart';
-import 'package:papyrus/models/reading_goal.dart';
-import 'package:papyrus/models/reading_activity.dart';
-import 'package:papyrus/models/goal_period_record.dart';
 
 import 'package:papyrus/data/repositories/library_repository.dart';
+import 'package:papyrus/data/repositories/reading_timer_repository.dart';
+import 'package:papyrus/data/repositories/tracking_repository.dart';
 import 'package:papyrus/models/book.dart';
+import 'package:papyrus/models/goal_period_record.dart';
+import 'package:papyrus/models/reading_activity.dart';
+import 'package:papyrus/models/reading_goal.dart';
+import 'package:papyrus/powersync/activity_history.dart';
 import 'package:papyrus/powersync/library_row_mapper.dart';
 import 'package:papyrus/powersync/powersync_book_mapper.dart';
+import 'package:papyrus/powersync/removed_books.dart';
+import 'package:papyrus/powersync/tracking_schema_version.dart';
+import 'package:papyrus/providers/enums/library_reading_status.dart';
+import 'package:papyrus/timer/reading_timer.dart';
 import 'package:powersync/powersync.dart';
 import 'package:sqlite_async/sqlite_async.dart';
 
@@ -143,8 +145,12 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     }
   }
 
-  Future<void> delete(String table, String id) => write((tx) async {
+  late final removedBooks = RemovedBooks(synced: profileId != null);
+
+  Future<void> delete(String table, String id, {String? thumbnail}) => write((tx) async {
     if (table == 'books') {
+      await removedBooks.retain(tx, id, await _statisticsResetAt(tx), thumbnail);
+
       for (final dependent in ['notes', 'annotations', 'bookmarks', 'book_shelves', 'book_tags']) {
         await tx.execute('DELETE FROM $dependent WHERE book_id = ?', [id]);
       }
@@ -211,7 +217,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
   // server corrections can reuse an ID with a different payload.
   Map<String, (String, ReadingActivity)> _activityCache = {};
 
-  Future<LibrarySnapshot> snapshot() => database.readTransaction((tx) async {
+  Future<LibrarySnapshot> snapshot({bool indexed = false}) => database.readTransaction((tx) async {
     Future<List<T>> rows<T>(LibraryRowMapper<T> mapper) async => (await tx.getAll(
       'SELECT * FROM ${mapper.table}',
     )).map((row) => mapper.fromRow(Map<String, dynamic>.from(row))).toList();
@@ -257,10 +263,24 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
       return next.values.map((row) => row.$2).toList();
     }
 
+    final cutoff = await _statisticsResetAt(tx);
+    final history = LocalActivityHistory(database, cutoff, checkActive);
+    final index = indexed ? await history.index(tx) : null;
+    final ledger = index?.completions ?? await activities();
+    final readIds =
+        index?.books ??
+        {
+          for (final entry in ledger)
+            if (entry.kind != 'reversal' && (cutoff == null || entry.endTime.isAfter(cutoff))) entry.bookId,
+        };
+
     return LibrarySnapshot(
-      statisticsResetAt: await _statisticsResetAt(tx),
+      history: indexed ? history : null,
+      readBookIds: readIds,
+      removedBooks: await removedBooks.load(tx, readIds, cutoff),
+      statisticsResetAt: cutoff,
       goals: await trackingRows('reading_goals', ReadingGoal.fromJson),
-      activities: await activities(),
+      activities: ledger,
       goalPeriods: await trackingRows('goal_periods', GoalPeriodRecord.fromJson),
       books: (await tx.getAll(
         'SELECT * FROM books ORDER BY added_at DESC',
@@ -572,6 +592,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
       final latest = await _statisticsResetAt(tx);
 
       if (latest == null || statisticsResetAt.isAfter(latest)) {
+        await removedBooks.prune(tx, statisticsResetAt);
         await _trackingRow(tx, 'statistics_resets', {
           'id': profileId ?? '00000000-0000-0000-0000-000000000000',
           'reset_at': statisticsResetAt.toUtc().toIso8601String(),
@@ -682,7 +703,7 @@ class SqlEntityRepository<T> implements EntityRepository<T> {
   Future<void> delete(String id) => library.delete(mapper.table, id);
 }
 
-class ScopedBooks implements EditableBookRepository {
+class ScopedBooks implements EditableBookRepository, BookHistoryWriter {
   final LibraryDatabase library;
   ScopedBooks(this.library);
 
@@ -710,4 +731,7 @@ class ScopedBooks implements EditableBookRepository {
 
   @override
   Future<void> delete(String id) => library.delete('books', id);
+
+  @override
+  Future<void> deleteWithThumbnail(String id, String thumbnail) => library.delete('books', id, thumbnail: thumbnail);
 }

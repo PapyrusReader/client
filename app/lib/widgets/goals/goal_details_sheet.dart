@@ -54,7 +54,7 @@ class _GoalDetailsSheetState extends State<GoalDetailsSheet> {
 
       final progress = projectGoal(
         history?.goal ?? goal,
-        widget.provider.store.readingActivities,
+        widget.provider.progressEntries,
         widget.provider.now,
         period: history?.range,
         collectContributions: true,

@@ -1,17 +1,20 @@
 """Owned immutable activity, concurrent rules, and retained deletion history."""
 
+import base64
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from uuid import uuid4
 
 import pytest
+from PIL import Image
 from sqlalchemy import select
 
 from papyrus.core.exceptions import ForbiddenError, ValidationError
-from papyrus.models import SyncGoalPeriod, SyncReadingActivity, SyncReadingGoal
+from papyrus.models import MediaAsset, SyncBook, SyncGoalPeriod, SyncReadingActivity, SyncReadingGoal, User
 from papyrus.schemas.goal import GoalType
 from papyrus.schemas.sync import PowerSyncCrudMutation
 from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule, PeriodRecord, StatisticsReset
-from papyrus.services import goal_history, goals, progress
+from papyrus.services import goal_history, goals, media, progress
 from papyrus.services.sync import apply_powersync_upload_batch
 from tests.services.test_sync import _create_book, _create_user
 
@@ -66,6 +69,83 @@ async def setup(session, now: datetime | None = None):
     return owner.user_id, book.book_id, goal, activity
 
 
+@pytest.mark.parametrize("preview", ["absent", "pending", "malformed"])
+async def test_removed_book_keeps_metadata_and_thumbnail_until_history_resets(
+    test_session_maker, monkeypatch, tmp_path, preview
+):
+    monkeypatch.setattr(media, "media_root", lambda: tmp_path)
+    async with test_session_maker() as session:
+        owner, book_id, _, activity = await setup(session)
+        await apply_powersync_upload_batch(session, owner, [mutation("reading_activities", activity)])
+        book = await session.get(SyncBook, book_id)
+        cover = tmp_path / "source.png"
+        Image.new("RGB", (500, 800), "blue").save(cover)
+        asset = await media.import_media_path(session, owner, book_id=book_id, kind="cover_image", source_path=cover)
+        original = media.asset_path(asset)
+        book.custom_metadata = {"genre": "Essays", "reader_locator": {"position": 3}}
+        book.author = "Updated author"
+        book.co_authors = ["Coauthor"]
+        unread = await _create_book(session, await session.get(User, owner))
+        unread_id = unread.book_id
+        await session.commit()
+
+        batch = [PowerSyncCrudMutation(table="books", op="DELETE", id=str(key)) for key in [book_id, unread_id]]
+        if preview != "absent":
+            image_data = BytesIO()
+            Image.new("RGB", (108, 162), "red").save(image_data, "JPEG")
+            value = base64.b64encode(image_data.getvalue()).decode() if preview == "pending" else "invalid!"
+            batch[0].op_data = {"cover_image_url": f"data:image/jpeg;base64,{value}"}
+
+        async def fail_commit():
+            raise RuntimeError("Simulated commit failure")
+
+        with monkeypatch.context() as rollback:
+            rollback.setattr(session, "commit", fail_commit)
+            with pytest.raises(RuntimeError, match="Simulated commit failure"):
+                await apply_powersync_upload_batch(session, owner, batch)
+
+        assert original.exists()
+        assert not list(tmp_path.rglob("*.jpg"))
+        await apply_powersync_upload_batch(session, owner, batch)
+        await apply_powersync_upload_batch(session, owner, batch)
+        session.expire_all()
+        saved = await session.get(SyncBook, book_id)
+        assert saved.deleted_at is not None
+        assert saved.owner_user_id == owner
+        assert saved.author == "Updated author"
+        assert saved.co_authors == ["Coauthor"]
+        assert saved.custom_metadata == {"genre": "Essays"}
+        assert await session.get(SyncBook, unread_id) is None
+        assert not original.exists()
+        thumbnail = media.asset_path(await session.get(MediaAsset, saved.cover_media_id))
+        with Image.open(thumbnail) as image:
+            assert image.height == 162
+            red, _, blue = image.getpixel((0, 0))
+            assert (red > blue) == (preview == "pending")
+
+        stale = PowerSyncCrudMutation(table="books", op="PUT", id=str(book_id), op_data={"title": "Revived"})
+        assert await apply_powersync_upload_batch(session, owner, [stale]) == 0
+        assert saved.title == activity.book_title
+        later = activity.end_time + timedelta(seconds=1)
+        reversal = Activity(
+            id=uuid4(),
+            book_id=book_id,
+            book_title=activity.book_title,
+            start_time=later,
+            end_time=later,
+            created_at=later,
+            kind="reversal",
+            correction_of=activity.id,
+        )
+        await apply_powersync_upload_batch(session, owner, [mutation("reading_activities", reversal)])
+        for at in (activity.start_time, activity.end_time):
+            reset = StatisticsReset(id=owner, reset_at=at)
+            await apply_powersync_upload_batch(session, owner, [mutation("statistics_resets", reset)])
+            assert thumbnail.exists() == (at < activity.end_time)
+        assert await session.get(SyncBook, book_id) is None
+        assert (await session.get(SyncReadingActivity, activity.id)).payload == activity.model_dump(mode="json")
+
+
 async def test_tracking_retries_are_idempotent_and_mutation_is_atomic(test_session_maker):
     async with test_session_maker() as session:
         owner, book_id, goal, activity = await setup(session)
@@ -91,8 +171,6 @@ async def test_tracking_retries_are_idempotent_and_mutation_is_atomic(test_sessi
             )
 
         assert (await session.get(SyncReadingActivity, activity.id)).payload["pages"] == 0
-        from papyrus.models import SyncBook
-
         assert (await session.get(SyncBook, book_id)).title == activity.book_title
 
 

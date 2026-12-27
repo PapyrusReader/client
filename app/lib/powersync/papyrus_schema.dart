@@ -40,6 +40,18 @@ const _bookColumns = [
   Column.text('last_read_at'),
 ];
 
+const _removedBookColumns = [
+  Column.text('completed_at'),
+  Column.text('title'),
+  Column.text('author'),
+  Column.text('co_authors'),
+  Column.text('cover_image_url'),
+  Column.text('cover_media_id'),
+  Column.text('custom_metadata'),
+  Column.text('file_format'),
+  Column.integer('is_physical'),
+];
+
 const _bookIndexes = [
   Index('books_added_at', [IndexedColumn('added_at')]),
   Index('books_title', [IndexedColumn('title')]),
@@ -146,6 +158,8 @@ const papyrusAccountSchema = Schema([
   Table('reading_timers', _timerColumns),
   Table('reading_goals', _trackingColumns),
   Table('reading_activities', _trackingColumns),
+  Table('removed_books', _removedBookColumns),
+  Table.localOnly('local_removed_books', [..._removedBookColumns, Column.text('last_read_at')]),
   Table('statistics_resets', _trackingColumns),
   Table('goal_periods', _trackingColumns),
   Table.localOnly('tracking_staging', _stagingColumns),
@@ -164,6 +178,7 @@ const papyrusGuestSchema = Schema([
   Table.localOnly('reading_timers', _timerColumns),
   Table.localOnly('reading_goals', _trackingColumns),
   Table.localOnly('reading_activities', _trackingColumns),
+  Table.localOnly('removed_books', [..._removedBookColumns, Column.text('last_read_at')]),
   Table.localOnly('statistics_resets', _trackingColumns),
   Table.localOnly('goal_periods', _trackingColumns),
   Table.localOnly('tracking_staging', _stagingColumns),

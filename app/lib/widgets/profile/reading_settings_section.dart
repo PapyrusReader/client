@@ -197,6 +197,7 @@ class _ResetStatisticsRow extends StatelessWidget {
           title: const Text('Reset reading statistics?'),
           content: Text(
             'Reading time, pages, sessions, streaks, activity history, and goal progress will start over. '
+            'This also clears saved details and covers for books removed from your library.'
             "${signedIn ? ' This applies across your synced devices.' : ''}",
           ),
           actions: [

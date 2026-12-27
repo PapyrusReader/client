@@ -95,6 +95,32 @@ BookDeleteScope? captureBookDeleteScope(BuildContext context) {
   }
 }
 
+Future<void> _deleteBook(
+  DataStore dataStore,
+  MediaUploadQueue queue,
+  BookImportService importService,
+  MediaStorageScope? scope,
+  String bookId,
+) async {
+  final coverId = dataStore.getBook(bookId)?.coverMediaId;
+  await deleteBookWithMediaCleanup(
+    dataStore: dataStore,
+    mediaUploadQueue: queue,
+    bookId: bookId,
+    coverMediaId: coverId,
+    loadCover: () async {
+      if (scope == null) return importService.getGuestCoverFile(bookId);
+      final pending = await importService.getPendingCoverFile(scope, bookId);
+      if (pending != null || coverId == null) return pending;
+      return importService.getCoverFile(scope, coverId);
+    },
+    deleteBookFile: importService.deleteBookFile,
+    deletePendingCover: scope == null ? null : (id) => importService.deletePendingCoverFile(scope, id),
+    deleteGuestCover: scope == null ? importService.deleteGuestCoverFile : null,
+    deleteCoverFile: scope == null ? null : (id) => importService.deleteCoverFile(scope, id),
+  );
+}
+
 Future<Set<String>> deleteLibraryBooks(BuildContext context, BookDeleteScope? deleteScope, Set<String> bookIds) async {
   if (deleteScope == null) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -119,17 +145,7 @@ Future<Set<String>> deleteLibraryBooks(BuildContext context, BookDeleteScope? de
     }
 
     try {
-      await deleteBookWithMediaCleanup(
-        dataStore: dataStore,
-        mediaUploadQueue: queue,
-        bookId: bookId,
-        coverMediaId: dataStore.getBook(bookId)?.coverMediaId,
-        deleteBookFile: importService.deleteBookFile,
-        deletePendingCover: scope == null ? null : (id) => importService.deletePendingCoverFile(scope, id),
-        deleteGuestCover: scope == null ? importService.deleteGuestCoverFile : null,
-        deleteCoverFile: scope == null ? null : (id) => importService.deleteCoverFile(scope, id),
-      );
-
+      await _deleteBook(dataStore, queue, importService, scope, bookId);
       deleted.add(bookId);
     } catch (_) {
       // Continue deleting the other books and report failures together.

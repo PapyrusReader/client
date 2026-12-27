@@ -22,6 +22,7 @@ dependencies = [
     "aiofiles>=24.1.0",
     "slowapi>=0.1.9",
     "structlog>=25.0.0",
+    "pillow>=13.0.0",
 ]
 
 [project.optional-dependencies]

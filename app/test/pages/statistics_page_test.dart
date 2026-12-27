@@ -3,7 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/goals/goal_calendar.dart';
+import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/reading_activity.dart';
+import 'package:papyrus/widgets/book/private_book_cover.dart';
+import 'package:papyrus/widgets/goals/reading_activity_heatmap.dart';
 import 'package:papyrus/widgets/statistics/statistics_activity_tab.dart';
 import 'package:papyrus/widgets/statistics/activity_search_filter.dart';
 import 'package:papyrus/widgets/statistics/book_statistics_sheet.dart';
@@ -14,6 +17,7 @@ import 'package:papyrus/themes/app_theme.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/statistics/reading_charts.dart';
 import 'package:papyrus/widgets/statistics/stat_card.dart';
+import 'package:papyrus/widgets/statistics/stat_detail_row.dart';
 import 'package:provider/provider.dart';
 
 Future<void> pumpStatistics(
@@ -24,11 +28,12 @@ Future<void> pumpStatistics(
   bool empty = false,
   PreferencesProvider? preferences,
   DateTime? at,
+  DateTime Function()? clock,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
-  final now = at ?? DateTime.now();
+  final now = clock?.call() ?? at ?? DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   final store = DataStore()..loadData();
   addTearDown(store.dispose);
@@ -53,7 +58,7 @@ Future<void> pumpStatistics(
           startTime: DateTime(now.year - 1),
           endTime: DateTime(now.year - 1).add(const Duration(minutes: 60)),
           createdAt: DateTime(now.year - 1),
-          pages: 24,
+          pages: 18,
         ),
       ],
     );
@@ -77,7 +82,7 @@ Future<void> pumpStatistics(
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
           child: child!,
         ),
-        home: StatisticsPage(now: () => now),
+        home: StatisticsPage(now: clock ?? () => now),
       ),
     ),
   );
@@ -86,6 +91,46 @@ Future<void> pumpStatistics(
 }
 
 void _activityNavigation() {
+  testWidgets('Activity keeps the loaded calendar between minutes and advances at New Year', (tester) async {
+    var now = DateTime(2026, 12, 31, 12);
+    await pumpStatistics(tester, clock: () => now);
+    await tester.tap(find.text('Activity'));
+    await tester.pumpAndSettle();
+    ReadingActivityHeatmap calendar() => tester.widget(find.byType(ReadingActivityHeatmap));
+    final initial = calendar();
+    expect(initial.year, 2026);
+
+    now = now.add(const Duration(minutes: 1));
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pumpAndSettle();
+    expect(calendar(), same(initial));
+
+    now = DateTime(2027, 1, 1, 12);
+    await tester.pump(const Duration(hours: 12));
+    await tester.pumpAndSettle();
+    expect(calendar().year, 2027);
+  });
+
+  testWidgets('a background Activity tab drops the previous library before the next slide', (tester) async {
+    await pumpStatistics(tester, at: DateTime(2026, 12, 27, 12), size: const Size(1200, 1100));
+    final store = tester.element(find.byType(StatisticsPage)).read<DataStore>();
+    await tester.tap(find.text('Activity'));
+    await tester.pumpAndSettle();
+    expect(find.text('A book'), findsOneWidget);
+    await tester.tap(find.text('Overview'));
+    await tester.pumpAndSettle();
+
+    store.clear();
+    store.loadData();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Activity'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('A book', skipOffstage: false), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.text('No reading activity'), findsOneWidget);
+  });
+
   for (final theme in [AppTheme.dark, AppTheme.light, AppTheme.eink]) {
     testWidgets('statistics tabs swipe both ways and retain activity scroll in ${theme.brightness}', (tester) async {
       await pumpStatistics(tester, size: const Size(390, 600), theme: theme);
@@ -137,7 +182,60 @@ void _activityNavigation() {
   }
 }
 
+Future<void> _removedBookRow(WidgetTester tester) async {
+  await pumpStatistics(tester);
+  final card = find.widgetWithText(StatSectionCard, 'Reading by book');
+  final store = tester.element(card).read<DataStore>();
+  final marker = find.byTooltip('Removed from library');
+
+  void checkByline() {
+    expect(find.descendant(of: card, matching: find.text('A book')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('A. Writer, B. Writer')), findsOneWidget);
+    expect(find.text('Removed'), findsNothing);
+  }
+
+  store.replaceBooksFromSync([
+    Book(
+      id: 'book',
+      title: 'A book',
+      author: 'A. Writer',
+      coverMediaId: 'history-cover',
+      coAuthors: const ['B. Writer'],
+      addedAt: DateTime(2026),
+    ),
+  ]);
+
+  await tester.pumpAndSettle();
+  checkByline();
+  expect(marker, findsNothing);
+
+  store.replaceBooksFromSync([]);
+  await tester.pumpAndSettle();
+  checkByline();
+  expect(find.descendant(of: marker, matching: find.byIcon(Icons.remove_circle)), findsOneWidget);
+  final cover = tester.widget<CoverImage>(find.descendant(of: marker, matching: find.byType(CoverImage)));
+  expect(cover.mediaId, 'history-cover');
+}
+
+void _checkBookDetails(WidgetTester tester, Finder sheet) {
+  final readingTime = tester.getTopLeft(find.descendant(of: sheet, matching: find.text('Reading time')));
+  final firstRead = tester.getTopLeft(find.descendant(of: sheet, matching: find.text('First read')));
+  expect(firstRead.dy, readingTime.dy);
+  expect(firstRead.dx, greaterThan(readingTime.dx));
+  Finder detail(String label) => find.descendant(of: sheet, matching: find.text(label));
+  expect(detail('30m'), findsWidgets);
+  expect(detail('Reading speed'), findsOneWidget);
+  expect(detail('24.0 pages/hr'), findsOneWidget);
+
+  final activity = find.widgetWithText(TextButton, 'View activity');
+  final selectedPeriod = find.descendant(of: sheet, matching: find.widgetWithText(ChoiceChip, 'Selected period'));
+  expect(tester.getCenter(activity).dy, tester.getCenter(selectedPeriod).dy);
+  expect(tester.getTopLeft(activity).dx, greaterThan(tester.getTopRight(selectedPeriod).dx));
+}
+
 void _bookStatistics() {
+  testWidgets('the book table keeps authors after removal and marks the cover', _removedBookRow);
+
   testWidgets('a phone can scroll and sort the book table without changing tabs', (tester) async {
     await pumpStatistics(tester, size: const Size(390, 844));
     final card = find.widgetWithText(StatSectionCard, 'Reading by book');
@@ -158,29 +256,31 @@ void _bookStatistics() {
 
   testWidgets('book drill-down switches period and carries title and dates into Activity', (tester) async {
     await pumpStatistics(tester, size: const Size(1440, 1000), at: DateTime(2026, 12, 26, 12));
-    expect(find.text('Removed'), findsOneWidget);
+    expect(find.text('Unknown author'), findsOneWidget);
     await tester.tap(find.text('A book'));
     await tester.pumpAndSettle();
     final sheet = find.byType(BookStatisticsSheet);
-    expect(find.descendant(of: sheet, matching: find.text('30m')), findsWidgets);
+    _checkBookDetails(tester, sheet);
     await tester.tap(find.descendant(of: sheet, matching: find.text('All time')));
     await tester.pumpAndSettle();
     expect(find.descendant(of: sheet, matching: find.text('1h 30m')), findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('20.0 pages/hr')), findsOneWidget);
     await tester.tap(find.text('View activity'));
     await tester.pumpAndSettle();
     final bookFilter = find.widgetWithText(ActivitySearchFilter, 'A book');
     expect(bookFilter, findsOneWidget);
+    expect(find.text('1h 30m'), findsOneWidget);
+    final clear = find.byTooltip('Clear dates');
+    expect(clear, findsOneWidget);
     expect(find.text('Today'), findsNothing);
     expect(find.text('Clear dates'), findsNothing);
-    expect(find.byTooltip('Clear dates'), findsOneWidget);
-    expect(find.text('1h 30m'), findsOneWidget);
     await tester.tap(bookFilter);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Any').last);
     await tester.pumpAndSettle();
     expect(bookFilter, findsNothing);
-    expect(find.byTooltip('Clear dates'), findsOneWidget);
-    await tester.tap(find.byTooltip('Clear dates'));
+    expect(clear, findsOneWidget);
+    await tester.tap(clear);
     await tester.pumpAndSettle();
     expect(find.text('30m'), findsWidgets);
     expect(tester.takeException(), isNull);
@@ -230,7 +330,39 @@ Future<void> _heatmapSelection(WidgetTester tester) async {
   expect(find.widgetWithText(OutlinedButton, 'Custom range'), findsOneWidget);
 }
 
+Future<void> _checkPresetPositions(WidgetTester tester, Finder custom, Rect customRect) async {
+  final keys = ['week', 'month', 'year', 'allTime'];
+  Rect buttonRect(String key) => tester.getRect(find.byKey(ValueKey('statistics-period-$key')));
+  final original = {for (final key in keys) key: buttonRect(key)};
+  for (final period in ['week', 'month']) {
+    await tester.tap(find.byKey(ValueKey('statistics-period-$period')));
+    await tester.pumpAndSettle();
+
+    expect({for (final key in keys) key: buttonRect(key)}, original);
+
+    expect(tester.getRect(custom), customRect);
+  }
+}
+
 void _periodControls() {
+  testWidgets('the selected week advances at midnight and on resume without a store change', (tester) async {
+    var now = DateTime(2026, 12, 27, 23, 58);
+    await pumpStatistics(tester, clock: () => now);
+    expect(find.textContaining('Dec 21, 2026'), findsOneWidget);
+
+    now = DateTime(2026, 12, 28);
+    await tester.pump(const Duration(minutes: 2));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Dec 28, 2026'), findsOneWidget);
+    expect(find.text('A book'), findsNothing);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    now = DateTime(2027, 1, 4, 12);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Jan 4, 2027'), findsOneWidget);
+  });
+
   for (final size in [const Size(390, 844), const Size(1200, 900)]) {
     testWidgets('presets keep their geometry and the picker shows the selected dates at ${size.width}', (tester) async {
       await pumpStatistics(
@@ -238,26 +370,13 @@ void _periodControls() {
         size: size,
         theme: size.width < 600 ? AppTheme.light : AppTheme.dark.copyWith(visualDensity: VisualDensity.compact),
       );
-      final keys = ['week', 'month', 'year', 'allTime'];
-      Rect buttonRect(String key) => tester.getRect(find.byKey(ValueKey('statistics-period-$key')));
-      final original = {for (final key in keys) key: buttonRect(key)};
       final custom = size.width < 600
           ? find.widgetWithIcon(IconButton, Icons.date_range_outlined)
           : find.widgetWithIcon(OutlinedButton, Icons.date_range_outlined);
       final customRect = tester.getRect(custom);
       expect(customRect.right, closeTo(size.width - (size.width < 600 ? 16 : 24), 1));
 
-      for (final period in ['week', 'month']) {
-        await tester.tap(find.byKey(ValueKey('statistics-period-$period')));
-        await tester.pumpAndSettle();
-
-        for (final key in keys) {
-          expect(buttonRect(key), original[key]);
-        }
-
-        expect(tester.getRect(custom), customRect);
-      }
-
+      await _checkPresetPositions(tester, custom, customRect);
       final metricsTop = tester.getTopLeft(find.text('Reading time')).dy;
       await tester.tap(custom);
       await tester.pumpAndSettle();
@@ -267,11 +386,15 @@ void _periodControls() {
       await tester.tap(find.text('Apply').last);
       await tester.pumpAndSettle();
 
+      void checkLayout(Finder button) {
+        expect(tester.getRect(button).height, customRect.height);
+        expect(tester.getTopLeft(find.text('Reading time')).dy, metricsTop);
+        expect(find.byKey(const ValueKey('statistics-period-week')).hitTestable(), findsOneWidget);
+      }
+
       final range = find.widgetWithText(OutlinedButton, label);
       expect(range.hitTestable(), findsOneWidget);
-      expect(tester.getRect(range).height, customRect.height);
-      expect(tester.getTopLeft(find.text('Reading time')).dy, metricsTop);
-      expect(find.byKey(const ValueKey('statistics-period-week')).hitTestable(), findsOneWidget);
+      checkLayout(range);
       expect(find.textContaining('·'), findsNothing);
       final clear = find.byTooltip('Clear dates');
       expect(tester.getRect(range).contains(tester.getCenter(clear)), isTrue);
@@ -281,7 +404,7 @@ void _periodControls() {
       expect(clear, findsNothing);
       expect(find.byType(DateRangePickerDialog), findsNothing);
       expect(tester.getRect(custom), customRect);
-      expect(tester.getTopLeft(find.text('Reading time')).dy, metricsTop);
+      checkLayout(custom);
       final month = find.byKey(const ValueKey('statistics-period-month'));
       final selected = find.ancestor(of: month, matching: find.byType(Semantics)).first;
       expect(tester.widget<Semantics>(selected).properties.selected, isTrue);
@@ -307,6 +430,15 @@ void main() {
 
     await store.commitTracking(
       activities: [
+        ReadingActivity(
+          id: 'morning',
+          bookId: 'alice',
+          bookTitle: 'Alice',
+          source: 'reader',
+          startTime: now.subtract(const Duration(hours: 1)),
+          endTime: now.subtract(const Duration(minutes: 58)),
+          createdAt: now,
+        ),
         ReadingActivity(
           id: 'manual',
           bookId: 'alice',
@@ -368,7 +500,7 @@ void main() {
     expect(tester.state<ScrollableState>(scrollable).position.pixels, closeTo(offset, 1));
     expect(find.text('Goal history'), findsNothing);
     await tester.scrollUntilVisible(bookRow, -200, scrollable: scrollable);
-    expect(find.textContaining('10 min'), findsWidgets);
+    expect(find.text('10m'), findsOneWidget);
     final tile = tester.widget<ExpansionTile>(bookRow);
     final expandedChild = find.byWidget(tile.children.first);
     await tester.ensureVisible(expandedChild);
@@ -431,9 +563,7 @@ void main() {
         await tester.tap(find.text(metric).first);
         await tester.pumpAndSettle();
         final chart = tester.widget<ReadingActivityBarChart>(find.byType(ReadingActivityBarChart));
-        expect(chart.activities.length, 7);
-        expect(chart.activities.first.date, DateTime(2026, 11, 2));
-        expect(chart.activities.last.date, DateTime(2026, 11, 8));
+        expect(chart.activities.map((day) => day.date), List.generate(7, (i) => DateTime(2026, 11, 2 + i)));
         expect(chart.activities.skip(1).every((day) => day.readingMinutes == 0 && day.pagesRead == 0), isTrue);
 
         for (var day = 0; day < 7; day++) {
@@ -478,17 +608,20 @@ void main() {
     final genreCard = find.widgetWithText(StatSectionCard, 'Reading by genre');
     expect(genreCard, findsOneWidget);
     expect(find.text('No books in your library'), findsOneWidget);
+    expect(find.descendant(of: genreCard, matching: find.byIcon(Icons.category_outlined)), findsNothing);
     expect(find.text('Unspecified'), findsNothing);
     final pages = find.descendant(of: genreCard, matching: find.text('Pages'));
     await tester.ensureVisible(pages);
     await tester.tap(pages);
     await tester.pumpAndSettle();
     expect(
-      find.descendant(of: genreCard, matching: find.text('No data for current books in this range')),
+      find.descendant(of: genreCard, matching: find.text('No data in this range')),
       findsOneWidget,
     );
+    expect(find.descendant(of: genreCard, matching: find.byIcon(Icons.category_outlined)), findsNothing);
     expect(find.text('Unspecified'), findsNothing);
-    expect(find.text('≈36'), findsWidgets);
+    expect(find.text('30'), findsWidgets);
+    expect(find.textContaining('≈'), findsNothing);
     expect(find.text('Lifetime streaks'), findsNothing);
     expect(find.text('Current streak'), findsOneWidget);
     expect(find.text('Best streak'), findsOneWidget);
@@ -534,6 +667,17 @@ void main() {
       final card = find.widgetWithText(StatSectionCard, title);
       final row = find.descendant(of: card, matching: find.text(firstRow));
       expect(tester.getTopLeft(row).dy - tester.getBottomLeft(find.text(title)).dy, Spacing.md);
+    }
+    final habits = find.widgetWithText(StatSectionCard, 'Reading habits');
+    final rows = find.descendant(of: habits, matching: find.byType(StatDetailRow));
+    expect(rows, findsNWidgets(6));
+    for (final row in rows.evaluate()) {
+      final leader = find.descendant(of: find.byWidget(row.widget), matching: find.byType(CustomPaint));
+      expect(tester.getSize(leader).width, greaterThan(0));
+      final label = find.byWidget((row.widget as StatDetailRow).label);
+      final box = tester.renderObject<RenderBox>(label);
+      final baseline = box.getDryBaseline(box.constraints, TextBaseline.alphabetic)!;
+      expect(tester.getBottomLeft(leader).dy, closeTo(tester.getTopLeft(label).dy + baseline, 0.01));
     }
     expect(find.text('Reading by book'), findsOneWidget);
     final header = tester.getRect(find.text('Reading activity'));

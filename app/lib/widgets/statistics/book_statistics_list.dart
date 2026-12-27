@@ -220,30 +220,61 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
     ],
   );
 
+  Widget _cover(BuildContext context, BookStatistics row) {
+    final colors = Theme.of(context).colorScheme;
+    final book = row.book;
+    final placeholder = ColoredBox(
+      color: colors.surfaceContainerHighest,
+      child: const Icon(Icons.menu_book_outlined, size: 18),
+    );
+
+    final cover = book == null
+        ? placeholder
+        : CoverImage(
+            bookId: book.id,
+            imageUrl: book.coverUrl,
+            mediaId: book.coverMediaId,
+            thumbnail: true,
+            placeholder: placeholder,
+          );
+
+    return SizedBox(
+      width: 30,
+      height: 44,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        child: row.isRemoved
+            ? Tooltip(
+                message: 'Removed from library',
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    cover,
+                    Positioned(
+                      bottom: 1,
+                      right: 1,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(color: colors.surface, shape: BoxShape.circle),
+                        child: Icon(Icons.remove_circle, size: 14, color: colors.onSurfaceVariant),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : cover,
+      ),
+    );
+  }
+
   Widget _row(BuildContext context, BookStatistics row) {
     final theme = Theme.of(context);
+    final authors = row.isRemoved && row.authors.isEmpty ? 'Unknown author' : row.authors;
     final last = row.lastRead;
     final date = last == null ? '—' : DateFormat.yMMMd().format(last);
     final sessions = row.sessions.length;
     final title = Row(
       children: [
-        SizedBox(
-          width: 30,
-          height: 44,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
-            child: CoverImage(
-              bookId: row.book?.id,
-              imageUrl: row.book?.coverUrl,
-              mediaId: row.book?.coverMediaId,
-              thumbnail: true,
-              placeholder: ColoredBox(
-                color: theme.colorScheme.surfaceContainerHighest,
-                child: const Icon(Icons.menu_book_outlined, size: 18),
-              ),
-            ),
-          ),
-        ),
+        _cover(context, row),
         const SizedBox(width: Spacing.sm),
         Expanded(
           child: Column(
@@ -255,9 +286,11 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleSmall,
               ),
-              if (row.book == null && row.totals.activities.isNotEmpty)
+              if (authors.isNotEmpty)
                 Text(
-                  'Removed',
+                  authors,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
             ],

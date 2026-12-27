@@ -158,6 +158,7 @@ void main() {
     expect(stats.totalBooks, 0);
     expect(stats.totalReadingSeconds, 120);
     expect(stats.sessionStats.totalSessions, 1);
+    expect(stats.bookStats.single.readingSpeedLabel, '—');
     expect(store.getBook(book.id)!.currentPosition, .6);
     expect(store.getBook(book.id)!.readingStatus, LibraryReadingStatus.completed);
   });
@@ -191,6 +192,7 @@ void main() {
     expect(provider.bucketSize, StatisticsBucketSize.month);
     expect(provider.readingTimeData.length, 12);
     expect(provider.readingTimeData.first.seconds, 30);
+    expect(provider.bookStats.singleWhere((row) => row.id == 'january').readingSpeedLabel, '480.0 pages/hr');
     expect(provider.readingTimeData.fold<int>(0, (sum, bucket) => sum + bucket.seconds), 660);
     expect(provider.readingTimeData.fold<double>(0, (sum, bucket) => sum + bucket.pages), 22);
     expect(provider.totalReadingSeconds, 660);

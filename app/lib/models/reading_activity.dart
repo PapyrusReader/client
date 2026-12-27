@@ -104,6 +104,7 @@ class ReadingActivity {
   final List<PageCoverage> coverage;
   final String? note;
   final String? correctionOf;
+  bool get isReaderInterval => kind == 'reading' && source == 'reader' && deviceType != 'physical_timer';
   bool get isEstimated => coverage.any((value) => value.estimated);
   int get seconds => recordedSeconds ?? endTime.difference(startTime).inSeconds;
 
@@ -208,52 +209,86 @@ List<ReadingActivity> groupReadingActivities(
     groups.putIfAbsent(key, () => []).add(entry);
   }
 
-  final result = groups.values.map((entries) {
-    entries.sort((left, right) => left.startTime.compareTo(right.startTime));
+  return groups.values.map(_combineCheckpoints).toList()..sort(_latestFirst);
+}
 
-    if (entries.length == 1) {
-      return entries.first;
+/// The activity timeline supplies one book and one calendar day at a time.
+/// Briefly leaving the reader can start a new session ID without ending a sitting.
+List<ReadingActivity> dailyBookSessions(Iterable<ReadingActivity> entries) {
+  const breakLength = Duration(minutes: 5);
+  final ordered = entries.toList()..sort((left, right) => left.startTime.compareTo(right.startTime));
+  final readerGroups = <List<ReadingActivity>>[];
+  final other = <ReadingActivity>[];
+  DateTime? lastEnd;
+
+  for (final entry in ordered) {
+    if (!entry.isReaderInterval) {
+      other.add(entry);
+      lastEnd = null;
+      continue;
     }
 
-    final first = entries.first;
-    final last = entries.reduce((left, right) => left.endTime.isAfter(right.endTime) ? left : right);
-    var cursor = first.startTime;
-    var end = first.endTime;
-    var microseconds = 0;
-
-    for (final entry in entries.skip(1)) {
-      if (entry.startTime.isAfter(end)) {
-        microseconds += end.difference(cursor).inMicroseconds;
-        cursor = entry.startTime;
-      }
-
-      if (entry.endTime.isAfter(end)) {
-        end = entry.endTime;
-      }
+    if (lastEnd == null || entry.startTime.difference(lastEnd) >= breakLength) {
+      readerGroups.add([entry]);
+      lastEnd = entry.endTime;
+      continue;
     }
 
-    microseconds += end.difference(cursor).inMicroseconds;
+    readerGroups.last.add(entry);
 
-    return ReadingActivity(
-      id: first.id,
-      sessionId: first.sessionId,
-      bookId: first.bookId,
-      bookTitle: first.bookTitle,
-      startTime: first.startTime,
-      endTime: last.endTime,
-      startPosition: first.startPosition,
-      endPosition: last.endPosition,
-      deviceType: first.deviceType,
-      createdAt: first.createdAt,
-      source: first.source,
-      deviceId: first.deviceId,
-      shelfIds: first.shelfIds,
-      recordedSeconds: microseconds ~/ Duration.microsecondsPerSecond,
-      pages: entries.fold(0, (total, activity) => total + activity.pages),
-      coverage: entries.expand((activity) => activity.coverage).toList(),
-      constituentIds: entries.map((activity) => activity.id).toList(),
-    );
-  }).toList()..sort((left, right) => right.endTime.compareTo(left.endTime));
+    if (entry.endTime.isAfter(lastEnd)) {
+      lastEnd = entry.endTime;
+    }
+  }
 
-  return result;
+  return [...readerGroups.map(_combineCheckpoints), ...groupReadingActivities(other)]..sort(_latestFirst);
+}
+
+int _latestFirst(ReadingActivity left, ReadingActivity right) => right.endTime.compareTo(left.endTime);
+
+ReadingActivity _combineCheckpoints(List<ReadingActivity> entries) {
+  entries.sort((left, right) => left.startTime.compareTo(right.startTime));
+
+  if (entries.length == 1) {
+    return entries.first;
+  }
+
+  final first = entries.first;
+  final last = entries.reduce((left, right) => left.endTime.isAfter(right.endTime) ? left : right);
+  var cursor = first.startTime;
+  var end = first.endTime;
+  var microseconds = 0;
+
+  for (final entry in entries.skip(1)) {
+    if (entry.startTime.isAfter(end)) {
+      microseconds += end.difference(cursor).inMicroseconds;
+      cursor = entry.startTime;
+    }
+
+    if (entry.endTime.isAfter(end)) {
+      end = entry.endTime;
+    }
+  }
+
+  microseconds += end.difference(cursor).inMicroseconds;
+
+  return ReadingActivity(
+    id: first.id,
+    sessionId: first.sessionId,
+    bookId: first.bookId,
+    bookTitle: first.bookTitle,
+    startTime: first.startTime,
+    endTime: last.endTime,
+    startPosition: first.startPosition,
+    endPosition: last.endPosition,
+    deviceType: first.deviceType,
+    createdAt: first.createdAt,
+    source: first.source,
+    deviceId: first.deviceId,
+    shelfIds: first.shelfIds,
+    recordedSeconds: microseconds ~/ Duration.microsecondsPerSecond,
+    pages: entries.fold(0, (total, activity) => total + activity.pages),
+    coverage: entries.expand((activity) => activity.coverage).toList(),
+    constituentIds: entries.map((activity) => activity.id).toList(),
+  );
 }

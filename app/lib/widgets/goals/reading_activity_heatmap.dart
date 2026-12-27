@@ -10,7 +10,9 @@ import 'package:papyrus/themes/design_tokens.dart';
 class ReadingActivityHeatmap extends StatefulWidget {
   const ReadingActivityHeatmap({
     super.key,
-    required this.activities,
+    this.activities = const [],
+    this.calendar,
+    this.availableYears,
     required this.year,
     required this.timezone,
     required this.now,
@@ -20,6 +22,8 @@ class ReadingActivityHeatmap extends StatefulWidget {
   });
 
   final List<ReadingActivity> activities;
+  final Map<DateTime, ReadingActivityDay>? calendar;
+  final List<int>? availableYears;
   final int year;
   final String timezone;
   final DateTime now;
@@ -31,14 +35,26 @@ class ReadingActivityHeatmap extends StatefulWidget {
   State<ReadingActivityHeatmap> createState() => _ReadingActivityHeatmapState();
 }
 
-class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> {
+class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> with AutomaticKeepAliveClientMixin {
   final _scroll = ScrollController();
+
+  // A range change usually affects just a few days. Keep the other focus,
+  // tooltip and ink subtrees mounted without rebuilding them.
+  final _cells = <DateTime, ({Record appearance, Widget cell})>{};
   bool _positionPending = true;
   double? _lastStride;
+
+  // Keep the year grid and its horizontal position when scrolling down the timeline.
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void didUpdateWidget(ReadingActivityHeatmap oldWidget) {
     super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.year != widget.year || oldWidget.timezone != widget.timezone) {
+      _cells.clear();
+    }
 
     if (oldWidget.year != widget.year ||
         oldWidget.timezone != widget.timezone ||
@@ -59,17 +75,20 @@ class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final colors = Theme.of(context).colorScheme;
     final texts = Theme.of(context).textTheme;
     final range = GoalCalendar.calendarPeriod(GoalPeriod.yearly, DateTime.utc(widget.year, 1, 2), widget.timezone);
     final first = range.start;
 
-    final activity = readingActivityCalendar(
-      widget.activities,
-      range: range,
-      timezone: widget.timezone,
-      now: widget.now,
-    );
+    final activity =
+        widget.calendar ??
+        readingActivityCalendar(
+          widget.activities,
+          range: range,
+          timezone: widget.timezone,
+          now: widget.now,
+        );
 
     final firstLocal = GoalCalendar.local(first, widget.timezone);
     final gridStart = GoalCalendar.dayOffset(first, 1 - firstLocal.weekday, widget.timezone);
@@ -77,11 +96,13 @@ class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> {
     final columns = ((firstLocal.weekday - 1 + dayCount) / 7).ceil();
     final currentYear = GoalCalendar.local(widget.now, widget.timezone).year;
 
-    final years = <int>{
-      currentYear,
-      widget.year,
-      for (final a in widget.activities) GoalCalendar.local(a.startTime, widget.timezone).year,
-    }.where((year) => year <= currentYear).toList()..sort((left, right) => right.compareTo(left));
+    final years =
+        widget.availableYears ??
+        (<int>{
+          currentYear,
+          widget.year,
+          for (final a in widget.activities) GoalCalendar.local(a.startTime, widget.timezone).year,
+        }.where((year) => year <= currentYear).toList()..sort((left, right) => right.compareTo(left)));
 
     return Container(
       key: const Key('reading-activity-heatmap'),
@@ -156,6 +177,7 @@ class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> {
                 }
 
                 final headingHeight = MediaQuery.textScalerOf(context).scale(20);
+                final dayFormat = DateFormat.yMMMd();
 
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -204,9 +226,9 @@ class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> {
                                     ],
                                   ),
                                 ),
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
+                                _HeatmapWeeks(
+                                  height: stride * 7,
+                                  weeks: [
                                     for (var week = 0; week < columns; week++)
                                       Column(
                                         children: [
@@ -218,6 +240,7 @@ class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> {
                                                 GoalCalendar.dayOffset(gridStart, week * 7 + weekday, widget.timezone),
                                                 range,
                                                 activity,
+                                                dayFormat,
                                                 cell,
                                               ),
                                             ),
@@ -318,6 +341,7 @@ class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> {
     DateTime day,
     GoalRange range,
     Map<DateTime, ReadingActivityDay> activity,
+    DateFormat dayFormat,
     double size,
   ) {
     final colors = Theme.of(context).colorScheme;
@@ -336,10 +360,16 @@ class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> {
       false => '${seconds ~/ 60} min',
     };
 
-    final label =
-        '${DateFormat.yMMMd().format(GoalCalendar.local(day, widget.timezone))}: ${future ? 'Future date' : duration}';
+    final label = '${dayFormat.format(GoalCalendar.local(day, widget.timezone))}: ${future ? 'Future date' : duration}';
 
-    return SizedBox(
+    final appearance = (size, colors, label, value?.level, selected, future);
+    final previous = _cells[day];
+
+    if (previous != null && previous.appearance == appearance) {
+      return previous.cell;
+    }
+
+    final cell = SizedBox(
       width: size,
       height: size,
       child: inRange
@@ -378,6 +408,56 @@ class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> {
               ),
             )
           : null,
+    );
+    _cells[day] = (appearance: appearance, cell: cell);
+    return cell;
+  }
+}
+
+/// Mount the year's interactive cells in batches while reserving the final
+/// grid size. A range change reuses the mounted cells immediately.
+class _HeatmapWeeks extends StatefulWidget {
+  const _HeatmapWeeks({required this.height, required this.weeks});
+
+  final double height;
+  final List<Widget> weeks;
+
+  @override
+  State<_HeatmapWeeks> createState() => _HeatmapWeeksState();
+}
+
+class _HeatmapWeeksState extends State<_HeatmapWeeks> {
+  static const _batch = 6;
+  int _count = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _mountNextBatch();
+  }
+
+  void _mountNextBatch() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() => _count += _batch);
+      if (_count < widget.weeks.length) _mountNextBatch();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ready = _count >= widget.weeks.length;
+    return SizedBox(
+      height: widget.height,
+      width: double.infinity,
+      child: ColoredBox(
+        color: ready ? Colors.transparent : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.075),
+        child: Visibility(
+          visible: ready,
+          maintainState: true,
+          child: Row(children: widget.weeks.take(_count).toList()),
+        ),
+      ),
     );
   }
 }

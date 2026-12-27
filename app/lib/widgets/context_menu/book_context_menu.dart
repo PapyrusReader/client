@@ -54,10 +54,7 @@ class BookContextMenu {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Delete book?'),
-        content: Text(
-          'Are you sure you want to delete "${book.title}"? '
-          'This action cannot be undone.',
-        ),
+        content: Text('Are you sure you want to delete "${book.title}"? This cannot be undone.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
           FilledButton(
