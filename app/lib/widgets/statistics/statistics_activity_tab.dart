@@ -346,7 +346,10 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
                   label: Text(active == 0 ? 'Filters' : 'Filters ($active)'),
                 ),
               ),
-            if (!compact || _showFilters) ...filters,
+            if (!compact)
+              ...filters
+            else if (_showFilters)
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Spacing.md, children: filters),
           ],
         );
       },

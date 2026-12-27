@@ -108,6 +108,12 @@ void _activityNavigation() {
       await tester.ensureVisible(find.text('Filters'));
       await tester.tap(find.text('Filters'));
       await tester.pumpAndSettle();
+      final heatmapWidth = tester.getSize(find.byKey(const Key('reading-activity-heatmap'))).width;
+      final dropdowns = find.byType(DropdownButtonFormField<String>);
+      expect(dropdowns, findsNWidgets(3));
+      for (var index = 0; index < 3; index++) {
+        expect(tester.getSize(dropdowns.at(index)).width, heatmapWidth);
+      }
       await tester.scrollUntilVisible(find.text('Filter dates'), 180, scrollable: activityScroll);
       await tester.pumpAndSettle();
       final offset = tester.state<ScrollableState>(activityScroll).position.pixels;
