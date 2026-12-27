@@ -100,17 +100,21 @@ enum ReadingCategory {
   const ReadingCategory(this.label);
   final String label;
 
-  Iterable<String> labels(String id, Book? book, DataStore store) {
+  Iterable<String> labels(Book book, DataStore store) {
     switch (this) {
       case genre:
-        return [book?.genre ?? 'Unspecified'];
+        return [book.genre ?? 'Unspecified'];
       case author:
-        final authors = {book?.author.trim() ?? '', ...?book?.coAuthors.map((name) => name.trim())}..remove('');
+        final authors = {book.author.trim(), ...book.coAuthors.map((name) => name.trim())}..remove('');
         return authors.isEmpty ? ['Unspecified'] : authors;
       case format:
-        return [book?.formatLabel ?? 'Unknown'];
+        return [book.formatLabel];
       case shelf:
-        final shelves = store.getShelfIdsForBook(id).map((id) => store.getShelf(id)?.name).whereType<String>().toSet();
+        final shelves = store
+            .getShelfIdsForBook(book.id)
+            .map((id) => store.getShelf(id)?.name)
+            .whereType<String>()
+            .toSet();
         return shelves.isEmpty ? ['No shelf'] : shelves;
     }
   }
@@ -118,8 +122,7 @@ enum ReadingCategory {
 
 typedef ReadingDistribution = ({List<ReadingGroup> groups, double total, bool overlaps});
 
-/// Count current library entries for Books. Time and Pages retain historical activity
-/// even after a book leaves the library.
+/// All categories describe the current library. Only Time and Pages use the selected period.
 ReadingDistribution groupBooks(
   DataStore store,
   List<BookStatistics> period,
@@ -130,25 +133,29 @@ ReadingDistribution groupBooks(
   var total = 0.0;
   var overlaps = false;
 
-  void add(String id, Book? book, double value) {
-    final labels = category.labels(id, book, store);
+  void add(Book book, double value) {
+    final labels = category.labels(book, store);
     total += value;
     overlaps |= labels.length > 1;
 
     for (final label in labels) {
       final group = groups.putIfAbsent(label, () => ReadingGroup(label));
-      group.bookIds.add(id);
+      group.bookIds.add(book.id);
       group.value += value;
     }
   }
 
   if (metric == BreakdownMetric.books) {
     for (final book in store.storedBooks) {
-      add(book.id, book, 1);
+      add(book, 1);
     }
   } else {
     for (final row in period) {
-      add(row.id, row.book, metric.value(row));
+      final book = row.book;
+
+      if (book != null) {
+        add(book, metric.value(row));
+      }
     }
   }
 

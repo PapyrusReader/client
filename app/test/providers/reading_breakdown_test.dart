@@ -60,11 +60,64 @@ void main() {
       await store.addBookToShelf(book.id, 's');
     }
     checkGroups(['Programming', 'B', 'EPUB', 'Study']);
-    final pages = provider.readingGroups(ReadingCategory.genre, BreakdownMetric.pages);
-    expect(pages.total, 8);
-    expect(pages.groups.singleWhere((group) => group.label == 'Programming').value, 4);
+    expect(provider.pagesRead, 8);
+    for (final category in ReadingCategory.values) {
+      final pages = provider.readingGroups(category, BreakdownMetric.pages);
+      expect(pages.total, 4);
+      expect(pages.groups.single.value, 4);
+      expect(pages.groups.single.bookIds, ['read']);
+    }
     provider.setCustomDateRange(DateTime(2026, 11), DateTime(2026, 11, 2));
     checkGroups(['Programming', 'B', 'EPUB', 'Study']);
     expect(provider.readingGroups(ReadingCategory.genre, BreakdownMetric.time).total, 0);
+  });
+
+  test('removing a book keeps its reading history and excludes its time from all category shares', () async {
+    final now = DateTime(2026, 12, 27, 12);
+    final store = DataStore()
+      ..loadData(
+        books: [
+          for (final id in ['a', 'b']) Book(id: id, title: id, author: id, addedAt: now),
+        ],
+      );
+    addTearDown(store.dispose);
+    await store.commitTracking(
+      activities: [
+        for (final (index, id) in ['a', 'b'].indexed)
+          ReadingActivity(
+            id: id,
+            bookId: id,
+            bookTitle: id,
+            startTime: now.subtract(Duration(minutes: 10 - index * 5)),
+            endTime: now.subtract(Duration(minutes: 5 - index * 5)),
+            createdAt: now,
+          ),
+        ReadingActivity(
+          id: 'done',
+          bookId: 'b',
+          bookTitle: 'b',
+          kind: 'completion',
+          startTime: now,
+          endTime: now,
+          createdAt: now,
+        ),
+      ],
+    );
+    final provider = StatisticsProvider(now: () => now)..attach(store);
+    addTearDown(provider.dispose);
+    expect(provider.readingGroups(ReadingCategory.author, BreakdownMetric.time).total, 600);
+
+    store.replaceBooksFromSync([store.getBook('a')!]);
+    expect(provider.totalReadingSeconds, 600);
+    expect(provider.sessionStats.totalSessions, 2);
+    expect(provider.daysRead, 1);
+    expect(provider.totalBooks, 1);
+    expect(provider.bookStats.singleWhere((row) => row.book == null).title, 'b');
+    for (final category in ReadingCategory.values) {
+      final time = provider.readingGroups(category, BreakdownMetric.time);
+      expect(time.total, 300);
+      expect(time.groups.single.value, 300);
+      expect(provider.booksForGroup(time.groups.single).single.id, 'a');
+    }
   });
 }

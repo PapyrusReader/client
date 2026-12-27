@@ -158,6 +158,7 @@ void _bookStatistics() {
 
   testWidgets('book drill-down switches period and carries title and dates into Activity', (tester) async {
     await pumpStatistics(tester, size: const Size(1440, 1000), at: DateTime(2026, 12, 26, 12));
+    expect(find.text('Removed'), findsOneWidget);
     await tester.tap(find.text('A book'));
     await tester.pumpAndSettle();
     final sheet = find.byType(BookStatisticsSheet);
@@ -482,9 +483,12 @@ void main() {
     await tester.ensureVisible(pages);
     await tester.tap(pages);
     await tester.pumpAndSettle();
-    expect(find.descendant(of: genreCard, matching: find.text('36 pages')), findsOneWidget);
-    expect(find.text('Unspecified'), findsOneWidget);
-    expect(find.text('100%'), findsOneWidget);
+    expect(
+      find.descendant(of: genreCard, matching: find.text('No data for current books in this range')),
+      findsOneWidget,
+    );
+    expect(find.text('Unspecified'), findsNothing);
+    expect(find.text('≈36'), findsWidgets);
     expect(find.text('Lifetime streaks'), findsNothing);
     expect(find.text('Current streak'), findsOneWidget);
     expect(find.text('Best streak'), findsOneWidget);

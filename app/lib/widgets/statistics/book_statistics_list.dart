@@ -221,6 +221,7 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
   );
 
   Widget _row(BuildContext context, BookStatistics row) {
+    final theme = Theme.of(context);
     final last = row.lastRead;
     final date = last == null ? '—' : DateFormat.yMMMd().format(last);
     final sessions = row.sessions.length;
@@ -237,7 +238,7 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
               mediaId: row.book?.coverMediaId,
               thumbnail: true,
               placeholder: ColoredBox(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                color: theme.colorScheme.surfaceContainerHighest,
                 child: const Icon(Icons.menu_book_outlined, size: 18),
               ),
             ),
@@ -245,11 +246,21 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
         ),
         const SizedBox(width: Spacing.sm),
         Expanded(
-          child: Text(
-            row.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleSmall,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                row.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall,
+              ),
+              if (row.book == null && row.totals.activities.isNotEmpty)
+                Text(
+                  'Removed',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+            ],
           ),
         ),
       ],
