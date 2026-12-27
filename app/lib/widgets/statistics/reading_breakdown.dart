@@ -67,7 +67,7 @@ class _ReadingBreakdownState extends State<ReadingBreakdown> {
   ReadingCategory _category = ReadingCategory.genre;
 
   Future<void> _showBooks(ReadingGroup group) async {
-    final row = await showReadingBooks(context, group.label, group.books);
+    final row = await showReadingBooks(context, group.label, widget.statistics.booksForGroup(group));
 
     if (mounted && row != null) {
       widget.onSelected?.call(row);
@@ -76,7 +76,7 @@ class _ReadingBreakdownState extends State<ReadingBreakdown> {
 
   @override
   Widget build(BuildContext context) {
-    final groups = widget.statistics.readingGroups(_category);
+    final data = widget.statistics.readingGroups(_category, _metric);
 
     return StatSectionCard(
       title: 'Reading by ${_category.label.toLowerCase()}',
@@ -92,14 +92,12 @@ class _ReadingBreakdownState extends State<ReadingBreakdown> {
           for (final category in ReadingCategory.values) PopupMenuItem(value: category, child: Text(category.label)),
         ],
       ),
-      child: _distribution(context, groups),
+      child: _distribution(context, data),
     );
   }
 
-  Widget _distribution(BuildContext context, List<ReadingGroup> groups) {
-    final totals = {for (final group in groups) group: group.value(_metric)};
-    final total = widget.statistics.bookStats.fold(0.0, (sum, row) => sum + _metric.value(row));
-    groups.sort((left, right) => totals[right]!.compareTo(totals[left]!));
+  Widget _distribution(BuildContext context, ReadingDistribution data) {
+    final (:groups, :total, :overlaps) = data;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -116,16 +114,18 @@ class _ReadingBreakdownState extends State<ReadingBreakdown> {
               ),
           ],
         ),
-        if (groups.fold(0, (sum, group) => sum + group.books.length) > widget.statistics.booksRead)
-          Text('Books can appear in more than one group.', style: Theme.of(context).textTheme.bodySmall),
+        if (overlaps) Text('Books can appear in more than one group.', style: Theme.of(context).textTheme.bodySmall),
         if (total == 0)
-          const EmptyState.compact(icon: Icons.category_outlined, title: 'No data in this range')
+          EmptyState.compact(
+            icon: Icons.category_outlined,
+            title: _metric == BreakdownMetric.books ? 'No books in your library' : 'No data in this range',
+          )
         else
           for (final group in groups.take(_expanded ? groups.length : 5))
             _Bar(
               label: group.label,
-              amount: _metric.format(totals[group]!),
-              share: totals[group]! / total,
+              amount: _metric.format(group.value),
+              share: group.value / total,
               onTap: () => _showBooks(group),
             ),
         if (groups.length > 5 && total > 0)

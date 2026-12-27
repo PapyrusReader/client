@@ -246,7 +246,7 @@ class StatisticsProvider extends ChangeNotifier {
   Map<LibraryReadingStatus, int> get libraryStatuses {
     final counts = {for (final status in LibraryReadingStatus.values) status: 0};
 
-    for (final book in _dataStore!.books) {
+    for (final book in _dataStore!.storedBooks) {
       counts[book.readingStatus] = counts[book.readingStatus]! + 1;
     }
 
@@ -289,13 +289,29 @@ class StatisticsProvider extends ChangeNotifier {
 
   List<StatisticsActivity> get readingTimeData => _readingTimeData;
   List<StatisticsActivity> get pagesReadData => _pagesReadData;
-  List<ReadingGroup> readingGroups(ReadingCategory category) =>
-      _dataStore == null ? [] : groupBooks(bookStats, category, _dataStore!);
+  ReadingDistribution readingGroups(ReadingCategory category, BreakdownMetric metric) => _dataStore == null
+      ? (groups: const [], total: 0.0, overlaps: false)
+      : groupBooks(_dataStore!, bookStats, category, metric);
 
-  List<GenreStats> get genreDistribution => [
-    for (final group in readingGroups(ReadingCategory.genre))
-      GenreStats(genre: group.label, bookCount: group.books.length, percentage: group.books.length / booksRead),
-  ];
+  /// Only build rows for inactive books when their group is opened.
+  List<BookStatistics> booksForGroup(ReadingGroup group) {
+    final period = _periodTotals!;
+    final byId = {for (final row in bookStats) row.id: row};
+    late final empty = projectGoal(period.goal, const [], period.range.end, period: period.range);
+
+    return [
+      for (final id in group.bookIds) byId[id] ?? BookStatistics(id, _dataStore!.getBook(id), empty),
+    ];
+  }
+
+  List<GenreStats> get genreDistribution {
+    final data = readingGroups(ReadingCategory.genre, BreakdownMetric.books);
+    return [
+      for (final group in data.groups)
+        GenreStats(genre: group.label, bookCount: group.bookIds.length, percentage: group.value / data.total),
+    ];
+  }
+
   ReadingStreak get streak => _streak;
 
   String get totalReadingLabel => statisticsTime(totalReadingSeconds);

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/reading_activity.dart';
+import 'package:papyrus/providers/book_statistics.dart';
 import 'package:papyrus/providers/statistics_provider.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 
@@ -206,7 +207,7 @@ void main() {
     expect(provider.averageReadingLabel, '35s');
   });
 
-  test('genres count distinct books read in range and respect corrections', () async {
+  test('genre counts cover the library while time respects the period and corrections', () async {
     final now = DateTime(2026, 11, 2, 12);
     final store = DataStore()
       ..loadData(
@@ -248,18 +249,22 @@ void main() {
     expect(provider.libraryStatuses[LibraryReadingStatus.unread], 4);
     expect(provider.previous!.range.start, DateTime(2026, 10, 1));
     expect(provider.previous!.range.end, DateTime(2026, 10, 3));
-    expect(provider.genreDistribution.single.genre, 'read');
-    expect(provider.genreDistribution.single.bookCount, 1);
-    expect(provider.genreDistribution.single.percentage, 1);
+    ReadingDistribution byTime() => provider.readingGroups(ReadingCategory.genre, BreakdownMetric.time);
+    expect(byTime().groups.single.label, 'read');
+    expect(byTime().groups.single.value, 1200);
+    expect(provider.genreDistribution, hasLength(4));
+    expect(provider.genreDistribution.first.bookCount, 1);
+    expect(provider.genreDistribution.first.percentage, 0.25);
     final book = store.getBook('read')!;
     await store.updateBookAndWait(book.copyWith(customMetadata: {'genre': 'Science fiction'}), previous: book);
-    expect(provider.genreDistribution.single.genre, 'Science fiction');
+    expect(byTime().groups.single.label, 'Science fiction');
     await store.updateBookAndWait(book, previous: store.getBook('read'));
 
     provider.setPeriod(StatsPeriod.allTime);
     expect(provider.previous, isNull);
     expect(provider.booksRead, 2);
-    expect(provider.genreDistribution.map((genre) => genre.genre), unorderedEquals(['read', 'old']));
+    expect(byTime().groups.map((group) => group.label), unorderedEquals(['read', 'old']));
+    expect(provider.genreDistribution, hasLength(4));
 
     final emptyStore = DataStore()..loadData();
     addTearDown(emptyStore.dispose);

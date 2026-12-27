@@ -16,7 +16,6 @@ class BookStatistics {
   final List<ReadingActivity> sessions;
 
   String get title => book?.title ?? totals.activities.firstOrNull?.bookTitle ?? 'Removed book';
-  String get genre => book?.genre ?? 'Unspecified';
   String get timeLabel => totals.seconds == 0 ? '—' : statisticsTime(totals.seconds);
   String get pagesLabel => totals.pages == 0 ? '—' : '${totals.estimated ? '≈' : ''}${totals.pages.floor()}';
 
@@ -88,9 +87,8 @@ enum BreakdownMetric {
 class ReadingGroup {
   ReadingGroup(this.label);
   final String label;
-  final List<BookStatistics> books = [];
-
-  double value(BreakdownMetric metric) => books.fold(0.0, (total, book) => total + metric.value(book));
+  final List<String> bookIds = [];
+  double value = 0;
 }
 
 enum ReadingCategory {
@@ -102,36 +100,58 @@ enum ReadingCategory {
   const ReadingCategory(this.label);
   final String label;
 
-  Iterable<String> labels(BookStatistics row, DataStore store) {
-    final book = row.book;
-
+  Iterable<String> labels(String id, Book? book, DataStore store) {
     switch (this) {
       case genre:
-        return [row.genre];
+        return [book?.genre ?? 'Unspecified'];
       case author:
         final authors = {book?.author.trim() ?? '', ...?book?.coAuthors.map((name) => name.trim())}..remove('');
         return authors.isEmpty ? ['Unspecified'] : authors;
       case format:
         return [book?.formatLabel ?? 'Unknown'];
       case shelf:
-        final shelves = store
-            .getShelfIdsForBook(row.id)
-            .map((id) => store.getShelf(id)?.name)
-            .whereType<String>()
-            .toSet();
+        final shelves = store.getShelfIdsForBook(id).map((id) => store.getShelf(id)?.name).whereType<String>().toSet();
         return shelves.isEmpty ? ['No shelf'] : shelves;
     }
   }
 }
 
-List<ReadingGroup> groupBooks(List<BookStatistics> books, ReadingCategory category, DataStore store) {
-  final groups = <String, ReadingGroup>{};
+typedef ReadingDistribution = ({List<ReadingGroup> groups, double total, bool overlaps});
 
-  for (final row in books) {
-    for (final label in category.labels(row, store)) {
-      groups.putIfAbsent(label, () => ReadingGroup(label)).books.add(row);
+/// Count current library entries for Books. Time and Pages retain historical activity
+/// even after a book leaves the library.
+ReadingDistribution groupBooks(
+  DataStore store,
+  List<BookStatistics> period,
+  ReadingCategory category,
+  BreakdownMetric metric,
+) {
+  final groups = <String, ReadingGroup>{};
+  var total = 0.0;
+  var overlaps = false;
+
+  void add(String id, Book? book, double value) {
+    final labels = category.labels(id, book, store);
+    total += value;
+    overlaps |= labels.length > 1;
+
+    for (final label in labels) {
+      final group = groups.putIfAbsent(label, () => ReadingGroup(label));
+      group.bookIds.add(id);
+      group.value += value;
     }
   }
 
-  return groups.values.toList();
+  if (metric == BreakdownMetric.books) {
+    for (final book in store.storedBooks) {
+      add(book.id, book, 1);
+    }
+  } else {
+    for (final row in period) {
+      add(row.id, row.book, metric.value(row));
+    }
+  }
+
+  final sorted = groups.values.toList()..sort((left, right) => right.value.compareTo(left.value));
+  return (groups: sorted, total: total, overlaps: overlaps);
 }
