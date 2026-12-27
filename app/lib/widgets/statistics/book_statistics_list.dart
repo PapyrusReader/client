@@ -76,8 +76,16 @@ class BookStatisticsList extends StatefulWidget {
 
 class _BookStatisticsListState extends State<BookStatisticsList> {
   static const _limit = 6;
+  static const _minimumTableWidth = 480.0;
+  ScrollController? _horizontal;
   late BookStatisticsSort _sort = widget.order;
   late bool _descending = widget.descending;
+
+  @override
+  void dispose() {
+    _horizontal?.dispose();
+    super.dispose();
+  }
 
   void _orderBy(BookStatisticsSort sort) => setState(() {
     _descending = sort == _sort ? !_descending : sort != BookStatisticsSort.title;
@@ -98,28 +106,22 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
   Widget build(BuildContext context) {
     final books = [...widget.books]..sort(_compare);
 
-    final list = LayoutBuilder(
-      builder: (context, constraints) {
-        final compact = constraints.maxWidth < MediaQuery.textScalerOf(context).scale(610);
-        final header = _header(context, compact);
-
-        if (!widget.preview) {
-          return ListView.builder(
+    final header = _header(context);
+    final table = widget.preview
+        ? Column(
+            children: [
+              header,
+              for (final book in books.take(_limit)) _row(context, book),
+            ],
+          )
+        : ListView.builder(
             controller: widget.controller,
             shrinkWrap: true,
             itemCount: books.length + 1,
-            itemBuilder: (context, index) => index == 0 ? header : _row(context, books[index - 1], compact),
+            itemBuilder: (context, index) => index == 0 ? header : _row(context, books[index - 1]),
           );
-        }
 
-        return Column(
-          children: [
-            header,
-            for (final book in books.take(_limit)) _row(context, book, compact),
-          ],
-        );
-      },
-    );
+    final list = _tableViewport(table);
 
     if (!widget.preview) {
       return list;
@@ -151,32 +153,32 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
     );
   }
 
-  Widget _header(BuildContext context, bool compact) {
-    final arrow = Icon(_descending ? Icons.arrow_downward : Icons.arrow_upward, size: 15);
-    final padding = EdgeInsets.only(top: widget.preview ? Spacing.xs : Spacing.sm, bottom: Spacing.sm);
+  Widget _tableViewport(Widget table) => LayoutBuilder(
+    builder: (context, constraints) {
+      final fontSize = Theme.of(context).textTheme.bodyMedium!.fontSize!;
+      final minimumWidth = _minimumTableWidth * MediaQuery.textScalerOf(context).scale(fontSize) / fontSize;
 
-    if (compact) {
-      return Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: PopupMenuButton<BookStatisticsSort>(
-          tooltip: 'Sort books',
-          onSelected: _orderBy,
-          itemBuilder: (_) => [
-            for (final sort in BookStatisticsSort.values) PopupMenuItem(value: sort, child: Text(sort.label)),
-          ],
-          child: Padding(
-            padding: padding,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(child: Text('Sort by ${_sort.label.toLowerCase()}')),
-                arrow,
-              ],
-            ),
-          ),
+      if (constraints.maxWidth >= minimumWidth) {
+        return table;
+      }
+
+      final controller = _horizontal ??= ScrollController(keepScrollOffset: false);
+      return Scrollbar(
+        controller: controller,
+        thumbVisibility: true,
+        child: SingleChildScrollView(
+          controller: controller,
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.only(bottom: Spacing.sm),
+          child: SizedBox(width: minimumWidth, child: table),
         ),
       );
-    }
+    },
+  );
+
+  Widget _header(BuildContext context) {
+    final arrow = Icon(_descending ? Icons.arrow_downward : Icons.arrow_upward, size: 15);
+    final padding = EdgeInsets.only(top: widget.preview ? Spacing.xs : Spacing.sm, bottom: Spacing.sm);
 
     return DefaultTextStyle(
       style: Theme.of(context).textTheme.labelMedium!,
@@ -203,9 +205,10 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
       for (final sort in BookStatisticsSort.values)
         Expanded(
           flex: switch (sort) {
-            BookStatisticsSort.title => 8,
-            BookStatisticsSort.lastRead => 4,
-            _ => 3,
+            BookStatisticsSort.title => 16,
+            BookStatisticsSort.lastRead => 9,
+            BookStatisticsSort.sessions => 7,
+            _ => 6,
           },
           child: Align(
             alignment: sort == BookStatisticsSort.title
@@ -217,17 +220,10 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
     ],
   );
 
-  Widget _row(BuildContext context, BookStatistics row, bool compact) {
+  Widget _row(BuildContext context, BookStatistics row) {
     final last = row.lastRead;
     final date = last == null ? '—' : DateFormat.yMMMd().format(last);
     final sessions = row.sessions.length;
-    final lines = [
-      if (row.totals.seconds > 0) row.timeLabel,
-      if (row.totals.pages > 0) '${row.pagesLabel} ${row.totals.pages == 1 ? 'page' : 'pages'}',
-      if (sessions > 0) '$sessions ${sessions == 1 ? 'session' : 'sessions'}' else 'Completed',
-      if (_sort == BookStatisticsSort.lastRead) date,
-    ];
-
     final title = Row(
       children: [
         SizedBox(
@@ -249,17 +245,11 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
         ),
         const SizedBox(width: Spacing.sm),
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                row.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-              if (compact) Text(lines.join('   '), style: Theme.of(context).textTheme.bodySmall),
-            ],
+          child: Text(
+            row.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleSmall,
           ),
         ),
       ],
@@ -269,17 +259,15 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
       onTap: widget.onSelected == null ? null : () => widget.onSelected!(row),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
-        child: compact
-            ? title
-            : _columns(
-                (sort) => switch (sort) {
-                  BookStatisticsSort.title => title,
-                  BookStatisticsSort.time => Text(row.timeLabel),
-                  BookStatisticsSort.pages => Text(row.pagesLabel),
-                  BookStatisticsSort.sessions => Text('$sessions'),
-                  BookStatisticsSort.lastRead => Text(date, textAlign: TextAlign.end),
-                },
-              ),
+        child: _columns(
+          (sort) => switch (sort) {
+            BookStatisticsSort.title => title,
+            BookStatisticsSort.time => Text(row.timeLabel),
+            BookStatisticsSort.pages => Text(row.pagesLabel),
+            BookStatisticsSort.sessions => Text('$sessions'),
+            BookStatisticsSort.lastRead => Text(date, textAlign: TextAlign.end),
+          },
+        ),
       ),
     );
   }

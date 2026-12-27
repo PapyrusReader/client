@@ -126,6 +126,24 @@ void _activityNavigation() {
     });
   }
 
+  testWidgets('a phone can scroll and sort the book table without changing tabs', (tester) async {
+    await pumpStatistics(tester, size: const Size(390, 844));
+    final card = find.widgetWithText(StatSectionCard, 'Reading by book');
+    Finder inTable(Finder matching) => find.descendant(of: card, matching: matching);
+
+    final book = inTable(find.text('Book'));
+    await tester.ensureVisible(book);
+    await tester.drag(book, const Offset(-240, 0));
+    await tester.pumpAndSettle();
+    final lastRead = inTable(find.text('Last read'));
+    expect(lastRead.hitTestable(), findsOneWidget);
+    await tester.tap(lastRead);
+    await tester.pumpAndSettle();
+    final arrow = inTable(find.byIcon(Icons.arrow_downward));
+    expect(tester.getTopRight(arrow).dx, closeTo(tester.getTopLeft(lastRead).dx, 0.1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('book drill-down switches period and carries title and dates into Activity', (tester) async {
     await pumpStatistics(tester, size: const Size(1440, 1000), at: DateTime(2026, 12, 26, 12));
     await tester.tap(find.text('A book'));
