@@ -59,7 +59,8 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     final selectionChanged = widget.selection != oldWidget.selection;
 
     if (selectionChanged) {
-      _applySelection(widget.selection);
+      // Invalidate pending results even when the new load must wait for the tab slide.
+      _resetActivity();
     }
 
     if (selectionChanged || widget.today != oldWidget.today) {
@@ -98,16 +99,17 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
 
     final store = context.watch<DataStore>();
     if (_store != null && !identical(_store, store)) {
-      _clearLibrary();
+      _resetActivity();
     }
 
     _store = store;
     _activate();
   }
 
-  void _clearLibrary() {
+  void _resetActivity() {
     _revision++;
     _results = null;
+    _calendarReady = false;
     _failed = false;
     _pending = true;
     _loading = true;
@@ -136,7 +138,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
   void _requestLoad() {
     // A profile switch unloads the same store even when this tab is offstage.
     if (_store?.isLoaded == false) {
-      setState(_clearLibrary);
+      setState(_resetActivity);
       return;
     }
 
@@ -148,6 +150,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
   DataStore? _store;
   int _revision = 0;
   bool _loading = true;
+  bool _calendarReady = false;
   bool _paging = false;
   bool _failed = false;
   ({ReadingActivityHeatmap heatmap, ActivitySummary data, Widget timeline})? _results;
@@ -205,6 +208,8 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
       setState(() {
         _failed = true;
         _loading = false;
+        _calendarReady = false;
+        _results = null;
       });
     }
   }
@@ -213,11 +218,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
   Widget build(BuildContext context) {
     super.build(context);
 
-    if (_attached != _store) {
-      return const StatisticsLoading(activity: true, loading: true, child: null);
-    }
-
-    if (!_provider.store.isLoaded && _provider.error != null) {
+    if (_attached == _store && !_provider.store.isLoaded && _provider.error != null) {
       return const EmptyState(
         icon: Icons.cloud_off_outlined,
         title: 'Waiting for your library',
@@ -229,6 +230,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     return GoalControls(
       child: StatisticsLoading(
         activity: true,
+        preparing: !_calendarReady,
         loading: _loading || _paging,
         onRetry: _failed ? _reload : null,
         child: results == null
@@ -331,6 +333,7 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     return (
       data: result,
       heatmap: ReadingActivityHeatmap(
+        onReady: () => setState(() => _calendarReady = true),
         calendar: result.calendar,
         availableYears: result.years,
         year: year,

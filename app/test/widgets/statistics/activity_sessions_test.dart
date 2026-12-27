@@ -105,6 +105,7 @@ class _ActivityStore extends DataStore {
 }
 
 class _History implements ActivityRepository {
+  Completer<void>? firstPage;
   final nextPage = Completer<void>();
 
   @override
@@ -117,7 +118,7 @@ class _History implements ActivityRepository {
   @override
   Future<ActivityPage> page(ActivityQuery query, int index) async {
     pages.add(index);
-    if (index > 0) await nextPage.future;
+    await (index == 0 ? firstPage : nextPage)?.future;
 
     return (
       total: 11,
@@ -146,7 +147,46 @@ class _History implements ActivityRepository {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+Future<void> _replacePendingSelection(WidgetTester tester) async {
+  final store = _ActivityStore()..loadData();
+  addTearDown(store.dispose);
+  final pending = Completer<void>();
+  store.history.firstPage = pending;
+
+  Future<void> show(ActivitySelection? selection) => tester.pumpWidget(
+    ChangeNotifierProvider<DataStore>.value(
+      value: store,
+      child: MaterialApp(
+        home: DefaultTabController(
+          length: 2,
+          initialIndex: 1,
+          child: Scaffold(
+            body: StatisticsActivityTab(now: () => midnight, selection: selection),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  await show(null);
+  await tester.pump();
+  expect(store.history.pages, [0]);
+  final tabs = DefaultTabController.of(tester.element(find.byType(StatisticsActivityTab)));
+  tabs.index = 0;
+  tabs.animateTo(1);
+  await show(ActivitySelection(DateTimeRange(start: midnight, end: midnight), 'another-book'));
+  pending.complete();
+  await tester.pump();
+  await tester.pump();
+  expect(tabs.indexIsChanging, isTrue);
+  expect(find.byKey(const Key('reading-activity-heatmap'), skipOffstage: false), findsNothing);
+  await tester.pumpAndSettle();
+  expect(find.text('No reading activity'), findsOneWidget);
+}
+
 void main() {
+  testWidgets('a late page cannot replace a new selection during the tab transition', _replacePendingSelection);
+
   testWidgets('a new page reads just its headers and expansion loads only one day and book', (tester) async {
     final store = _ActivityStore()..loadData();
     final history = store.history;

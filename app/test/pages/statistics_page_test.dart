@@ -91,6 +91,8 @@ Future<void> pumpStatistics(
 }
 
 void _activityNavigation() {
+  testWidgets('statistics backdrops cover the sidebar and block navigation', _sidebarBackdrop);
+
   testWidgets('Activity keeps the loaded calendar between minutes and advances at New Year', (tester) async {
     var now = DateTime(2026, 12, 31, 12);
     await pumpStatistics(tester, clock: () => now);
@@ -285,6 +287,78 @@ void _bookStatistics() {
     expect(find.text('30m'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
+}
+
+Future<void> _sidebarBackdrop(WidgetTester tester) async {
+  const size = Size(1600, 1100);
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.reset);
+  SharedPreferences.setMockInitialValues({});
+  final preferences = PreferencesProvider(await SharedPreferences.getInstance());
+  final store = DataStore()..loadData();
+  addTearDown(preferences.dispose);
+  addTearDown(store.dispose);
+  final now = DateTime(2026, 12, 26, 12);
+  var sidebarTaps = 0;
+
+  await store.commitTracking(
+    activities: [
+      for (var i = 0; i < 7; i++)
+        ReadingActivity(
+          id: 'entry-$i',
+          bookId: 'book-$i',
+          bookTitle: 'Book $i',
+          startTime: now.subtract(const Duration(minutes: 10)),
+          endTime: now,
+          createdAt: now,
+        ),
+    ],
+  );
+
+  await tester.pumpWidget(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: store),
+        ChangeNotifierProvider.value(value: preferences),
+      ],
+      child: MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              SizedBox(
+                width: 280,
+                child: TextButton(onPressed: () => sidebarTaps++, child: const Text('Sidebar')),
+              ),
+              Expanded(
+                child: Navigator(
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => StatisticsPage(now: () => now)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  final sidebar = tester.getCenter(find.text('Sidebar'));
+  final barrier = find.byWidgetPredicate((widget) => widget is ModalBarrier && (widget.color?.a ?? 0) > 0);
+
+  for (final label in ['View all', 'Book 0']) {
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(barrier), Offset.zero & size, reason: label);
+    await tester.tapAt(sidebar);
+    await tester.pumpAndSettle();
+    expect(sidebarTaps, 0);
+    expect(barrier, findsNothing, reason: label);
+  }
+
+  await tester.tap(find.text('Custom range'));
+  await tester.pumpAndSettle();
+  expect(tester.getRect(barrier), Offset.zero & size);
+  expect(find.byType(DateRangePickerDialog), findsOneWidget);
 }
 
 Future<void> _heatmapSelection(WidgetTester tester) async {
@@ -608,7 +682,8 @@ void main() {
     final genreCard = find.widgetWithText(StatSectionCard, 'Reading by genre');
     expect(genreCard, findsOneWidget);
     expect(find.text('No books in your library'), findsOneWidget);
-    expect(find.descendant(of: genreCard, matching: find.byIcon(Icons.category_outlined)), findsNothing);
+    final categoryIcon = find.descendant(of: genreCard, matching: find.byIcon(Icons.category_outlined));
+    expect(categoryIcon, findsOneWidget);
     expect(find.text('Unspecified'), findsNothing);
     final pages = find.descendant(of: genreCard, matching: find.text('Pages'));
     await tester.ensureVisible(pages);
@@ -618,7 +693,7 @@ void main() {
       find.descendant(of: genreCard, matching: find.text('No data in this range')),
       findsOneWidget,
     );
-    expect(find.descendant(of: genreCard, matching: find.byIcon(Icons.category_outlined)), findsNothing);
+    expect(categoryIcon, findsOneWidget);
     expect(find.text('Unspecified'), findsNothing);
     expect(find.text('30'), findsWidgets);
     expect(find.textContaining('≈'), findsNothing);

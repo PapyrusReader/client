@@ -35,6 +35,7 @@ Future<BookStatistics?> showReadingBooks(
   bool descending = true,
 }) => showModalBottomSheet<BookStatistics>(
   context: context,
+  useRootNavigator: true,
   isScrollControlled: true,
   sheetAnimationStyle: AppMotion.animationStyle(context),
   useSafeArea: true,

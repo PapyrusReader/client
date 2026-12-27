@@ -19,6 +19,7 @@ class ReadingActivityHeatmap extends StatefulWidget {
     required this.onYearChanged,
     required this.onDaySelected,
     this.selectedRange,
+    this.onReady,
   });
 
   final List<ReadingActivity> activities;
@@ -30,6 +31,7 @@ class ReadingActivityHeatmap extends StatefulWidget {
   final ValueChanged<int> onYearChanged;
   final ValueChanged<DateTime> onDaySelected;
   final GoalRange? selectedRange;
+  final VoidCallback? onReady;
 
   @override
   State<ReadingActivityHeatmap> createState() => _ReadingActivityHeatmapState();
@@ -228,6 +230,7 @@ class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> with Au
                                 ),
                                 _HeatmapWeeks(
                                   height: stride * 7,
+                                  onReady: widget.onReady,
                                   weeks: [
                                     for (var week = 0; week < columns; week++)
                                       Column(
@@ -417,10 +420,11 @@ class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> with Au
 /// Mount the year's interactive cells in batches while reserving the final
 /// grid size. A range change reuses the mounted cells immediately.
 class _HeatmapWeeks extends StatefulWidget {
-  const _HeatmapWeeks({required this.height, required this.weeks});
+  const _HeatmapWeeks({required this.height, required this.weeks, required this.onReady});
 
   final double height;
   final List<Widget> weeks;
+  final VoidCallback? onReady;
 
   @override
   State<_HeatmapWeeks> createState() => _HeatmapWeeksState();
@@ -440,7 +444,12 @@ class _HeatmapWeeksState extends State<_HeatmapWeeks> {
   @override
   void didUpdateWidget(_HeatmapWeeks oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _count = math.min(_count, widget.weeks.length);
+    if (_count >= oldWidget.weeks.length) {
+      // An already visible year can gain one week when switching years.
+      _count = widget.weeks.length;
+      return;
+    }
+
     _mountNextBatch();
   }
 
@@ -450,26 +459,21 @@ class _HeatmapWeeksState extends State<_HeatmapWeeks> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
-      if (!mounted || _count >= widget.weeks.length) return;
+      if (!mounted) return;
       setState(() => _count = math.min(_count + _batch, widget.weeks.length));
-      _mountNextBatch();
+
+      if (_count == widget.weeks.length) {
+        widget.onReady?.call();
+      } else {
+        _mountNextBatch();
+      }
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    final ready = _count >= widget.weeks.length;
-    return SizedBox(
-      height: widget.height,
-      width: double.infinity,
-      child: ColoredBox(
-        color: ready ? Colors.transparent : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.075),
-        child: Visibility(
-          visible: ready,
-          maintainState: true,
-          child: Row(children: widget.weeks.take(_count).toList()),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SizedBox(
+    height: widget.height,
+    width: double.infinity,
+    child: Row(children: widget.weeks.take(_count).toList()),
+  );
 }

@@ -71,6 +71,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
   Future<void> _openBook(BuildContext context, BookStatistics book) async {
     final row = await showModalBottomSheet<BookStatistics>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       constraints: const BoxConstraints(maxWidth: 640),
@@ -482,7 +483,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
     final picked = await showAppDateRangePicker(
       context: context,
-      useRootNavigator: false,
       initialDateRange: DateTimeRange(
         start: _provider.customStartDate ?? now.subtract(const Duration(days: 30)),
         end: _provider.customEndDate ?? now,

@@ -5,9 +5,11 @@ import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/pages/statistics_page.dart';
 import 'package:papyrus/providers/statistics_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
+import 'package:papyrus/themes/app_theme.dart';
 import 'package:papyrus/widgets/goals/reading_activity_heatmap.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 import 'package:papyrus/widgets/statistics/statistics_activity_tab.dart';
+import 'package:papyrus/widgets/statistics/statistics_loading.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,12 +18,43 @@ Finder skeleton() => find.bySemanticsLabel(RegExp(r'^Loading (statistics|activit
 final updating = find.byWidgetPredicate((w) => w is AppLinearProgressIndicator && w.value == null);
 
 void main() {
+  testWidgets('skeletons animate unless motion is disabled or the display is e-ink', _skeletonMotion);
   testWidgets('Overview waits for the library and keeps results visible while changing periods', _overviewLoading);
   testWidgets('preset reuse stops when the ledger or calendar day changes', _presetCache);
   testWidgets('Activity preserves the requested dates and book on library replacement', _replaceLibrary);
   testWidgets('Activity limits the picker to the supplied day', _pickerDay);
   testWidgets('Activity mounts the last week when switching between 53 and 54 weeks', _calendarWeeks);
   testWidgets('Activity keeps the calendar visible while applying and clearing a date', _activityLoading);
+}
+
+Future<void> _skeletonMotion(WidgetTester tester) async {
+  Future<void> showLoader(ThemeData theme, {bool reduceMotion = false}) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme,
+        themeAnimationDuration: Duration.zero,
+        home: MediaQuery(
+          data: MediaQueryData(disableAnimations: reduceMotion),
+          child: const StatisticsLoading(loading: true, child: null),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+
+  await showLoader(AppTheme.dark);
+  final mask = find.byType(ShaderMask);
+  final initial = tester.widget<ShaderMask>(mask).shaderCallback;
+  await tester.pump(const Duration(milliseconds: 300));
+  expect(tester.widget<ShaderMask>(mask).shaderCallback, isNot(same(initial)));
+
+  await showLoader(AppTheme.dark, reduceMotion: true);
+  expect(mask, findsNothing);
+  expect(skeleton(), findsOneWidget);
+  await showLoader(AppTheme.eink);
+  expect(mask, findsNothing);
+  expect(skeleton(), findsOneWidget);
+  await tester.pumpAndSettle();
 }
 
 Future<void> _overviewLoading(WidgetTester tester) async {
@@ -129,8 +162,17 @@ Future<void> _activityLoading(WidgetTester tester) async {
   expect(find.byType(AppCircularProgressIndicator), findsNothing);
   expect(find.text('No reading activity'), findsNothing);
   store.loadData();
+  await tester.pump();
+  await tester.pump();
+  await tester.pump();
+  expect(find.byType(ReadingActivityHeatmap, skipOffstage: false), findsOneWidget);
+  expect(find.byType(ReadingActivityHeatmap), findsNothing);
+  expect(skeleton(), findsOneWidget);
+  expect(updating, findsNothing);
+  expect(find.byType(ShaderMask), findsOneWidget);
   await tester.pumpAndSettle();
   expect(skeleton(), findsNothing);
+  expect(find.byTooltip('Dec 31, 2026: Future date'), findsOneWidget);
   final day = find.byTooltip('Dec 23, 2026: No reading');
   for (final control in [day, find.byTooltip('Clear dates')]) {
     await tester.ensureVisible(control);
