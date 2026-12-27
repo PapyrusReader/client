@@ -454,6 +454,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
     return StatSectionCard(
       title: 'Reading habits',
+      headerBottomPadding: Spacing.md - Spacing.xs,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

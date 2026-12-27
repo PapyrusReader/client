@@ -21,6 +21,7 @@ class LibraryStatusCard extends StatelessWidget {
 
     return StatSectionCard(
       title: 'Books by status',
+      headerBottomPadding: Spacing.md - Spacing.sm,
       child: Column(
         children: [
           for (final entry in counts.entries)

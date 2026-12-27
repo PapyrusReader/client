@@ -516,7 +516,11 @@ void main() {
     final cards = find.byType(StatSectionCard);
     expect(tester.getTopLeft(cards.at(1)).dy, tester.getBottomLeft(cards.at(0)).dy + Spacing.lg);
     expect(tester.getTopLeft(cards.at(4)).dy, tester.getBottomLeft(cards.at(3)).dy + Spacing.lg);
-    expect(find.text('Books by status'), findsOneWidget);
+    for (final (title, firstRow) in [('Reading habits', 'Sessions'), ('Books by status', 'Unread')]) {
+      final card = find.widgetWithText(StatSectionCard, title);
+      final row = find.descendant(of: card, matching: find.text(firstRow));
+      expect(tester.getTopLeft(row).dy - tester.getBottomLeft(find.text(title)).dy, Spacing.md);
+    }
     expect(find.text('Reading by book'), findsOneWidget);
     final header = tester.getRect(find.text('Reading activity'));
     final controls = tester.getRect(find.byType(ChoiceChip).first);

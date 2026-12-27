@@ -173,6 +173,7 @@ class StatSectionCard extends StatelessWidget {
   final String title;
   final String? subtitle;
   final Widget? titleTrailing;
+  final double headerBottomPadding;
 
   /// Optional action widget (e.g., button).
   final Widget? action;
@@ -189,6 +190,7 @@ class StatSectionCard extends StatelessWidget {
     this.action,
     this.subtitle,
     this.titleTrailing,
+    this.headerBottomPadding = Spacing.md,
     required this.child,
     this.isDesktop = false,
   });
@@ -220,7 +222,7 @@ class StatSectionCard extends StatelessWidget {
   }
 
   Widget _header(TextTheme textTheme, ColorScheme colorScheme) {
-    const padding = EdgeInsets.symmetric(vertical: Spacing.md);
+    final padding = EdgeInsets.only(top: Spacing.md, bottom: headerBottomPadding);
     final heading = Padding(
       padding: padding,
       child: Column(
