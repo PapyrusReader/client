@@ -58,7 +58,7 @@ void main() {
   });
 
   for (final metric in ReadingActivityMetric.values) {
-    testWidgets('range transitions keep ${metric.name} bars below the top grid line', (tester) async {
+    testWidgets('range changes immediately replace ${metric.name} bars within the plot', (tester) async {
       List<DailyActivity> range(int days, int peak) => List.generate(days, (index) {
         final value = index == days - 1 ? peak : 0;
         return DailyActivity(date: DateTime(2026, 11, index + 1), readingMinutes: value, pagesRead: value);
@@ -104,11 +104,14 @@ void main() {
       for (final next in [month, week, month]) {
         selected.value = next;
         await tester.pump();
+        final chart = tester.widget<BarChart>(find.byType(BarChart));
+        expect(chart.duration, Duration.zero);
+        expect(chart.data.barGroups, hasLength(next.length));
         await tester.pump(const Duration(milliseconds: 40));
         expect(
           listEquals(await pixelsAbovePlot(), clear),
           isTrue,
-          reason: 'Bars painted above the plot mid-transition',
+          reason: 'Bars painted above the plot after a range change',
         );
       }
 

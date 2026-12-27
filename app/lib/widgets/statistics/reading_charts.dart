@@ -7,7 +7,6 @@ import 'package:papyrus/models/daily_activity.dart';
 import 'package:papyrus/providers/statistics_provider.dart';
 import 'package:papyrus/providers/book_statistics.dart';
 import 'package:papyrus/themes/design_tokens.dart';
-import 'package:papyrus/themes/app_motion.dart';
 
 double _readingMinutes(DailyActivity activity) =>
     activity is StatisticsActivity ? activity.minutes : activity.readingMinutes.toDouble();
@@ -292,11 +291,8 @@ class ReadingBarChart extends StatelessWidget {
           final barWidth = (availableWidth / bars.length * 0.6).clamp(4.0, isDesktop ? 20.0 : 16.0);
           final labelStep = _bottomLabelStep(context, constraints.maxWidth, bars);
 
-          final duration = AppMotion.duration(context, AnimationDurations.standard);
-
-          // A new range has different buckets. Interpolating by index can put a new bar above the old scale.
-          final chart = BarChart(
-            key: ValueKey(rangeKey),
+          return BarChart(
+            key: ValueKey((metric, rangeKey)),
             BarChartData(
               alignment: BarChartAlignment.spaceAround,
               minY: 0,
@@ -377,15 +373,7 @@ class ReadingBarChart extends StatelessWidget {
                 );
               }).toList(),
             ),
-            duration: duration,
-          );
-
-          return AnimatedSwitcher(
-            key: ValueKey((AppMotion.disabled(context), metric)),
-            duration: duration,
-            // Let the switcher distinguish repeated visits to a range while its previous chart is fading out.
-            transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: child),
-            child: chart,
+            duration: Duration.zero,
           );
         },
       ),
