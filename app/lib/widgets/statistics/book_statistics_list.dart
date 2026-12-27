@@ -143,7 +143,7 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
                   widget.onSelected?.call(row);
                 }
               },
-              child: Text('View all (${books.length})'),
+              child: const Text('View all'),
             ),
       child: books.isEmpty
           ? const EmptyState.compact(icon: Icons.menu_book_outlined, title: 'No books read in this range')
@@ -153,6 +153,7 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
 
   Widget _header(BuildContext context, bool compact) {
     final arrow = Icon(_descending ? Icons.arrow_downward : Icons.arrow_upward, size: 15);
+    final padding = EdgeInsets.only(top: widget.preview ? Spacing.xs : Spacing.sm, bottom: Spacing.sm);
 
     if (compact) {
       return Align(
@@ -164,7 +165,7 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
             for (final sort in BookStatisticsSort.values) PopupMenuItem(value: sort, child: Text(sort.label)),
           ],
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
+            padding: padding,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -183,7 +184,7 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
         (sort) => InkWell(
           onTap: () => _orderBy(sort),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
+            padding: padding,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
