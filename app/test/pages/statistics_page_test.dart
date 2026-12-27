@@ -463,8 +463,15 @@ void main() {
       await pumpStatistics(tester, size: scenario.size, scale: scenario.scale, theme: scenario.theme);
       expect(tester.takeException(), isNull);
 
+      final cards = find.byType(StatSectionCard);
+      final insets = [
+        for (final (index, card) in tester.widgetList<StatSectionCard>(cards).indexed)
+          tester.getTopLeft(find.text(card.title)).dy - tester.getTopLeft(cards.at(index)).dy,
+      ];
+
+      expect(insets, everyElement(closeTo(insets.first, 0.01)));
+
       if (scenario.size.width < Breakpoints.desktopSmall) {
-        final cards = find.byType(StatSectionCard);
         expect(cards, findsNWidgets(6));
 
         for (var index = 1; index < 6; index++) {

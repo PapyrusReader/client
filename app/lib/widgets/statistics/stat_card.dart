@@ -197,9 +197,11 @@ class StatSectionCard extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
 
     final shape = Theme.of(context).cardTheme.shape;
+    final inset = isDesktop ? Spacing.lg : Spacing.md;
+    const headerPadding = EdgeInsets.symmetric(vertical: Spacing.md);
 
     return Container(
-      padding: EdgeInsets.all(isDesktop ? Spacing.lg : Spacing.md),
+      padding: EdgeInsets.fromLTRB(inset, inset - Spacing.md, inset, inset),
       decoration: ShapeDecoration(
         color: colorScheme.surfaceContainerLow,
         shape: (shape is OutlinedBorder ? shape : const RoundedRectangleBorder()).copyWith(
@@ -210,31 +212,34 @@ class StatSectionCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+            crossAxisAlignment: subtitle == null ? CrossAxisAlignment.center : CrossAxisAlignment.start,
             children: [
               Expanded(
-                flex: 1,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: textTheme.titleMedium),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: Spacing.xs),
-                      Text(subtitle!, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
+                child: Padding(
+                  padding: headerPadding,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: textTheme.titleMedium),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: Spacing.xs),
+                        Text(subtitle!, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
               if (action != null) ...[
                 const SizedBox(width: Spacing.sm),
                 Expanded(
-                  flex: 1,
-                  child: Align(alignment: AlignmentDirectional.centerEnd, child: action!),
+                  child: Padding(
+                    padding: subtitle == null ? EdgeInsets.zero : headerPadding,
+                    child: Align(alignment: AlignmentDirectional.centerEnd, child: action!),
+                  ),
                 ),
               ],
             ],
           ),
-          const SizedBox(height: Spacing.md),
           child,
         ],
       ),
