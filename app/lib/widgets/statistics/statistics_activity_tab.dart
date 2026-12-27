@@ -14,7 +14,6 @@ import 'package:papyrus/widgets/goals/reading_activity_timeline.dart';
 import 'package:papyrus/widgets/library/library_page_header.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
-import 'package:papyrus/widgets/shared/searchable_book_field.dart';
 import 'package:provider/provider.dart';
 
 class ActivitySelection {
@@ -305,39 +304,11 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
         selected: selected,
         onChanged: (id) => setState(() => _filterGoal = id),
       ),
-      if (_bookId == null)
-        SizedBox(
-          width: 220,
-          child: SearchableBookField(
-            books: store.books,
-            onChanged: (id) => setState(() => _bookId = id),
-          ),
-        )
-      else
-        InputChip(
-          label: Text(
-            store.getBook(_bookId!)?.title ??
-                store.readingActivities.where((entry) => entry.bookId == _bookId).firstOrNull?.bookTitle ??
-                'Removed book',
-            overflow: TextOverflow.ellipsis,
-          ),
-          onDeleted: () => setState(() => _bookId = null),
-        ),
+      _membership('Book', _bookOptions(store), _bookId, (value) => setState(() => _bookId = value)),
       if (shelves.isNotEmpty || _shelfId != null)
         _membership('Shelf', shelves, _shelfId, (value) => setState(() => _shelfId = value)),
       if (topics.isNotEmpty || _topicId != null)
         _membership('Topic', topics, _topicId, (value) => setState(() => _topicId = value)),
-      OutlinedButton(
-        onPressed: () => setState(() {
-          final now = _provider.now;
-          final today = DateUtils.dateOnly(
-            selected == null ? now.toLocal() : GoalCalendar.local(now, selected.timezone),
-          );
-          _filterDates = DateTimeRange(start: today, end: today);
-          _activityYear = today.year;
-        }),
-        child: const Text('Today'),
-      ),
       GoalDateFilter(
         dates: _filterDates,
         onChanged: (dates) => setState(() {
@@ -381,6 +352,16 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
         );
       },
     );
+  }
+
+  Map<String, String> _bookOptions(DataStore store) {
+    final books = store.books..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+    final id = _bookId;
+    return {
+      if (id != null && store.getBook(id) == null)
+        id: store.readingActivities.where((entry) => entry.bookId == id).firstOrNull?.bookTitle ?? 'Removed book',
+      for (final book in books) book.id: book.title,
+    };
   }
 
   Widget _membership(String label, Map<String, String> options, String? id, ValueChanged<String?> onChanged) {
