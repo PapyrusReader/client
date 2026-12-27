@@ -324,7 +324,11 @@ void main() {
     expect(tester.getTopLeft(find.text('1h 30m').first).dy, tester.getBottomLeft(dateButton).dy + Spacing.lg);
     expect(find.textContaining('latest 60 days'), findsNothing);
     expect(find.text('Reading by genre'), findsOneWidget);
-    expect(find.textContaining('Lifetime streaks'), findsOneWidget);
+    expect(find.text('1 book without a genre'), findsOneWidget);
+    expect(find.text('Lifetime streaks'), findsNothing);
+    expect(find.text('Current streak'), findsOneWidget);
+    expect(find.text('Best streak'), findsOneWidget);
+    expect(find.byType(ReadingBarChart), findsNWidgets(2));
     expect(find.byType(ExpansionTile), findsNothing);
     expect(find.byType(Divider), findsNothing);
     expect(tester.takeException(), isNull);

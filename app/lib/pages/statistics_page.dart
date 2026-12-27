@@ -319,7 +319,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
       final activity = _activity(context, wide);
       final sessions = _sessions(context);
       final books = BookStatisticsList(books: _provider.bookStats, onSelected: (book) => _openBook(context, book));
-      final patterns = ReadingPatternsCard(patterns: _provider.patterns);
+      final patterns = ReadingPatternsCard(patterns: _provider.patterns, isDesktop: wide);
       final statuses = LibraryStatusCard(statistics: _provider);
       final genres = ReadingBreakdown(statistics: _provider, onSelected: (book) => _openBook(context, book));
 
@@ -433,10 +433,11 @@ class _StatisticsPageState extends State<StatisticsPage> {
             message: 'Reading time per elapsed calendar day in the selected period, including days without reading',
             child: _detail(context, 'Daily average', _provider.averageReadingLabel),
           ),
-          const SizedBox(height: Spacing.sm),
-          Text('Lifetime streaks', style: Theme.of(context).textTheme.labelMedium),
           _detail(context, 'Current streak', days(streak.currentStreak)),
-          _detail(context, 'Best streak', days(streak.bestStreak)),
+          Tooltip(
+            message: 'Longest reading streak of all time',
+            child: _detail(context, 'Best streak', days(streak.bestStreak)),
+          ),
         ],
       ),
     );

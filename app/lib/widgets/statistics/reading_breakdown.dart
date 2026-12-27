@@ -10,6 +10,8 @@ import 'package:papyrus/widgets/statistics/book_statistics_list.dart';
 import 'package:papyrus/widgets/statistics/stat_card.dart';
 import 'package:provider/provider.dart';
 
+String _bookCount(int count) => '$count ${count == 1 ? 'book' : 'books'}';
+
 class LibraryStatusCard extends StatelessWidget {
   const LibraryStatusCard({super.key, required this.statistics});
   final StatisticsProvider statistics;
@@ -21,13 +23,13 @@ class LibraryStatusCard extends StatelessWidget {
 
     return StatSectionCard(
       title: 'Books by status',
-      subtitle: 'Your library today ($total ${total == 1 ? 'book' : 'books'})',
+      subtitle: 'Your library today (${_bookCount(total)})',
       child: Column(
         children: [
           for (final entry in counts.entries)
             _Bar(
               label: entry.key.label,
-              amount: '${entry.value}',
+              amount: _bookCount(entry.value),
               share: total == 0 ? 0 : entry.value / total,
               onTap: entry.value == 0
                   ? null
@@ -66,12 +68,23 @@ class _ReadingBreakdownState extends State<ReadingBreakdown> {
   bool _expanded = false;
   ReadingCategory _category = ReadingCategory.genre;
 
+  Future<void> _showBooks(ReadingGroup group) async {
+    final row = await showReadingBooks(context, _label(group), group.books);
+
+    if (mounted && row != null) {
+      widget.onSelected?.call(row);
+    }
+  }
+
+  bool _withoutGenre(ReadingGroup group) =>
+      _category == ReadingCategory.genre && group.books.every((row) => row.book?.genre == null);
+
+  String _label(ReadingGroup group) => _withoutGenre(group) ? 'No genre' : group.label;
+
   @override
   Widget build(BuildContext context) {
     final groups = widget.statistics.readingGroups(_category);
-    final totals = {for (final group in groups) group: group.value(_metric)};
-    final total = widget.statistics.bookStats.fold(0.0, (sum, row) => sum + _metric.value(row));
-    groups.sort((left, right) => totals[right]!.compareTo(totals[left]!));
+    final missingGenres = groups.length == 1 && _withoutGenre(groups.single);
 
     return StatSectionCard(
       title: 'Reading by ${_category.label.toLowerCase()}',
@@ -87,46 +100,57 @@ class _ReadingBreakdownState extends State<ReadingBreakdown> {
           for (final category in ReadingCategory.values) PopupMenuItem(value: category, child: Text(category.label)),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: Spacing.xs,
-            children: [
-              for (final metric in BreakdownMetric.values)
-                ChoiceChip(
-                  label: Text(metric.label),
-                  showCheckmark: false,
-                  selected: metric == _metric,
-                  onSelected: (_) => setState(() => _metric = metric),
-                ),
-            ],
-          ),
-          if (groups.fold(0, (sum, group) => sum + group.books.length) > widget.statistics.booksRead)
-            Text('Books can appear in more than one group.', style: Theme.of(context).textTheme.bodySmall),
-          if (total == 0)
-            const EmptyState.compact(icon: Icons.category_outlined, title: 'No data in this range')
-          else
-            for (final group in groups.take(_expanded ? groups.length : 5))
-              _Bar(
-                label: group.label,
-                amount: _metric.format(totals[group]!),
-                share: totals[group]! / total,
-                onTap: () async {
-                  final row = await showReadingBooks(context, group.label, group.books);
+      child: missingGenres
+          ? TextButton.icon(
+              onPressed: () => _showBooks(groups.single),
+              iconAlignment: IconAlignment.end,
+              icon: const Icon(Icons.chevron_right),
+              label: Text('${_bookCount(groups.single.books.length)} without a genre'),
+            )
+          : _distribution(context, groups),
+    );
+  }
 
-                  if (mounted && row != null) {
-                    widget.onSelected?.call(row);
-                  }
-                },
+  Widget _distribution(BuildContext context, List<ReadingGroup> groups) {
+    final totals = {for (final group in groups) group: group.value(_metric)};
+    final total = widget.statistics.bookStats.fold(0.0, (sum, row) => sum + _metric.value(row));
+    groups.sort((left, right) => totals[right]!.compareTo(totals[left]!));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: Spacing.xs,
+          children: [
+            for (final metric in BreakdownMetric.values)
+              ChoiceChip(
+                label: Text(metric.label),
+                showCheckmark: false,
+                selected: metric == _metric,
+                onSelected: (_) => setState(() => _metric = metric),
               ),
-          if (groups.length > 5 && total > 0)
-            TextButton(
-              onPressed: () => setState(() => _expanded = !_expanded),
-              child: Text(_expanded ? 'Show less' : 'Show all (${groups.length})'),
+          ],
+        ),
+        if (groups.fold(0, (sum, group) => sum + group.books.length) > widget.statistics.booksRead)
+          Text('Books can appear in more than one group.', style: Theme.of(context).textTheme.bodySmall),
+        if (total == 0)
+          const EmptyState.compact(icon: Icons.category_outlined, title: 'No data in this range')
+        else
+          for (final group in groups.take(_expanded ? groups.length : 5))
+            _Bar(
+              label: _label(group),
+              amount: _metric == BreakdownMetric.books
+                  ? _bookCount(group.books.length)
+                  : _metric.format(totals[group]!),
+              share: totals[group]! / total,
+              onTap: () => _showBooks(group),
             ),
-        ],
-      ),
+        if (groups.length > 5 && total > 0)
+          TextButton(
+            onPressed: () => setState(() => _expanded = !_expanded),
+            child: Text(_expanded ? 'Show less' : 'Show all (${groups.length})'),
+          ),
+      ],
     );
   }
 }
@@ -153,7 +177,6 @@ class _Bar extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  flex: 2,
                   child: Text(label, style: theme.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
                 ),
                 const SizedBox(width: Spacing.sm),
