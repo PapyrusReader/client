@@ -4,7 +4,6 @@ import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/goals/goal_progress.dart';
 import 'package:papyrus/goals/reading_activity_calendar.dart';
 import 'package:papyrus/models/reading_activity.dart';
-import 'package:papyrus/models/reading_goal.dart';
 
 typedef ActivityInput = ({List<ReadingActivity> ledger, ActivityQuery query});
 typedef ActivityResult = ({
@@ -16,23 +15,34 @@ typedef ActivityResult = ({
 ActivityResult calculateActivity(ActivityInput request) {
   final input = request.query;
   final ledger = request.ledger;
-  final (:shelf, :topic, :selected, :range, :now, :timezone, :year, :yearRange, bookId: _, kind: _) = input;
-  final scoped = ledger
-      .where(
-        (activity) =>
-            (input.bookId == null || input.bookId == activity.bookId) &&
-            (shelf == null || shelf.contains(activity.bookId)) &&
-            (topic == null || topic.contains(activity.bookId)) &&
-            (selected == null || matchesGoal(selected, activity)),
-      )
-      .toList();
-
+  final range = input.range;
+  final timezone = input.timezone;
+  final now = input.now;
   final corrected = ledger
       .where((activity) => activity.kind == 'reversal')
       .map((activity) => activity.correctionOf)
       .whereType<String>()
       .toSet();
 
+  final filtered = _filterActivities(ledger, input, corrected);
+  final visible = filtered.where((entry) => _inRange(entry, range)).toList();
+  final totals = projectReadingTotals(visible, range.start, range.end, timezone: timezone, now: now);
+  final calendarEntries = input.kind == 'corrected' ? const <ReadingActivity>[] : filtered;
+  return (
+    groups: groupActivityDays(visible, timezone, range),
+    corrected: corrected,
+    summary: (
+      seconds: totals.seconds,
+      finishedBooks: totals.finishedBooks,
+      pages: totals.pages.floor(),
+      years: _activityYears(filtered, input),
+      calendar: readingActivityCalendar(calendarEntries, range: input.yearRange, timezone: timezone, now: now),
+    ),
+  );
+}
+
+List<ReadingActivity> _filterActivities(List<ReadingActivity> ledger, ActivityQuery input, Set<String> corrected) {
+  final scoped = ledger.where((activity) => _matchesScope(activity, input));
   bool matchesKind(ReadingActivity activity) => switch (input.kind) {
     'reader' => activity.source == 'reader',
     'manual' => activity.source != 'reader',
@@ -41,59 +51,48 @@ ActivityResult calculateActivity(ActivityInput request) {
   };
 
   // Resolve reversals before filtering by source, since a manual correction can undo reader activity.
-  final filtered = input.kind == 'corrected'
+  return input.kind == 'corrected'
       ? scoped.where((activity) => corrected.contains(activity.id) && activity.kind != 'reversal').toList()
       : effectiveActivities(scoped).where(matchesKind).toList();
+}
 
-  final visible = filtered.where((activity) {
-    if (activity.kind == 'reading' && activity.endTime.isAfter(activity.startTime)) {
-      return activity.endTime.isAfter(range.start) && activity.startTime.isBefore(range.end);
-    }
+bool _matchesScope(ReadingActivity activity, ActivityQuery input) {
+  final goal = input.selected;
+  if (input.bookId != null && input.bookId != activity.bookId) {
+    return false;
+  }
 
-    return range.contains(activity.endTime);
-  }).toList();
+  if (input.shelf?.contains(activity.bookId) == false || input.topic?.contains(activity.bookId) == false) {
+    return false;
+  }
 
-  final totals = projectGoal(
-    ReadingGoal(
-      id: 'activity-summary',
-      type: GoalType.minutes,
-      targetValue: 1,
-      period: GoalPeriod.custom,
-      createdAt: range.start,
-      startDate: range.start,
-      endDate: range.end,
-      timezone: timezone,
-      isRecurring: false,
-    ),
-    visible,
-    now,
-    period: range,
-  );
+  return goal == null || matchesGoal(goal, activity);
+}
 
-  final calendarEntries = input.kind == 'corrected' ? const <ReadingActivity>[] : filtered;
-  final currentYear = GoalCalendar.local(now, timezone).year;
-  final availableYears = {currentYear, year};
+bool _inRange(ReadingActivity activity, GoalRange range) {
+  if (activity.kind == 'reading' && activity.endTime.isAfter(activity.startTime)) {
+    return activity.endTime.isAfter(range.start) && activity.startTime.isBefore(range.end);
+  }
+
+  return range.contains(activity.endTime);
+}
+
+List<int> _activityYears(List<ReadingActivity> filtered, ActivityQuery input) {
+  final timezone = input.timezone;
+  final currentYear = GoalCalendar.local(input.now, timezone).year;
+  final availableYears = {currentYear, input.year};
+
   for (final entry in filtered) {
     final first = GoalCalendar.local(entry.startTime, timezone).year;
     final point = entry.kind == 'reading' && entry.startTime.isBefore(entry.endTime)
         ? entry.endTime.subtract(const Duration(microseconds: 1))
         : entry.endTime;
     final last = GoalCalendar.local(point, timezone).year;
+
     for (var y = first; y <= last && y <= currentYear; y++) {
       availableYears.add(y);
     }
   }
-  final years = availableYears.where((y) => y <= currentYear).toList()..sort((a, b) => b.compareTo(a));
 
-  return (
-    groups: groupActivityDays(visible, timezone, range),
-    corrected: corrected,
-    summary: (
-      seconds: totals.seconds,
-      finishedBooks: totals.finishedBooks,
-      pages: totals.pages.floor(),
-      years: years,
-      calendar: readingActivityCalendar(calendarEntries, range: yearRange, timezone: timezone, now: now),
-    ),
-  );
+  return availableYears.where((y) => y <= currentYear).toList()..sort((a, b) => b.compareTo(a));
 }

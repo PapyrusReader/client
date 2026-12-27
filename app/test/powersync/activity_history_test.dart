@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -16,41 +17,133 @@ import 'package:powersync/powersync.dart';
 
 import 'powersync_service_test.dart' show OfflineConnector;
 
-void main() {
-  test('local history pages by book and civil day and reads details separately', () async {
-    final dir = await Directory.systemTemp.createTemp('papyrus-activity');
-    addTearDown(() => dir.delete(recursive: true));
-    final db = PowerSyncDatabase(path: '${dir.path}/activity.db', schema: papyrusAccountSchema);
-    await db.initialize();
-    addTearDown(db.close);
-    final library = LibraryDatabase(db, () async {}, profileId: 'owner');
-    final now = DateTime.utc(2026, 12, 25);
-    final year = GoalCalendar.calendarPeriod(GoalPeriod.yearly, now, 'Europe/Berlin');
-    final ActivityQuery query = (
-      year: 2026,
-      yearRange: year,
-      range: year,
-      timezone: 'Europe/Berlin',
-      now: now,
-      kind: 'all',
-      bookId: null,
-      selected: null,
-      shelf: null,
-      topic: null,
-    );
-    final date = DateTime.utc(2026, 3, 29, 1, 1);
-    ReadingActivity entry(String id, DateTime end, {String? book, String? undo}) => ReadingActivity(
-      id: id,
-      bookId: book ?? id,
-      bookTitle: id,
-      startTime: end.subtract(const Duration(minutes: 2)),
-      endTime: end,
-      createdAt: end,
+final now = DateTime.utc(2026, 12, 25);
+final time = DateTime.utc(2026, 12, 21, 10);
+
+Future<LibraryDatabase> _openLibrary() async {
+  final dir = await Directory.systemTemp.createTemp('papyrus-activity');
+  addTearDown(() => dir.delete(recursive: true));
+  final db = PowerSyncDatabase(path: '${dir.path}/activity.db', schema: papyrusAccountSchema);
+  await db.initialize();
+  addTearDown(db.close);
+  return LibraryDatabase(db, () async {}, profileId: 'owner');
+}
+
+ActivityQuery _berlinQuery(String kind) {
+  final year = GoalCalendar.calendarPeriod(GoalPeriod.yearly, now, 'Europe/Berlin');
+  return (
+    year: 2026,
+    yearRange: year,
+    range: year,
+    timezone: 'Europe/Berlin',
+    now: now,
+    kind: kind,
+    bookId: null,
+    selected: null,
+    shelf: null,
+    topic: null,
+  );
+}
+
+ReadingActivity entry(String id, DateTime end, {String? book, String? undo}) => ReadingActivity(
+  id: id,
+  bookId: book ?? id,
+  bookTitle: id,
+  startTime: end.subtract(const Duration(minutes: 2)),
+  endTime: end,
+  createdAt: end,
+  source: 'reader',
+  kind: undo == null ? 'reading' : 'reversal',
+  correctionOf: undo,
+  pages: 1,
+);
+
+Future<DataStore> _offlineStore(List<ReadingActivity> ledger) async {
+  final dir = await Directory.systemTemp.createTemp('papyrus-activity-local');
+  addTearDown(() => dir.delete(recursive: true));
+  final service = PapyrusPowerSyncService(
+    connectorFactory: OfflineConnector.new,
+    connectAuthenticated: false,
+    pathResolver: (mode, profile, user) async => '${dir.path}/local.db',
+  );
+  addTearDown(service.close);
+  await service.activateGuest();
+  final book = Book(id: 'a', title: 'Alpha', author: 'Author', addedAt: now);
+  await service.upsert(book);
+  await service.trackingRepository.commitTracking(activities: ledger);
+  await service.watchLibraryIndex().firstWhere((s) => s.activities.any((a) => a.id == 'done'));
+  final store = DataStore(bookRepository: service);
+  addTearDown(store.dispose);
+  await store.waitUntilLoaded();
+  return store;
+}
+
+List<ReadingActivity> _offlineLedger() => [
+  for (var i = 0; i < 3; i++)
+    ReadingActivity(
+      id: 'id$i',
+      bookId: 'a',
+      bookTitle: 'Alpha',
+      createdAt: time,
+      startTime: time,
+      endTime: time.add(Duration(minutes: i + 1)),
       source: 'reader',
-      kind: undo == null ? 'reading' : 'reversal',
-      correctionOf: undo,
-      pages: 1,
+      shelfIds: const ['saved'],
+      coverage: const [PageCoverage(key: 'p', start: 0, end: 1, pagesPerUnit: 3)],
+    ),
+  ReadingActivity(
+    id: 'done',
+    bookId: 'a',
+    bookTitle: 'Alpha',
+    createdAt: time,
+    startTime: time,
+    endTime: time,
+    kind: 'completion',
+  ),
+];
+
+ActivityQuery filter(String kind, {Set<String>? ids, ReadingGoal? goal}) {
+  final year = GoalCalendar.calendarPeriod(GoalPeriod.yearly, now, 'UTC');
+  final range = GoalRange(DateTime.utc(2026, 12, 21), DateTime.utc(2026, 12, 22));
+  return (
+    year: 2026,
+    yearRange: year,
+    range: range,
+    timezone: 'UTC',
+    now: now,
+    kind: kind,
+    bookId: 'a',
+    selected: goal,
+    shelf: ids,
+    topic: {'a'},
+  );
+}
+
+void main() {
+  test('a malformed timestamp does not hide valid history when a book is removed', () async {
+    final library = await _openLibrary();
+    final book = Book(id: 'a', title: 'Alpha', author: 'Author', addedAt: time);
+    await library.commitTracking(
+      book: book,
+      activities: [entry('valid', now, book: book.id)],
     );
+
+    for (final (index, value) in [null, 42, 'invalid'].indexed) {
+      await library.database.execute('INSERT INTO reading_activities (id, payload) VALUES (?, ?)', [
+        'invalid-$index',
+        jsonEncode({'book_id': book.id, 'end_time': value}),
+      ]);
+    }
+
+    await library.delete('books', book.id);
+    final retained = await library.database.get('SELECT last_read_at FROM local_removed_books WHERE id = ?', [book.id]);
+    expect(retained['last_read_at'], now.toIso8601String());
+  });
+
+  test('local history pages by book and civil day and reads details separately', () async {
+    final library = await _openLibrary();
+    final query = _berlinQuery('all');
+    final date = DateTime.utc(2026, 3, 29, 1, 1);
     await library.commitTracking(
       activities: [
         for (var i = 0; i < 11; i++) entry('r$i', date),
@@ -81,6 +174,18 @@ void main() {
     await library.enableTracking();
     final promoted = (await library.snapshot(indexed: true)).history!;
     expect((await promoted.page(query, 1)).rows, last.rows);
+    await library.commitTracking(statisticsResetAt: date.subtract(const Duration(seconds: 60)));
+    final reset = (await library.snapshot(indexed: true)).history!;
+    expect((await reset.summary(query)).seconds, 300);
+    expect((await reset.sessions(query, header)).last.startTime, date.subtract(const Duration(seconds: 60)));
+    library.active = false;
+    await expectLater(history.page(query, 0), throwsStateError);
+  });
+
+  test('activity years respect midnight and show the years of corrected entries', () async {
+    final library = await _openLibrary();
+    await library.enableTracking();
+    final promoted = (await library.snapshot(indexed: true)).history!;
     final newYear = DateTime.utc(2024, 12, 31, 23);
     final old = [
       entry('overnight', newYear.add(const Duration(minutes: 1))),
@@ -90,88 +195,18 @@ void main() {
     ];
     await library.commitTracking(activities: old);
     for (final kind in ['all', 'corrected']) {
-      final ActivityQuery years = (
-        year: 2026,
-        yearRange: year,
-        range: year,
-        timezone: query.timezone,
-        now: now,
-        kind: kind,
-        bookId: null,
-        selected: null,
-        shelf: null,
-        topic: null,
-      );
+      final years = _berlinQuery(kind);
       final expected = kind == 'all' ? [2026, 2025, 2024, 2021] : [2026, 2022];
       expect((await promoted.summary(years)).years, expected);
       expect(calculateActivity((ledger: old, query: years)).summary.years, expected);
     }
-    await library.commitTracking(statisticsResetAt: date.subtract(const Duration(seconds: 60)));
-    final reset = (await library.snapshot(indexed: true)).history!;
-    expect((await reset.summary(query)).seconds, 300);
-    expect((await reset.sessions(query, header)).last.startTime, date.subtract(const Duration(seconds: 60)));
-    library.active = false;
-    await expectLater(history.page(query, 0), throwsStateError);
   });
 
-  test('offline store pages history and edits only the chosen records', () async {
-    final dir = await Directory.systemTemp.createTemp('papyrus-activity-local');
-    addTearDown(() => dir.delete(recursive: true));
-    final service = PapyrusPowerSyncService(
-      connectorFactory: OfflineConnector.new,
-      connectAuthenticated: false,
-      pathResolver: (mode, profile, user) async => '${dir.path}/local.db',
-    );
-    addTearDown(service.close);
-    await service.activateGuest();
-    final now = DateTime.utc(2026, 12, 25);
-    final book = Book(id: 'a', title: 'Alpha', author: 'Author', addedAt: now);
-    await service.upsert(book);
-    final time = DateTime.utc(2026, 12, 21, 10);
-    final ledger = [
-      for (var i = 0; i < 3; i++)
-        ReadingActivity(
-          id: 'id$i',
-          bookId: 'a',
-          bookTitle: 'Alpha',
-          createdAt: time,
-          startTime: time,
-          endTime: time.add(Duration(minutes: i + 1)),
-          source: 'reader',
-          shelfIds: const ['saved'],
-          coverage: const [PageCoverage(key: 'p', start: 0, end: 1, pagesPerUnit: 3)],
-        ),
-      ReadingActivity(
-        id: 'done',
-        bookId: 'a',
-        bookTitle: 'Alpha',
-        createdAt: time,
-        startTime: time,
-        endTime: time,
-        kind: 'completion',
-      ),
-    ];
-    await service.trackingRepository.commitTracking(activities: ledger);
-    await service.watchLibraryIndex().firstWhere((s) => s.activities.any((a) => a.id == 'done'));
-    final store = DataStore(bookRepository: service);
-    addTearDown(store.dispose);
-    await store.waitUntilLoaded();
+  test('offline history filters match in-memory totals and group counts', () async {
+    final ledger = _offlineLedger();
+    final store = await _offlineStore(ledger);
     expect(store.readingActivities.map((a) => a.id), ['done']);
     expect(store.hasHistory('a'), isTrue);
-    final year = GoalCalendar.calendarPeriod(GoalPeriod.yearly, now, 'UTC');
-    final range = GoalRange(DateTime.utc(2026, 12, 21), DateTime.utc(2026, 12, 22));
-    ActivityQuery filter(String kind, {Set<String>? ids, ReadingGoal? goal}) => (
-      year: 2026,
-      yearRange: year,
-      range: range,
-      timezone: 'UTC',
-      now: now,
-      kind: kind,
-      bookId: 'a',
-      selected: goal,
-      shelf: ids,
-      topic: {'a'},
-    );
     final goal = ReadingGoal(
       id: 'g',
       type: GoalType.minutes,
@@ -197,6 +232,11 @@ void main() {
       expect(actual.finishedBooks, expected.summary.finishedBooks);
       expect((await store.history!.page(query, 0)).total, expected.groups.length);
     }
+  });
+
+  test('offline store pages history and edits only the chosen records', () async {
+    final ledger = _offlineLedger();
+    final store = await _offlineStore(ledger);
     final goals = GoalsProvider(now: () => now, watchClock: false, loadProgress: false)..attach(store);
     addTearDown(goals.dispose);
     await goals.reverseActivity(ledger.first);

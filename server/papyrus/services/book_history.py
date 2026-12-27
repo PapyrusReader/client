@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import hashlib
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
@@ -77,7 +78,10 @@ async def retire_book(session: AsyncSession, book: SyncBook, last_read: object) 
 
 def _inline_thumbnail(value: object) -> BytesIO | None:
     prefix = "data:image/jpeg;base64,"
-    if not isinstance(value, str) or len(value) > 32768 or not value.startswith(prefix):
+    if not isinstance(value, str) or len(value) > 32768:
+        return None
+
+    if not value.startswith(prefix):
         return None
 
     try:
@@ -134,20 +138,22 @@ async def _save_thumbnail(session: AsyncSession, book: SyncBook, data: bytes, cr
     book.cover_image_url = None
 
 
-async def _cover(session: AsyncSession, book: SyncBook, mutation: PowerSyncCrudMutation) -> bytes | None:
-    path = None
-    if book.cover_media_id:
-        asset = await session.scalar(
-            select(MediaAsset).where(
-                MediaAsset.asset_id == book.cover_media_id,
-                MediaAsset.owner_user_id == book.owner_user_id,
-                MediaAsset.book_id == book.book_id,
-                MediaAsset.kind == "cover_image",
-            )
-        )
-        if asset:
-            path = media.asset_path(asset)
+async def _stored_cover_path(session: AsyncSession, book: SyncBook) -> Path | None:
+    if book.cover_media_id is None:
+        return None
 
+    asset = await session.scalar(
+        select(MediaAsset).where(
+            MediaAsset.asset_id == book.cover_media_id,
+            MediaAsset.owner_user_id == book.owner_user_id,
+            MediaAsset.book_id == book.book_id,
+            MediaAsset.kind == "cover_image",
+        )
+    )
+    return media.asset_path(asset) if asset else None
+
+
+async def _cover(session: AsyncSession, book: SyncBook, mutation: PowerSyncCrudMutation) -> bytes | None:
     # A pending replacement may only exist on the device that removed the book.
     inline = _inline_thumbnail((mutation.op_data or {}).get("cover_image_url"))
     if inline is not None:
@@ -155,6 +161,7 @@ async def _cover(session: AsyncSession, book: SyncBook, mutation: PowerSyncCrudM
         if preview:
             return preview
 
+    path = await _stored_cover_path(session, book)
     return await asyncio.to_thread(_thumbnail, path)
 
 
@@ -167,58 +174,97 @@ def _has_history(book: SyncBook, referenced: set[str], since: datetime | None) -
     return any(at is not None and (since is None or at > since) for at in dates)
 
 
-async def finalize_book_history(
-    session: AsyncSession,
-    user_id: UUID,
-    deleted: dict[UUID, PowerSyncCrudMutation],
-    created: list[Path],
-    *,
-    reset: bool,
-) -> list[Path]:
-    """Evaluate the final ledger once, including sessions submitted in the same transaction."""
-    if not deleted and not reset:
+@dataclass
+class BookHistoryChanges:
+    """Applied mutations that affect which books need to be retained."""
+
+    deleted: dict[UUID, PowerSyncCrudMutation] = field(default_factory=dict)
+    reset: bool = False
+
+    def record(self, mutation: PowerSyncCrudMutation) -> None:
+        if mutation.table == "books" and mutation.op.upper() == "DELETE":
+            self.deleted[UUID(mutation.id)] = mutation
+        elif mutation.table == "statistics_resets":
+            self.reset = True
+
+
+async def _remove_obsolete_books(session: AsyncSession, user_id: UUID, books: list[SyncBook]) -> list[Path]:
+    if not books:
         return []
 
+    ids = [book.book_id for book in books]
+    assets = select(MediaAsset).where(MediaAsset.owner_user_id == user_id, MediaAsset.book_id.in_(ids))
+    paths = [media.asset_path(asset) for asset in await session.scalars(assets)]
+
+    for book in books:
+        await session.delete(book)
+
+    return paths
+
+
+async def _reading_references(
+    session: AsyncSession, user_id: UUID, changes: BookHistoryChanges
+) -> tuple[set[str], datetime | None]:
     cutoff = await session.get(SyncStatisticsReset, user_id)
     activity = SyncReadingActivity.payload
     history = select(activity["book_id"].astext).where(
         SyncReadingActivity.owner_user_id == user_id,
         activity["kind"].astext.is_distinct_from("reversal"),
     )
-    candidates = select(SyncBook).where(SyncBook.owner_user_id == user_id, SyncBook.deleted_at.is_not(None))
 
-    if not reset:
-        candidates = candidates.where(SyncBook.book_id.in_(list(deleted)))
-        history = history.where(activity["book_id"].astext.in_([str(key) for key in deleted]))
+    if not changes.reset:
+        history = history.where(activity["book_id"].astext.in_([str(key) for key in changes.deleted]))
 
     since = StatisticsReset.model_validate(cutoff.payload).reset_at if cutoff else None
     if since is not None:
         history = history.where(cast(activity["end_time"].astext, DateTime(timezone=True)) > since)
 
-    referenced = set(await session.scalars(history.distinct()))
+    return set(await session.scalars(history.distinct())), since
+
+
+async def _replace_with_thumbnail(
+    session: AsyncSession, book: SyncBook, mutation: PowerSyncCrudMutation, created: list[Path]
+) -> list[Path]:
+    thumbnail = await _cover(session, book, mutation)
+    paths = await media.delete_book_media(session, book.owner_user_id, book.book_id)
+    book.cover_media_id = None
+
+    if thumbnail:
+        await session.flush()
+        await _save_thumbnail(session, book, thumbnail, created)
+
+    return paths
+
+
+async def finalize_book_history(
+    session: AsyncSession,
+    user_id: UUID,
+    changes: BookHistoryChanges,
+    created: list[Path],
+) -> list[Path]:
+    """Evaluate the final ledger once, including sessions submitted in the same transaction."""
+    if not changes.deleted and not changes.reset:
+        return []
+
+    candidates = select(SyncBook).where(SyncBook.owner_user_id == user_id, SyncBook.deleted_at.is_not(None))
+
+    if not changes.reset:
+        candidates = candidates.where(SyncBook.book_id.in_(list(changes.deleted)))
+
+    referenced, since = await _reading_references(session, user_id, changes)
     paths: list[Path] = []
     obsolete: list[SyncBook] = []
+
     for book in await session.scalars(candidates):
         if not _has_history(book, referenced, since):
             obsolete.append(book)
             continue
 
-        mutation = deleted.get(book.book_id)
+        mutation = changes.deleted.get(book.book_id)
         if mutation is None:
             continue
 
-        thumbnail = await _cover(session, book, mutation)
-        paths.extend(await media.delete_book_media(session, user_id, book.book_id))
-        book.cover_media_id = None
-        if thumbnail:
-            await session.flush()
-            await _save_thumbnail(session, book, thumbnail, created)
+        paths.extend(await _replace_with_thumbnail(session, book, mutation, created))
 
-    if obsolete:
-        ids = [book.book_id for book in obsolete]
-        assets = select(MediaAsset).where(MediaAsset.owner_user_id == user_id, MediaAsset.book_id.in_(ids))
-        paths.extend(media.asset_path(asset) for asset in await session.scalars(assets))
-        for book in obsolete:
-            await session.delete(book)
-
+    paths.extend(await _remove_obsolete_books(session, user_id, obsolete))
     return paths

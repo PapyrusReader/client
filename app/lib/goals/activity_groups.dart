@@ -10,21 +10,11 @@ List<ActivityGroup> groupActivityDays(
   GoalRange? range, {
   GoalProgress? goalProgress,
 }) {
-  final days = <DateTime, Map<String, List<ReadingActivity>>>{};
-  final contributions = goalProgress?.contributionsByDay;
-
-  if (contributions != null) {
-    for (final day in contributions.entries) {
-      final books = days[day.key] = {};
-
-      for (final entry in day.value.reversed) {
-        books.putIfAbsent(entry.bookId, () => []).add(entry);
-      }
-    }
-
-    return _bookGroups(days);
+  if (goalProgress != null) {
+    return _bookGroups(goalProgress.contributionsByDay.map((day, entries) => MapEntry(day, entries.reversed)));
   }
 
+  final days = <DateTime, List<ReadingActivity>>{};
   final sorted = [...activities]
     ..sort((left, right) {
       final time = right.endTime.compareTo(left.endTime);
@@ -32,40 +22,49 @@ List<ActivityGroup> groupActivityDays(
     });
 
   for (final entry in sorted) {
-    // A reader interval crossing midnight belongs to each exposed day. Keep
-    // its original identity so inspecting or correcting it still edits one entry.
-    final entryDays = <DateTime>{};
-
-    if (entry.kind == 'reading' && entry.endTime.isAfter(entry.startTime)) {
-      var cursor = entry.startTime;
-
-      if (range != null && cursor.isBefore(range.start)) {
-        cursor = range.start;
-      }
-
-      final end = range != null && range.end.isBefore(entry.endTime) ? range.end : entry.endTime;
-
-      while (cursor.isBefore(end)) {
-        entryDays.add(GoalCalendar.midnight(cursor, timezone));
-        cursor = GoalCalendar.nextDay(cursor, timezone);
-      }
-    } else if (range == null || range.contains(entry.endTime)) {
-      entryDays.add(GoalCalendar.midnight(entry.endTime, timezone));
-    }
-
-    for (final day in entryDays) {
-      days.putIfAbsent(day, () => {}).putIfAbsent(entry.bookId, () => []).add(entry);
+    for (final day in _activityDays(entry, timezone, range)) {
+      days.putIfAbsent(day, () => []).add(entry);
     }
   }
 
   return _bookGroups(days);
 }
 
-List<ActivityGroup> _bookGroups(Map<DateTime, Map<String, List<ReadingActivity>>> days) {
-  final dates = days.keys.toList()..sort((left, right) => right.compareTo(left));
+// Keep one editable entry even when an interval spans several calendar days.
+Iterable<DateTime> _activityDays(ReadingActivity entry, String timezone, GoalRange? range) sync* {
+  final interval = entry.kind == 'reading' && entry.endTime.isAfter(entry.startTime);
 
-  return [
-    for (final day in dates)
-      for (final entries in days[day]!.values) (day, entries),
-  ];
+  if (!interval) {
+    if (range == null || range.contains(entry.endTime)) {
+      yield GoalCalendar.midnight(entry.endTime, timezone);
+    }
+    return;
+  }
+
+  final start = range?.start ?? entry.startTime;
+  final stop = range?.end ?? entry.endTime;
+  var cursor = entry.startTime.isBefore(start) ? start : entry.startTime;
+  final end = entry.endTime.isAfter(stop) ? stop : entry.endTime;
+
+  while (cursor.isBefore(end)) {
+    yield GoalCalendar.midnight(cursor, timezone);
+    cursor = GoalCalendar.nextDay(cursor, timezone);
+  }
+}
+
+List<ActivityGroup> _bookGroups(Map<DateTime, Iterable<ReadingActivity>> days) {
+  final dates = days.keys.toList()..sort((left, right) => right.compareTo(left));
+  final groups = <ActivityGroup>[];
+
+  for (final day in dates) {
+    final books = <String, List<ReadingActivity>>{};
+
+    for (final entry in days[day]!) {
+      books.putIfAbsent(entry.bookId, () => []).add(entry);
+    }
+
+    groups.addAll(books.values.map((entries) => (day, entries)));
+  }
+
+  return groups;
 }

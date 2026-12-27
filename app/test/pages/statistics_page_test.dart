@@ -588,7 +588,7 @@ void main() {
   }
 
   testWidgets('period and chart controls update totals while broader scopes stay explicit', (tester) async {
-    await pumpStatistics(tester, size: const Size(1200, 900));
+    await pumpStatistics(tester, size: const Size(1200, 900), at: DateTime(2026, 12, 27, 12));
     expect(find.text('30m'), findsWidgets);
     expect(find.byType(ReadingActivityBarChart), findsOneWidget);
     await tester.tap(find.text('Pages').first);

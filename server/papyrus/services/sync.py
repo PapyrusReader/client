@@ -10,7 +10,7 @@ from papyrus.core.exceptions import ForbiddenError
 from papyrus.models import User
 from papyrus.schemas.sync import PowerSyncCrudMutation
 from papyrus.services import media as media_service
-from papyrus.services.book_history import finalize_book_history
+from papyrus.services.book_history import BookHistoryChanges, finalize_book_history
 from papyrus.services.library_sync import apply_library_mutation
 from papyrus.services.reading_timer_sync import apply_timer_transaction
 
@@ -63,22 +63,17 @@ async def _apply_library_batch(
     thumbnails: list[Path],
 ) -> tuple[int, list[Path]]:
     applied_count = 0
-    deleted_books: dict[UUID, PowerSyncCrudMutation] = {}
-    reset = False
+    history = BookHistoryChanges()
+
     for mutation in batch:
         if mutation.table == "reading_timers":
             continue
 
         applied = await apply_library_mutation(session, user_id, mutation)
         applied_count += applied
-        if not applied:
-            continue
 
-        if mutation.table == "books" and mutation.op.upper() == "DELETE":
-            deleted_books[UUID(mutation.id)] = mutation
-        elif mutation.table == "statistics_resets":
-            reset = True
+        if applied:
+            history.record(mutation)
 
-    media_paths_to_delete = await finalize_book_history(session, user_id, deleted_books, thumbnails, reset=reset)
-
+    media_paths_to_delete = await finalize_book_history(session, user_id, history, thumbnails)
     return applied_count, media_paths_to_delete

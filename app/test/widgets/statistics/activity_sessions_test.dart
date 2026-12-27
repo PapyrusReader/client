@@ -15,25 +15,24 @@ import 'package:provider/provider.dart';
 
 final midnight = DateTime.utc(2026, 12, 4);
 
-ReadingActivity entry(
+enum _Event { reading, manual, timer, completion }
+
+ReadingActivity _entry(
   String id,
-  int start,
-  int end, {
-  String source = 'reader',
-  String? timer,
-  String kind = 'reading',
+  (int, int) interval, {
+  _Event event = _Event.reading,
   List<PageCoverage> coverage = const [],
 }) => ReadingActivity(
   id: id,
   bookId: 'book',
   bookTitle: 'The Storm of Steel',
-  sessionId: timer ?? id,
-  deviceType: timer == null ? null : 'physical_timer',
-  source: source,
-  kind: kind,
-  startTime: midnight.add(Duration(seconds: start)),
-  endTime: midnight.add(Duration(seconds: end)),
-  createdAt: midnight.add(Duration(seconds: end)),
+  sessionId: event == _Event.timer ? 'timer' : id,
+  deviceType: event == _Event.timer ? 'physical_timer' : null,
+  source: event == _Event.manual || event == _Event.timer ? 'manual' : 'reader',
+  kind: event == _Event.completion ? 'completion' : 'reading',
+  startTime: midnight.add(Duration(seconds: interval.$1)),
+  endTime: midnight.add(Duration(seconds: interval.$2)),
+  createdAt: midnight.add(Duration(seconds: interval.$2)),
   coverage: coverage,
 );
 
@@ -71,7 +70,7 @@ Future<void> _scrollPastHeatmap(WidgetTester tester) async {
   await store.commitTracking(
     activities: [
       for (var day = 0; day < 10; day++)
-        entry('day-$day', -day * Duration.secondsPerDay, 60 - day * Duration.secondsPerDay),
+        _entry('day-$day', (-day * Duration.secondsPerDay, 60 - day * Duration.secondsPerDay)),
     ],
   );
 
@@ -140,7 +139,7 @@ class _History implements ActivityRepository {
   @override
   Future<List<ReadingActivity>> sessions(ActivityQuery query, ActivityHeader header) async {
     details.add(header.bookId);
-    return [entry('a', 0, 60), entry('b', 540, 600)];
+    return [_entry('a', (0, 60)), _entry('b', (540, 600))];
   }
 
   @override
@@ -191,10 +190,10 @@ void main() {
 
   test('reader breaks under five minutes merge without adding idle or overlapping time', () {
     final sessions = dailyBookSessions([
-      entry('later', 780, 790),
-      entry('resume', 419, 480),
-      entry('overlap', 50, 100),
-      entry('start', 0, 120),
+      _entry('later', (780, 790)),
+      _entry('resume', (419, 480)),
+      _entry('overlap', (50, 100)),
+      _entry('start', (0, 120)),
     ]);
 
     expect(sessions.map((session) => session.seconds), [10, 181]);
@@ -203,12 +202,12 @@ void main() {
 
   test('manual logs, completion and timers stay separate from nearby reading', () {
     final sessions = dailyBookSessions([
-      entry('first', 0, 10),
-      entry('log', 15, 20, source: 'manual'),
-      entry('second', 30, 50),
-      entry('timer1', 60, 120, source: 'manual', timer: 'timer'),
-      entry('timer2', 150, 210, source: 'manual', timer: 'timer'),
-      entry('done', 215, 215, kind: 'completion'),
+      _entry('first', (0, 10)),
+      _entry('log', (15, 20), event: _Event.manual),
+      _entry('second', (30, 50)),
+      _entry('timer1', (60, 120), event: _Event.timer),
+      _entry('timer2', (150, 210), event: _Event.timer),
+      _entry('done', (215, 215), event: _Event.completion),
     ]);
 
     expect(sessions.map((session) => session.id), ['done', 'timer1', 'second', 'log', 'first']);
@@ -216,7 +215,7 @@ void main() {
   });
 
   testWidgets('a grouped session opens directly with its original checkpoints', (tester) async {
-    await pumpTimeline(tester, [entry('first', 0, 25), entry('second', 60, 90)]);
+    await pumpTimeline(tester, [_entry('first', (0, 25)), _entry('second', (60, 90))]);
     expect(find.byType(ExpansionTile), findsNothing);
     final author = find.text('Ernst Jünger');
     final time = find.text('00:00 – 00:01');
@@ -234,9 +233,9 @@ void main() {
   testWidgets('expanded table clips time at midnight and credits repeated pages once', (tester) async {
     const page = [PageCoverage(key: 'page', start: 0, end: 1, pagesPerUnit: 3)];
     await pumpTimeline(tester, [
-      entry('a', -120, 60, coverage: page),
-      entry('b', 120, 138, coverage: page),
-      entry('c', 600, 621, coverage: page),
+      _entry('a', (-120, 60), coverage: page),
+      _entry('b', (120, 138), coverage: page),
+      _entry('c', (600, 621), coverage: page),
     ]);
 
     expect(find.text('00:00 – 00:10'), findsOneWidget);

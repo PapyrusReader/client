@@ -8,7 +8,15 @@ import 'package:image/image.dart' as image;
 Future<String?> historyThumbnail(Future<Uint8List?> Function() load) async {
   try {
     final bytes = await load();
-    if (bytes == null || bytes.isEmpty || bytes.length > 20 * 1024 * 1024) return null;
+
+    if (bytes == null || bytes.isEmpty) {
+      return null;
+    }
+
+    if (bytes.length > 20 * 1024 * 1024) {
+      return null;
+    }
+
     return await compute(_encode, bytes);
   } catch (_) {
     // A missing or unreadable local cover should not prevent deletion.
