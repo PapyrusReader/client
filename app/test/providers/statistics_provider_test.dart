@@ -305,6 +305,39 @@ void main() {
     expect(provider.sessionStats.totalSessions, 1);
   });
 
+  test('patterns merge overlapping sessions, split time bands and average over elapsed weekdays', () async {
+    final store = DataStore()..loadData();
+    addTearDown(store.dispose);
+    final now = DateTime(2026, 11, 9, 12);
+    final start = DateTime(2026, 11, 2, 7, 45);
+
+    ReadingActivity entry(String id, DateTime time, String source) => ReadingActivity(
+      id: id,
+      bookId: id,
+      bookTitle: id,
+      startTime: time,
+      endTime: time.add(const Duration(minutes: 30)),
+      source: source,
+      createdAt: time,
+    );
+
+    await store.commitTracking(
+      activities: [
+        entry('first', start, 'reader'),
+        entry('second', start, 'reader'),
+        entry('manual', DateTime(2026, 11, 3, 10), 'manual'),
+      ],
+    );
+
+    final provider = StatisticsProvider(now: () => now)..attach(store);
+    addTearDown(provider.dispose);
+    provider.setCustomDateRange(DateTime(2026, 11, 2), now);
+    expect(provider.patterns.weekdays, [900, 1800, 0, 0, 0, 0, 0]);
+    expect(provider.patterns.timeOfDay, [0, 900, 900, 0, 0, 0]);
+    provider.setPeriod(StatsPeriod.week);
+    expect(provider.patterns.weekdays, [0, null, null, null, null, null, null]);
+  });
+
   test('reading days use the established five-minute threshold', () async {
     final store = DataStore()..loadData();
     addTearDown(store.dispose);

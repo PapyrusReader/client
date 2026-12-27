@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/daily_activity.dart';
 import 'package:papyrus/providers/book_statistics.dart';
+import 'package:papyrus/providers/reading_patterns.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/models/genre_stats.dart';
 import 'package:papyrus/models/reading_streak.dart';
@@ -15,6 +16,8 @@ import 'package:papyrus/goals/goal_progress.dart';
 enum StatsPeriod { week, month, year, allTime, custom }
 
 enum StatisticsBucketSize { day, month, year }
+
+typedef PreviousPeriod = ({GoalRange range, int seconds, int pages, int completed, int days});
 
 /// A chart interval with exact values and explicit calendar boundaries.
 class StatisticsActivity extends DailyActivity {
@@ -105,8 +108,10 @@ class StatisticsProvider extends ChangeNotifier {
 
   final DateTime Function() _now;
   GoalProgress? _periodTotals;
-  ({GoalRange range, int seconds, int pages, int completed, int days})? _previous;
-  ({GoalRange range, int seconds, int pages, int completed, int days})? get previous => _previous;
+  ReadingPatterns? _patterns;
+  ReadingPatterns get patterns => _patterns ??= ReadingPatterns.fromPeriod(_periodTotals!);
+  PreviousPeriod? _previous;
+  PreviousPeriod? get previous => _previous;
   DataStore? _dataStore;
 
   // Loading state
@@ -284,8 +289,11 @@ class StatisticsProvider extends ChangeNotifier {
 
   List<StatisticsActivity> get readingTimeData => _readingTimeData;
   List<StatisticsActivity> get pagesReadData => _pagesReadData;
+  List<ReadingGroup> readingGroups(ReadingCategory category) =>
+      _dataStore == null ? [] : groupBooks(bookStats, category, _dataStore!);
+
   List<GenreStats> get genreDistribution => [
-    for (final group in groupBooks(bookStats, (row) => row.genre))
+    for (final group in readingGroups(ReadingCategory.genre))
       GenreStats(genre: group.label, bookCount: group.books.length, percentage: group.books.length / booksRead),
   ];
   ReadingStreak get streak => _streak;
@@ -508,6 +516,7 @@ class StatisticsProvider extends ChangeNotifier {
   void _updateDataForPeriod() {
     final range = _getDateRangeForPeriod();
     _periodTotals = _dataStore?.activityTotals(range.start, range.end);
+    _patterns = null;
     _updateComparison(range.start, range.end);
     _bookStats = _periodTotals == null
         ? []

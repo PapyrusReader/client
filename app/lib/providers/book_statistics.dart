@@ -15,7 +15,7 @@ class BookStatistics {
   final GoalProgress totals;
   final List<ReadingActivity> sessions;
 
-  String get title => book?.title ?? totals.activities.first.bookTitle;
+  String get title => book?.title ?? totals.activities.firstOrNull?.bookTitle ?? 'Removed book';
   String get genre => book?.genre ?? 'Unspecified';
   String get timeLabel => totals.seconds == 0 ? '—' : statisticsTime(totals.seconds);
   String get pagesLabel => totals.pages == 0 ? '—' : '${totals.estimated ? '≈' : ''}${totals.pages.floor()}';
@@ -29,14 +29,16 @@ class BookStatistics {
     return (first.isBefore(totals.range.start) ? totals.range.start : first).toLocal();
   }
 
-  DateTime? get lastRead {
+  late final DateTime? lastRead = _lastRead();
+
+  DateTime? _lastRead() {
     if (sessions.isEmpty) {
       return null;
     }
 
     final end = sessions.map((session) => session.endTime).reduce((left, right) => left.isAfter(right) ? left : right);
-    final limit = totals.range.end.subtract(const Duration(microseconds: 1));
-    return (end.isAfter(limit) ? limit : end).toLocal();
+    final last = end.isAfter(totals.range.end) ? totals.range.end : end;
+    return (last.isAfter(firstRead!) ? last.subtract(const Duration(microseconds: 1)) : last).toLocal();
   }
 }
 
@@ -84,12 +86,44 @@ class ReadingGroup {
   double value(BreakdownMetric metric) => books.fold(0.0, (total, book) => total + metric.value(book));
 }
 
-List<ReadingGroup> groupBooks(List<BookStatistics> books, String Function(BookStatistics) category) {
+enum ReadingCategory {
+  genre('Genre'),
+  author('Author'),
+  format('Format'),
+  shelf('Shelf');
+
+  const ReadingCategory(this.label);
+  final String label;
+
+  Iterable<String> labels(BookStatistics row, DataStore store) {
+    final book = row.book;
+
+    switch (this) {
+      case genre:
+        return [row.genre];
+      case author:
+        final authors = {book?.author.trim() ?? '', ...?book?.coAuthors.map((name) => name.trim())}..remove('');
+        return authors.isEmpty ? ['Unspecified'] : authors;
+      case format:
+        return [book?.formatLabel ?? 'Unknown'];
+      case shelf:
+        final shelves = store
+            .getShelfIdsForBook(row.id)
+            .map((id) => store.getShelf(id)?.name)
+            .whereType<String>()
+            .toSet();
+        return shelves.isEmpty ? ['No shelf'] : shelves;
+    }
+  }
+}
+
+List<ReadingGroup> groupBooks(List<BookStatistics> books, ReadingCategory category, DataStore store) {
   final groups = <String, ReadingGroup>{};
 
   for (final row in books) {
-    final label = category(row);
-    groups.putIfAbsent(label, () => ReadingGroup(label)).books.add(row);
+    for (final label in category.labels(row, store)) {
+      groups.putIfAbsent(label, () => ReadingGroup(label)).books.add(row);
+    }
   }
 
   return groups.values.toList();

@@ -27,7 +27,7 @@ Future<void> pumpStatistics(
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
   final now = at ?? DateTime.now();
-  final today = DateTime(now.year, now.month, now.day, 9);
+  final today = DateTime(now.year, now.month, now.day);
   final store = DataStore()..loadData();
   addTearDown(store.dispose);
 
@@ -48,9 +48,9 @@ Future<void> pumpStatistics(
           id: 'previous-year',
           bookId: 'book',
           bookTitle: 'A book',
-          startTime: DateTime(now.year - 1, 1, 1, 9),
-          endTime: DateTime(now.year - 1, 1, 1, 9).add(const Duration(minutes: 60)),
-          createdAt: DateTime(now.year - 1, 1, 1, 9),
+          startTime: DateTime(now.year - 1),
+          endTime: DateTime(now.year - 1).add(const Duration(minutes: 60)),
+          createdAt: DateTime(now.year - 1),
           pages: 24,
         ),
       ],
@@ -272,7 +272,7 @@ void main() {
 
         if (width > 600) {
           for (final day in ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) {
-            expect(find.text(day), findsOneWidget);
+            expect(find.descendant(of: find.byType(ReadingActivityBarChart), matching: find.text(day)), findsOneWidget);
           }
         }
       }
@@ -293,7 +293,7 @@ void main() {
     );
     await tester.tap(find.text('All time'));
     await tester.pumpAndSettle();
-    expect(find.byType(StatSectionCard), findsNWidgets(5));
+    expect(find.byType(StatSectionCard), findsNWidgets(6));
     expect(find.text('Books completed'), findsOneWidget);
     expect(find.text('1h 30m'), findsWidgets);
     final dateButton = find.widgetWithIcon(OutlinedButton, Icons.date_range_outlined);
@@ -373,7 +373,7 @@ void main() {
     await pumpStatistics(tester, size: const Size(1200, 1000));
     final cards = find.byType(StatSectionCard);
     expect(tester.getTopLeft(cards.at(1)).dy, tester.getBottomLeft(cards.at(0)).dy + Spacing.lg);
-    expect(tester.getTopLeft(cards.at(3)).dy, tester.getBottomLeft(cards.at(2)).dy + Spacing.lg);
+    expect(tester.getTopLeft(cards.at(4)).dy, tester.getBottomLeft(cards.at(3)).dy + Spacing.lg);
     expect(find.text('Books by status'), findsOneWidget);
     expect(find.text('Reading by book'), findsOneWidget);
     final header = tester.getRect(find.text('Reading activity'));
@@ -449,9 +449,9 @@ void main() {
 
       if (scenario.size.width < Breakpoints.desktopSmall) {
         final cards = find.byType(StatSectionCard);
-        expect(cards, findsNWidgets(5));
+        expect(cards, findsNWidgets(6));
 
-        for (var index = 1; index < 5; index++) {
+        for (var index = 1; index < 6; index++) {
           final gap = tester.getTopLeft(cards.at(index)).dy - tester.getBottomLeft(cards.at(index - 1)).dy;
           expect(gap, closeTo(Spacing.lg, 0.01));
         }

@@ -138,7 +138,11 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
     final year = _activityYear ?? GoalCalendar.local(now, timezone).year;
     final yearRange = GoalCalendar.calendarPeriod(GoalPeriod.yearly, DateTime.utc(year, 1, 2), timezone);
 
-    final range = goalDateRange(_filterDates, timezone) ?? yearRange;
+    // Overview uses local calendar dates even if the device time zone lookup was unavailable.
+    final dates = _filterDates;
+    final range = selected == null && dates != null
+        ? GoalRange(DateUtils.dateOnly(dates.start), DateUtils.addDaysToDate(dates.end, 1))
+        : goalDateRange(dates, timezone) ?? yearRange;
     final ledger = _provider.store.readingActivities;
     final store = _provider.store;
     final shelf = _shelfId == null ? null : store.getBooksInShelf(_shelfId!).map((book) => book.id).toSet();
@@ -325,8 +329,9 @@ class _StatisticsActivityTabState extends State<StatisticsActivityTab> with Auto
         _membership('Topic', topics, _topicId, (value) => setState(() => _topicId = value)),
       OutlinedButton(
         onPressed: () => setState(() {
+          final now = _provider.now;
           final today = DateUtils.dateOnly(
-            GoalCalendar.local(_provider.now, selected?.timezone ?? GoalCalendar.systemTimezone),
+            selected == null ? now.toLocal() : GoalCalendar.local(now, selected.timezone),
           );
           _filterDates = DateTimeRange(start: today, end: today);
           _activityYear = today.year;

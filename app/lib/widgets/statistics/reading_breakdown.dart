@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:papyrus/models/library_filters.dart';
 import 'package:papyrus/providers/book_statistics.dart';
 import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/providers/statistics_provider.dart';
@@ -33,9 +32,17 @@ class LibraryStatusCard extends StatelessWidget {
               onTap: entry.value == 0
                   ? null
                   : () {
-                      context.read<LibraryProvider>()
+                      // Detach any saved view before applying the status filter.
+                      final library = context.read<LibraryProvider>();
+
+                      if (library.activeViewName != null) {
+                        library.resetQuickFilters();
+                      }
+
+                      library
+                        ..clearFilters()
                         ..clearSearch()
-                        ..applyFilters(LibraryFilters(statuses: {entry.key}));
+                        ..setStatusFilters({entry.key});
                       context.push('/library/books');
                     },
             ),
@@ -46,8 +53,8 @@ class LibraryStatusCard extends StatelessWidget {
 }
 
 class ReadingBreakdown extends StatefulWidget {
-  const ReadingBreakdown({super.key, required this.books, this.onSelected});
-  final List<BookStatistics> books;
+  const ReadingBreakdown({super.key, required this.statistics, this.onSelected});
+  final StatisticsProvider statistics;
   final ValueChanged<BookStatistics>? onSelected;
 
   @override
@@ -57,16 +64,29 @@ class ReadingBreakdown extends StatefulWidget {
 class _ReadingBreakdownState extends State<ReadingBreakdown> {
   BreakdownMetric _metric = BreakdownMetric.books;
   bool _expanded = false;
+  ReadingCategory _category = ReadingCategory.genre;
 
   @override
   Widget build(BuildContext context) {
-    final groups = groupBooks(widget.books, (row) => row.genre);
+    final groups = widget.statistics.readingGroups(_category);
     final totals = {for (final group in groups) group: group.value(_metric)};
-    final total = totals.values.fold(0.0, (sum, value) => sum + value);
+    final total = widget.statistics.bookStats.fold(0.0, (sum, row) => sum + _metric.value(row));
     groups.sort((left, right) => totals[right]!.compareTo(totals[left]!));
 
     return StatSectionCard(
-      title: 'Reading by genre',
+      title: 'Reading by ${_category.label.toLowerCase()}',
+      action: PopupMenuButton<ReadingCategory>(
+        tooltip: 'Group reading by',
+        initialValue: _category,
+        icon: const Icon(Icons.tune),
+        onSelected: (category) => setState(() {
+          _category = category;
+          _expanded = false;
+        }),
+        itemBuilder: (_) => [
+          for (final category in ReadingCategory.values) PopupMenuItem(value: category, child: Text(category.label)),
+        ],
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -82,6 +102,8 @@ class _ReadingBreakdownState extends State<ReadingBreakdown> {
                 ),
             ],
           ),
+          if (groups.fold(0, (sum, group) => sum + group.books.length) > widget.statistics.booksRead)
+            Text('Books can appear in more than one group.', style: Theme.of(context).textTheme.bodySmall),
           if (total == 0)
             const EmptyState.compact(icon: Icons.category_outlined, title: 'No data in this range')
           else
@@ -131,10 +153,13 @@ class _Bar extends StatelessWidget {
             Row(
               children: [
                 Expanded(
+                  flex: 2,
                   child: Text(label, style: theme.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
                 ),
                 const SizedBox(width: Spacing.sm),
-                Flexible(child: Text(amount, style: theme.titleSmall)),
+                Expanded(
+                  child: Text(amount, textAlign: TextAlign.end, style: theme.titleSmall),
+                ),
                 SizedBox(
                   width: MediaQuery.textScalerOf(context).scale(56),
                   child: Text('${(share * 100).round()}%', textAlign: TextAlign.end, style: theme.bodySmall),

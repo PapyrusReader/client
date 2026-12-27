@@ -8,14 +8,14 @@ import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/widgets/statistics/stat_card.dart';
 
-enum _Sort {
+enum BookStatisticsSort {
   title('Book'),
   time('Time'),
   pages('Pages'),
   sessions('Sessions'),
   lastRead('Last read');
 
-  const _Sort(this.label);
+  const BookStatisticsSort(this.label);
   final String label;
 
   int compare(BookStatistics left, BookStatistics right) => switch (this) {
@@ -27,29 +27,46 @@ enum _Sort {
   };
 }
 
-Future<BookStatistics?> showReadingBooks(BuildContext context, String title, List<BookStatistics> books) =>
-    showModalBottomSheet<BookStatistics>(
-      context: context,
-      isScrollControlled: true,
-      sheetAnimationStyle: AppMotion.animationStyle(context),
-      useSafeArea: true,
-      constraints: const BoxConstraints(maxWidth: 840),
-      builder: (context) => AppBottomSheet(
-        title: title,
-        scrollBodyBuilder: (context, controller) => BookStatisticsList(
-          books: books,
-          controller: controller,
-          preview: false,
-          onSelected: (row) => Navigator.pop(context, row),
-        ),
-      ),
-    );
+Future<BookStatistics?> showReadingBooks(
+  BuildContext context,
+  String title,
+  List<BookStatistics> books, {
+  BookStatisticsSort order = BookStatisticsSort.time,
+  bool descending = true,
+}) => showModalBottomSheet<BookStatistics>(
+  context: context,
+  isScrollControlled: true,
+  sheetAnimationStyle: AppMotion.animationStyle(context),
+  useSafeArea: true,
+  constraints: const BoxConstraints(maxWidth: 840),
+  builder: (context) => AppBottomSheet(
+    title: title,
+    scrollBodyBuilder: (context, controller) => BookStatisticsList(
+      books: books,
+      controller: controller,
+      preview: false,
+      order: order,
+      descending: descending,
+      onSelected: (row) => Navigator.pop(context, row),
+    ),
+  ),
+);
 
 class BookStatisticsList extends StatefulWidget {
-  const BookStatisticsList({super.key, required this.books, this.preview = true, this.controller, this.onSelected});
+  const BookStatisticsList({
+    super.key,
+    required this.books,
+    this.preview = true,
+    this.controller,
+    this.onSelected,
+    this.order = BookStatisticsSort.time,
+    this.descending = true,
+  });
 
   final List<BookStatistics> books;
   final bool preview;
+  final BookStatisticsSort order;
+  final bool descending;
   final ScrollController? controller;
   final ValueChanged<BookStatistics>? onSelected;
 
@@ -59,11 +76,11 @@ class BookStatisticsList extends StatefulWidget {
 
 class _BookStatisticsListState extends State<BookStatisticsList> {
   static const _limit = 6;
-  _Sort _sort = _Sort.time;
-  bool _descending = true;
+  late BookStatisticsSort _sort = widget.order;
+  late bool _descending = widget.descending;
 
-  void _orderBy(_Sort sort) => setState(() {
-    _descending = sort == _sort ? !_descending : sort != _Sort.title;
+  void _orderBy(BookStatisticsSort sort) => setState(() {
+    _descending = sort == _sort ? !_descending : sort != BookStatisticsSort.title;
     _sort = sort;
   });
 
@@ -71,7 +88,7 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
     final order = _sort.compare(left, right);
 
     if (order == 0) {
-      return _Sort.title.compare(left, right);
+      return BookStatisticsSort.title.compare(left, right);
     }
 
     return _descending ? -order : order;
@@ -114,7 +131,13 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
           ? null
           : TextButton(
               onPressed: () async {
-                final row = await showReadingBooks(context, 'Reading by book', books);
+                final row = await showReadingBooks(
+                  context,
+                  'Reading by book',
+                  books,
+                  order: _sort,
+                  descending: _descending,
+                );
 
                 if (mounted && row != null) {
                   widget.onSelected?.call(row);
@@ -134,11 +157,11 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
     if (compact) {
       return Align(
         alignment: AlignmentDirectional.centerStart,
-        child: PopupMenuButton<_Sort>(
+        child: PopupMenuButton<BookStatisticsSort>(
           tooltip: 'Sort books',
           onSelected: _orderBy,
           itemBuilder: (_) => [
-            for (final sort in _Sort.values) PopupMenuItem(value: sort, child: Text(sort.label)),
+            for (final sort in BookStatisticsSort.values) PopupMenuItem(value: sort, child: Text(sort.label)),
           ],
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
@@ -174,13 +197,19 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
     );
   }
 
-  Widget _columns(Widget Function(_Sort) cell) => Row(
+  Widget _columns(Widget Function(BookStatisticsSort) cell) => Row(
     children: [
-      for (final sort in _Sort.values)
+      for (final sort in BookStatisticsSort.values)
         Expanded(
-          flex: sort == _Sort.title ? 3 : 1,
+          flex: switch (sort) {
+            BookStatisticsSort.title => 8,
+            BookStatisticsSort.lastRead => 4,
+            _ => 3,
+          },
           child: Align(
-            alignment: sort == _Sort.title ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd,
+            alignment: sort == BookStatisticsSort.title
+                ? AlignmentDirectional.centerStart
+                : AlignmentDirectional.centerEnd,
             child: cell(sort),
           ),
         ),
@@ -192,10 +221,10 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
     final date = last == null ? '—' : DateFormat.yMMMd().format(last);
     final sessions = row.sessions.length;
     final lines = [
-      row.timeLabel,
-      '${row.pagesLabel} pages',
-      '$sessions ${sessions == 1 ? 'session' : 'sessions'}',
-      if (_sort == _Sort.lastRead) date,
+      if (row.totals.seconds > 0) row.timeLabel,
+      if (row.totals.pages > 0) '${row.pagesLabel} ${row.totals.pages == 1 ? 'page' : 'pages'}',
+      if (sessions > 0) '$sessions ${sessions == 1 ? 'session' : 'sessions'}' else 'Completed',
+      if (_sort == BookStatisticsSort.lastRead) date,
     ];
 
     final title = Row(
@@ -243,11 +272,11 @@ class _BookStatisticsListState extends State<BookStatisticsList> {
             ? title
             : _columns(
                 (sort) => switch (sort) {
-                  _Sort.title => title,
-                  _Sort.time => Text(row.timeLabel),
-                  _Sort.pages => Text(row.pagesLabel),
-                  _Sort.sessions => Text('$sessions'),
-                  _Sort.lastRead => Text(date, textAlign: TextAlign.end),
+                  BookStatisticsSort.title => title,
+                  BookStatisticsSort.time => Text(row.timeLabel),
+                  BookStatisticsSort.pages => Text(row.pagesLabel),
+                  BookStatisticsSort.sessions => Text('$sessions'),
+                  BookStatisticsSort.lastRead => Text(date, textAlign: TextAlign.end),
                 },
               ),
       ),

@@ -17,6 +17,7 @@ import 'package:papyrus/widgets/statistics/stat_card.dart';
 import 'package:papyrus/widgets/statistics/statistics_activity_tab.dart';
 import 'package:papyrus/widgets/statistics/book_statistics_list.dart';
 import 'package:papyrus/widgets/statistics/reading_breakdown.dart';
+import 'package:papyrus/widgets/statistics/reading_patterns_card.dart';
 import 'package:provider/provider.dart';
 
 class StatisticsPage extends StatefulWidget {
@@ -318,8 +319,9 @@ class _StatisticsPageState extends State<StatisticsPage> {
       final activity = _activity(context, wide);
       final sessions = _sessions(context);
       final books = BookStatisticsList(books: _provider.bookStats, onSelected: (book) => _openBook(context, book));
+      final patterns = ReadingPatternsCard(patterns: _provider.patterns);
       final statuses = LibraryStatusCard(statistics: _provider);
-      final genres = ReadingBreakdown(books: _provider.bookStats, onSelected: (book) => _openBook(context, book));
+      final genres = ReadingBreakdown(statistics: _provider, onSelected: (book) => _openBook(context, book));
 
       Widget column(List<Widget> children) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -328,13 +330,13 @@ class _StatisticsPageState extends State<StatisticsPage> {
       );
 
       if (stacked) {
-        return column([activity, sessions, books, statuses, genres]);
+        return column([activity, sessions, books, statuses, genres, patterns]);
       }
 
       return Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(flex: 5, child: column([activity, books])),
+          Expanded(flex: 5, child: column([activity, books, patterns])),
           const SizedBox(width: Spacing.lg),
           Expanded(flex: 3, child: column([sessions, statuses, genres])),
         ],
