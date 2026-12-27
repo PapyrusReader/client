@@ -106,7 +106,7 @@ class _ActivityStore extends DataStore {
 
 class _History implements ActivityRepository {
   Completer<void>? firstPage;
-  final nextPage = Completer<void>();
+  var nextPage = Completer<void>();
 
   @override
   Future<ActivitySummary> summary(ActivityQuery query) async =>
@@ -184,7 +184,59 @@ Future<void> _replacePendingSelection(WidgetTester tester) async {
   expect(find.text('No reading activity'), findsOneWidget);
 }
 
+Future<void> _showPagedActivity(WidgetTester tester, DataStore store) async {
+  await tester.pumpWidget(
+    ChangeNotifierProvider<DataStore>.value(
+      value: store,
+      child: MaterialApp(
+        home: Scaffold(body: StatisticsActivityTab(now: () => midnight.add(const Duration(days: 1)))),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _refreshLaterPage(WidgetTester tester) async {
+  final store = _ActivityStore()..loadData();
+  addTearDown(store.dispose);
+  final history = store.history;
+  history.nextPage.complete();
+
+  await _showPagedActivity(tester, store);
+  final older = find.byTooltip('Older entries');
+  await tester.ensureVisible(older);
+  await tester.pumpAndSettle();
+  await tester.tap(older);
+  await tester.pumpAndSettle();
+  expect(find.text('Title 10'), findsOneWidget);
+
+  history.nextPage = Completer<void>();
+  store.loadData();
+  await tester.pump();
+  await tester.pump();
+  expect(history.pages, [0, 1, 0, 1]);
+  expect(find.text('Title 10'), findsNothing);
+  expect(find.text('Page 1 of 2'), findsOneWidget);
+
+  store.loadData();
+  await tester.pump();
+  await tester.pump();
+  expect(history.pages, [0, 1, 0, 1, 0, 1]);
+  history.nextPage.completeError(StateError('Offline'));
+  await tester.pumpAndSettle();
+  expect(find.text('Title 10'), findsNothing);
+  history.nextPage = Completer<void>()..complete();
+  final retry = find.text('Try again');
+  await tester.ensureVisible(retry);
+  await tester.pumpAndSettle();
+  await tester.tap(retry);
+  await tester.pumpAndSettle();
+  expect(find.text('Page 2 of 2'), findsOneWidget);
+  expect(find.text('Title 10'), findsOneWidget);
+}
+
 void main() {
+  testWidgets('a refreshed timeline drops stale rows while reloading and retrying a later page', _refreshLaterPage);
   testWidgets('a late page cannot replace a new selection during the tab transition', _replacePendingSelection);
 
   testWidgets('a new page reads just its headers and expansion loads only one day and book', (tester) async {
@@ -192,15 +244,7 @@ void main() {
     final history = store.history;
     addTearDown(store.dispose);
 
-    await tester.pumpWidget(
-      ChangeNotifierProvider<DataStore>.value(
-        value: store,
-        child: MaterialApp(
-          home: Scaffold(body: StatisticsActivityTab(now: () => midnight.add(const Duration(days: 1)))),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
+    await _showPagedActivity(tester, store);
     expect(history.details, isEmpty);
     expect(history.pages, [0]);
     final older = find.byTooltip('Older entries');

@@ -75,8 +75,11 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
       _revision++;
       _setLoading(false);
       _failedPage = null;
-      if (_page == 0 || widget.paged == null) _loaded = null;
-      if (_page > 0 && widget.paged != null) {
+      _loaded = null;
+
+      if (widget.paged == null) {
+        _page = 0;
+      } else if (_page > 0) {
         final last = (widget.paged!.first.total - 1) ~/ activityPageSize;
         _changePage(_page.clamp(0, last), scroll: false);
       }
@@ -100,7 +103,9 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
     final paged = widget.paged;
     final loaded = _loaded ?? paged?.first;
     final pageCount = ((loaded?.total ?? _groups.length) / activityPageSize).ceil();
-    final page = _page.clamp(0, pageCount > 0 ? pageCount - 1 : 0);
+    // Display the new first page without losing the target across overlapping refreshes.
+    final visiblePage = paged != null && _loaded == null ? 0 : _page;
+    final page = visiblePage.clamp(0, pageCount > 0 ? pageCount - 1 : 0);
     final pageDays = <DateTime, List<Widget>>{};
     if (loaded != null) {
       for (final header in loaded.rows) {
