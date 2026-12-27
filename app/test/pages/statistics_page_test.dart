@@ -503,7 +503,7 @@ void main() {
       final customRect = tester.getRect(custom);
       expect(customRect.right, closeTo(size.width - (size.width < 600 ? 16 : 24), 1));
 
-      for (final period in ['month', 'week']) {
+      for (final period in ['week', 'month']) {
         await tester.tap(find.byKey(ValueKey('statistics-period-$period')));
         await tester.pumpAndSettle();
 
@@ -525,6 +525,13 @@ void main() {
       expect(find.widgetWithText(OutlinedButton, label).hitTestable(), findsOneWidget);
       expect(find.byKey(const ValueKey('statistics-period-week')).hitTestable(), findsOneWidget);
       expect(find.textContaining('·'), findsNothing);
+      await tester.tap(find.text('Clear dates'));
+      await tester.pumpAndSettle();
+      expect(find.text('Clear dates'), findsNothing);
+      expect(tester.getRect(custom), customRect);
+      final month = find.byKey(const ValueKey('statistics-period-month'));
+      final selected = find.ancestor(of: month, matching: find.byType(Semantics)).first;
+      expect(tester.widget<Semantics>(selected).properties.selected, isTrue);
       expect(tester.takeException(), isNull);
     });
   }

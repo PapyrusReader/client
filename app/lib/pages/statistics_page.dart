@@ -32,6 +32,7 @@ class StatisticsPage extends StatefulWidget {
 class _StatisticsPageState extends State<StatisticsPage> {
   late final _provider = StatisticsProvider(now: widget.now);
   bool _showPages = false;
+  StatsPeriod? _periodBeforeCustom;
   ActivitySelection? _selection;
 
   void _openActivity(BuildContext context, DateTime start, DateTime end, {String? bookId}) {
@@ -220,7 +221,21 @@ class _StatisticsPageState extends State<StatisticsPage> {
           alignment: MainAxisAlignment.spaceBetween,
           spacing: Spacing.sm,
           overflowSpacing: Spacing.sm,
-          children: [presets, picker],
+          children: [
+            presets,
+            Wrap(
+              spacing: Spacing.sm,
+              runSpacing: Spacing.sm,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                picker,
+                TextButton(
+                  onPressed: () => _provider.setPeriod(_periodBeforeCustom ?? StatsPeriod.week),
+                  child: const Text('Clear dates'),
+                ),
+              ],
+            ),
+          ],
         );
       }
 
@@ -510,6 +525,10 @@ class _StatisticsPageState extends State<StatisticsPage> {
     );
 
     if (picked != null && mounted) {
+      if (!_provider.hasCustomRange) {
+        _periodBeforeCustom = _provider.selectedPeriod;
+      }
+
       _provider.setCustomDateRange(picked.start, picked.end);
     }
   }
