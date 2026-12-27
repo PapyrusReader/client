@@ -104,22 +104,6 @@ Widget _buildYAxisLabel(double value, TextTheme textTheme, ColorScheme colorSche
   );
 }
 
-String _activityAxisLabel(DailyActivity activity, int index, int count) {
-  if (activity is StatisticsActivity && activity.bucketSize != StatisticsBucketSize.day) {
-    return activity.axisLabel;
-  }
-
-  if (count <= 7) {
-    return activity.dayLabel;
-  }
-
-  if (index == 0 || index == count - 1 || activity.date.day == 1) {
-    return '${_months[activity.date.month - 1]} ${activity.date.day}';
-  }
-
-  return '${activity.date.day}';
-}
-
 class ReadingBar {
   const ReadingBar({required this.label, required this.value, required this.tooltip, this.highlight = false});
 
@@ -151,48 +135,6 @@ int _bottomLabelStep(BuildContext context, double width, List<ReadingBar> bars) 
   return step;
 }
 
-/// Builds a bottom axis label for chart data points.
-Widget _buildBottomLabel(
-  double value,
-  List<ReadingBar> bars,
-  TextTheme textTheme,
-  ColorScheme colorScheme, {
-  required int labelStep,
-  required String tickPrefix,
-}) {
-  final index = value.toInt();
-
-  if (index < 0 || index >= bars.length || value != index.toDouble()) {
-    return const SizedBox.shrink();
-  }
-
-  final count = bars.length;
-  final showLabel = (count - 1 - index) % labelStep == 0;
-  final bar = bars[index];
-
-  return Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Container(
-        key: ValueKey('$tickPrefix-axis-tick-$index'),
-        width: 1,
-        height: 4,
-        color: colorScheme.outline,
-      ),
-      if (showLabel) ...[
-        const SizedBox(height: 4),
-        Text(
-          bar.label,
-          style: textTheme.labelSmall?.copyWith(
-            color: bar.highlight ? colorScheme.primary : colorScheme.onSurfaceVariant,
-            fontWeight: bar.highlight ? FontWeight.bold : FontWeight.normal,
-          ),
-        ),
-      ],
-    ],
-  );
-}
-
 enum ReadingActivityMetric { time, pages }
 
 /// Shared plotting and axes keep Time and Pages visually consistent.
@@ -209,6 +151,24 @@ class ReadingActivityBarChart extends StatelessWidget {
     this.isDesktop = false,
     this.onSelected,
   });
+
+  String _activityAxisLabel(DailyActivity activity, int index) {
+    final count = activities.length;
+
+    if (activity is StatisticsActivity && activity.bucketSize != StatisticsBucketSize.day) {
+      return activity.axisLabel;
+    }
+
+    if (count <= 7) {
+      return activity.dayLabel;
+    }
+
+    if (index == 0 || index == count - 1 || activity.date.day == 1) {
+      return '${_months[activity.date.month - 1]} ${activity.date.day}';
+    }
+
+    return '${activity.date.day}';
+  }
 
   double _value(DailyActivity activity) =>
       metric == ReadingActivityMetric.time ? _readingMinutes(activity) : _pagesRead(activity);
@@ -233,7 +193,7 @@ class ReadingActivityBarChart extends StatelessWidget {
       bars: [
         for (final (index, activity) in activities.indexed)
           ReadingBar(
-            label: _activityAxisLabel(activity, index, activities.length),
+            label: _activityAxisLabel(activity, index),
             value: _value(activity),
             tooltip: '${_activityLabel(activity)}\n${_valueLabel(activity)}',
             highlight: activity.isToday,
@@ -271,7 +231,6 @@ class ReadingBarChart extends StatelessWidget {
     required this.rangeKey,
     required this.isDesktop,
     this.metric = ReadingActivityMetric.time,
-    this.tickPrefix = 'activity',
     this.onSelected,
   });
 
@@ -279,8 +238,43 @@ class ReadingBarChart extends StatelessWidget {
   final Object rangeKey;
   final bool isDesktop;
   final ReadingActivityMetric metric;
-  final String tickPrefix;
   final ValueChanged<int>? onSelected;
+
+  Widget _buildBottomLabel(BuildContext context, double value, int labelStep) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final index = value.toInt();
+
+    if (index < 0 || index >= bars.length || value != index.toDouble()) {
+      return const SizedBox.shrink();
+    }
+
+    final count = bars.length;
+    final showLabel = (count - 1 - index) % labelStep == 0;
+    final bar = bars[index];
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          key: ValueKey('activity-axis-tick-$index'),
+          width: 1,
+          height: 4,
+          color: colorScheme.outline,
+        ),
+        if (showLabel) ...[
+          const SizedBox(height: 4),
+          Text(
+            bar.label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: bar.highlight ? colorScheme.primary : colorScheme.onSurfaceVariant,
+              fontWeight: bar.highlight ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -335,14 +329,7 @@ class ReadingBarChart extends StatelessWidget {
                   sideTitles: SideTitles(
                     showTitles: true,
                     interval: 1,
-                    getTitlesWidget: (value, meta) => _buildBottomLabel(
-                      value,
-                      bars,
-                      textTheme,
-                      colorScheme,
-                      labelStep: labelStep,
-                      tickPrefix: tickPrefix,
-                    ),
+                    getTitlesWidget: (value, meta) => _buildBottomLabel(context, value, labelStep),
                     reservedSize: MediaQuery.textScalerOf(context).scale(28),
                   ),
                 ),

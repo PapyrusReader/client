@@ -291,7 +291,13 @@ void main() {
         expect(chart.activities.skip(1).every((day) => day.readingMinutes == 0 && day.pagesRead == 0), isTrue);
 
         for (var day = 0; day < 7; day++) {
-          expect(find.byKey(ValueKey('activity-axis-tick-$day')), findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byType(ReadingActivityBarChart),
+              matching: find.byKey(ValueKey('activity-axis-tick-$day')),
+            ),
+            findsOneWidget,
+          );
         }
 
         if (width > 600) {

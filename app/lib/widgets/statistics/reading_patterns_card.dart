@@ -51,7 +51,6 @@ class _ReadingPatternsCardState extends State<ReadingPatternsCard> {
           : ReadingBarChart(
               isDesktop: widget.isDesktop,
               rangeKey: values,
-              tickPrefix: 'pattern',
               bars: [
                 for (final (index, seconds) in values.indexed) _bar(index, seconds),
               ],
