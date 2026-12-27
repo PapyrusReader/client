@@ -329,10 +329,16 @@ void main() {
     final dateButton = find.widgetWithIcon(OutlinedButton, Icons.date_range_outlined);
     expect(tester.getTopLeft(find.text('1h 30m').first).dy, tester.getBottomLeft(dateButton).dy + Spacing.lg);
     expect(find.textContaining('latest 60 days'), findsNothing);
-    expect(find.text('Reading by genre'), findsOneWidget);
+    final genreCard = find.widgetWithText(StatSectionCard, 'Reading by genre');
+    expect(genreCard, findsOneWidget);
     expect(find.text('Unspecified'), findsOneWidget);
     expect(find.text('1 book'), findsOneWidget);
     expect(find.text('100%'), findsOneWidget);
+    final pages = find.descendant(of: genreCard, matching: find.text('Pages'));
+    await tester.ensureVisible(pages);
+    await tester.tap(pages);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: genreCard, matching: find.text('36 pages')), findsOneWidget);
     expect(find.text('Lifetime streaks'), findsNothing);
     expect(find.text('Current streak'), findsOneWidget);
     expect(find.text('Best streak'), findsOneWidget);

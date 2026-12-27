@@ -10,8 +10,6 @@ import 'package:papyrus/widgets/statistics/book_statistics_list.dart';
 import 'package:papyrus/widgets/statistics/stat_card.dart';
 import 'package:provider/provider.dart';
 
-String _bookCount(int count) => '$count ${count == 1 ? 'book' : 'books'}';
-
 class LibraryStatusCard extends StatelessWidget {
   const LibraryStatusCard({super.key, required this.statistics});
   final StatisticsProvider statistics;
@@ -23,13 +21,13 @@ class LibraryStatusCard extends StatelessWidget {
 
     return StatSectionCard(
       title: 'Books by status',
-      subtitle: 'Your library today (${_bookCount(total)})',
+      subtitle: 'Your library today (${BreakdownMetric.books.format(total)})',
       child: Column(
         children: [
           for (final entry in counts.entries)
             _Bar(
               label: entry.key.label,
-              amount: _bookCount(entry.value),
+              amount: BreakdownMetric.books.format(entry.value),
               share: total == 0 ? 0 : entry.value / total,
               onTap: entry.value == 0
                   ? null
@@ -126,9 +124,7 @@ class _ReadingBreakdownState extends State<ReadingBreakdown> {
           for (final group in groups.take(_expanded ? groups.length : 5))
             _Bar(
               label: group.label,
-              amount: _metric == BreakdownMetric.books
-                  ? _bookCount(group.books.length)
-                  : _metric.format(totals[group]!),
+              amount: _metric.format(totals[group]!),
               share: totals[group]! / total,
               onTap: () => _showBooks(group),
             ),

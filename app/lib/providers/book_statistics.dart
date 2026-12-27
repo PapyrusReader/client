@@ -75,7 +75,14 @@ enum BreakdownMetric {
     pages => row.totals.pages,
   };
 
-  String format(double value) => this == time ? statisticsTime(value.round()) : '${value.floor()}';
+  String format(num value) {
+    final count = value.floor();
+    return switch (this) {
+      books => '$count ${count == 1 ? 'book' : 'books'}',
+      time => statisticsTime(value.round()),
+      pages => '$count ${count == 1 ? 'page' : 'pages'}',
+    };
+  }
 }
 
 class ReadingGroup {
