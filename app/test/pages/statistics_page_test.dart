@@ -83,7 +83,7 @@ Future<void> pumpStatistics(
   await tester.pumpAndSettle();
 }
 
-void main() {
+void _activityNavigation() {
   for (final theme in [AppTheme.dark, AppTheme.light, AppTheme.eink]) {
     testWidgets('statistics tabs swipe both ways and retain activity scroll in ${theme.brightness}', (tester) async {
       await pumpStatistics(tester, size: const Size(390, 600), theme: theme);
@@ -125,6 +125,30 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('book drill-down switches period and carries title and dates into Activity', (tester) async {
+    await pumpStatistics(tester, size: const Size(1440, 1000), at: DateTime(2026, 12, 26, 12));
+    await tester.tap(find.text('A book'));
+    await tester.pumpAndSettle();
+    final sheet = find.byType(BookStatisticsSheet);
+    expect(find.descendant(of: sheet, matching: find.text('30m')), findsWidgets);
+    await tester.tap(find.descendant(of: sheet, matching: find.text('All time')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: sheet, matching: find.text('1h 30m')), findsOneWidget);
+    await tester.tap(find.text('View activity'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(InputChip, 'A book'), findsOneWidget);
+    expect(find.text('Clear dates'), findsOneWidget);
+    expect(find.text('1h 30m'), findsOneWidget);
+    await tester.tap(find.text('Today'));
+    await tester.pumpAndSettle();
+    expect(find.text('30m'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+void main() {
+  group('Activity navigation', _activityNavigation);
 
   testWidgets('activity restores scroll and expansion independently', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -303,26 +327,6 @@ void main() {
     expect(find.textContaining('Lifetime streaks'), findsOneWidget);
     expect(find.byType(ExpansionTile), findsNothing);
     expect(find.byType(Divider), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('book drill-down switches period and carries title and dates into Activity', (tester) async {
-    await pumpStatistics(tester, size: const Size(1440, 1000), at: DateTime(2026, 12, 26, 12));
-    await tester.tap(find.text('A book'));
-    await tester.pumpAndSettle();
-    final sheet = find.byType(BookStatisticsSheet);
-    expect(find.descendant(of: sheet, matching: find.text('30m')), findsWidgets);
-    await tester.tap(find.descendant(of: sheet, matching: find.text('All time')));
-    await tester.pumpAndSettle();
-    expect(find.descendant(of: sheet, matching: find.text('1h 30m')), findsOneWidget);
-    await tester.tap(find.text('View activity'));
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(InputChip, 'A book'), findsOneWidget);
-    expect(find.text('Clear dates'), findsOneWidget);
-    expect(find.text('1h 30m'), findsOneWidget);
-    await tester.tap(find.text('Today'));
-    await tester.pumpAndSettle();
-    expect(find.text('30m'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 
