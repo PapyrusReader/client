@@ -92,12 +92,16 @@ class _Overview extends StatelessWidget {
       ]),
       const SizedBox(height: Spacing.xl),
       statisticsCards(
-        activity: _chart(context),
-        sessions: _habits(context),
-        books: _books(context),
-        statuses: _breakdown(context),
-        genres: _breakdown(context, genres: true),
-        patterns: _chart(context, patterns: true),
+        reading: (
+          activity: _chart(context),
+          sessions: _habits(context),
+          patterns: _chart(context, patterns: true),
+        ),
+        library: (
+          books: _books(context),
+          statuses: _breakdown(context),
+          genres: _breakdown(context, genres: true),
+        ),
       ),
     ],
   );

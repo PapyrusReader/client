@@ -7,34 +7,38 @@ import 'package:papyrus/pages/goals_page.dart';
 
 import '../helpers/test_helpers.dart';
 
-void main() {
-  final now = DateTime.utc(2026, 12, 28, 12);
+final _now = DateTime.utc(2026, 12, 28, 12);
 
-  final goal = ReadingGoal(
-    id: 'goal',
-    title: 'Archived daily goal',
-    type: GoalType.books,
-    targetValue: 1,
-    period: GoalPeriod.daily,
-    startDate: now.subtract(const Duration(hours: 12)),
-    endDate: now.add(const Duration(hours: 12)),
-    isArchived: true,
-    isActive: false,
-    isRecurring: false,
+final _goal = ReadingGoal(
+  id: 'goal',
+  title: 'Archived daily goal',
+  type: GoalType.books,
+  targetValue: 1,
+  period: GoalPeriod.daily,
+  startDate: _now.subtract(const Duration(hours: 12)),
+  endDate: _now.add(const Duration(hours: 12)),
+  isArchived: true,
+  isActive: false,
+  isRecurring: false,
+);
+
+Future<void> _openArchivedGoal(WidgetTester tester, DataStore store) async {
+  await tester.pumpWidget(
+    createTestPage(
+      page: GoalsPage.history(now: () => _now),
+      dataStore: store,
+    ),
   );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Archived daily goal'));
+  await tester.pumpAndSettle();
+}
 
+void main() {
   testWidgets('deleting a restorable archived goal does not recreate an archived entry', (tester) async {
-    final store = DataStore()..loadData(readingGoals: [goal]);
+    final store = DataStore()..loadData(readingGoals: [_goal]);
     addTearDown(store.dispose);
-    await tester.pumpWidget(
-      createTestPage(
-        page: GoalsPage.history(now: () => now),
-        dataStore: store,
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Archived daily goal'));
-    await tester.pumpAndSettle();
+    await _openArchivedGoal(tester, store);
     expect(find.text('Restore goal'), findsOneWidget);
     await tester.tap(find.widgetWithText(OutlinedButton, 'Delete'));
     await tester.pumpAndSettle();
@@ -50,33 +54,25 @@ void main() {
   testWidgets('deleting a saved archived entry keeps earlier periods', (tester) async {
     final store = DataStore()..loadData();
     addTearDown(store.dispose);
-    final earlier = goal.copyWith(
+    final earlier = _goal.copyWith(
       title: 'Earlier period',
-      startDate: goal.startDate.subtract(const Duration(days: 1)),
-      endDate: goal.startDate,
+      startDate: _goal.startDate.subtract(const Duration(days: 1)),
+      endDate: _goal.startDate,
       isArchived: false,
     );
 
     await store.commitTracking(
       periods: [
-        GoalPeriodRecord(id: 'previous', goalId: goal.id, definition: earlier),
+        GoalPeriodRecord(id: 'previous', goalId: _goal.id, definition: earlier),
         GoalPeriodRecord(
           id: 'archived',
-          goalId: goal.id,
-          definition: goal.copyWith(endDate: now),
+          goalId: _goal.id,
+          definition: _goal.copyWith(endDate: _now),
         ),
       ],
     );
 
-    await tester.pumpWidget(
-      createTestPage(
-        page: GoalsPage.history(now: () => now),
-        dataStore: store,
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Archived daily goal'));
-    await tester.pumpAndSettle();
+    await _openArchivedGoal(tester, store);
     final delete = find.widgetWithText(OutlinedButton, 'Delete');
     await tester.tap(delete);
     await tester.pumpAndSettle();

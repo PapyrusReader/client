@@ -313,12 +313,16 @@ class _StatisticsPageState extends State<StatisticsPage> {
   }
 
   Widget _cards(BuildContext context, bool wide) => statisticsCards(
-    activity: _activity(context, wide),
-    sessions: _sessions(context),
-    books: BookStatisticsList(books: _provider.bookStats, onSelected: (book) => _openBook(context, book)),
-    patterns: ReadingPatternsCard(patterns: _provider.patterns, isDesktop: wide),
-    statuses: LibraryStatusCard(statistics: _provider),
-    genres: ReadingBreakdown(statistics: _provider, onSelected: (book) => _openBook(context, book)),
+    reading: (
+      activity: _activity(context, wide),
+      sessions: _sessions(context),
+      patterns: ReadingPatternsCard(patterns: _provider.patterns, isDesktop: wide),
+    ),
+    library: (
+      books: BookStatisticsList(books: _provider.bookStats, onSelected: (book) => _openBook(context, book)),
+      statuses: LibraryStatusCard(statistics: _provider),
+      genres: ReadingBreakdown(statistics: _provider, onSelected: (book) => _openBook(context, book)),
+    ),
   );
 
   String get _chartRange {

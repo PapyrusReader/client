@@ -16,12 +16,8 @@ Widget statisticsMetrics(List<Widget> children) => LayoutBuilder(
 );
 
 Widget statisticsCards({
-  required Widget activity,
-  required Widget sessions,
-  required Widget books,
-  required Widget patterns,
-  required Widget statuses,
-  required Widget genres,
+  required ({Widget activity, Widget sessions, Widget patterns}) reading,
+  required ({Widget books, Widget statuses, Widget genres}) library,
 }) => LayoutBuilder(
   builder: (context, constraints) {
     final stacked = constraints.maxWidth < 800 || MediaQuery.textScalerOf(context).scale(16) > 24;
@@ -33,15 +29,22 @@ Widget statisticsCards({
     );
 
     if (stacked) {
-      return column([activity, sessions, books, statuses, genres, patterns]);
+      return column([
+        reading.activity,
+        reading.sessions,
+        library.books,
+        library.statuses,
+        library.genres,
+        reading.patterns,
+      ]);
     }
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(flex: 5, child: column([activity, books, patterns])),
+        Expanded(flex: 5, child: column([reading.activity, library.books, reading.patterns])),
         const SizedBox(width: Spacing.lg),
-        Expanded(flex: 3, child: column([sessions, statuses, genres])),
+        Expanded(flex: 3, child: column([reading.sessions, library.statuses, library.genres])),
       ],
     );
   },

@@ -1,5 +1,6 @@
 """Ownership, references, and offline deletion semantics for library mutations."""
 
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -114,6 +115,19 @@ async def validate_shelf_ancestry(
         parent = await owned_row(session, target.user_id, "shelves", parent.parent_shelf_id)
 
 
+def parent_references(target: MutationTarget, values: dict[str, Any]) -> Iterator[tuple[str, str, UUID]]:
+    columns = MODELS[target.table].__table__.columns
+
+    for field, parent_table in REFERENCES.items():
+        if field not in columns or field == PRIMARY_KEYS[target.table]:
+            continue
+
+        ref = values.get(field, getattr(target.row, field, None))
+
+        if ref is not None:
+            yield field, parent_table, ref
+
+
 async def validate_references(
     session: AsyncSession,
     target: MutationTarget,
@@ -123,17 +137,8 @@ async def validate_references(
 ) -> bool:
     """Check every reference even when another parent has a deletion marker."""
     stale = False
-    columns = MODELS[target.table].__table__.columns
 
-    for field, parent_table in REFERENCES.items():
-        if field not in columns or field == PRIMARY_KEYS[target.table]:
-            continue
-
-        ref = values.get(field, getattr(target.row, field, None))
-
-        if ref is None:
-            continue
-
+    for field, parent_table, ref in parent_references(target, values):
         parent = await owned_row(session, target.user_id, parent_table, ref)
         deleted = await tombstoned(session, target.user_id, parent_table, ref)
         stale |= deleted
@@ -165,13 +170,7 @@ def membership_keys(table: str, raw_id: str) -> dict[str, UUID]:
     return {"book_id": book_id, target_key: target_id}
 
 
-async def apply_membership_mutation(
-    session: AsyncSession,
-    user_id: UUID,
-    mutation: PowerSyncCrudMutation,
-    payload: dict[str, Any],
-) -> int:
-    """A membership is identified by its parents, and may be added again after removal."""
+def bind_membership_keys(mutation: PowerSyncCrudMutation, payload: dict[str, Any]) -> None:
     pair = membership_keys(mutation.table, mutation.id)
 
     for key, expected in pair.items():
@@ -179,6 +178,16 @@ async def apply_membership_mutation(
             raise ValidationError("Membership fields must match its deterministic id")
 
     payload.update(pair)
+
+
+async def apply_membership_mutation(
+    session: AsyncSession,
+    user_id: UUID,
+    mutation: PowerSyncCrudMutation,
+    payload: dict[str, Any],
+) -> int:
+    """A membership is identified by its parents, and may be added again after removal."""
+    bind_membership_keys(mutation, payload)
     row = await owned_row(session, user_id, mutation.table, mutation.id)
     target = MutationTarget(user_id, mutation.table, mutation.id, row)
     operation = mutation.op.upper()
@@ -212,7 +221,7 @@ async def validate_book_media(session: AsyncSession, target: MutationTarget, val
 
 
 def validate_entity_fields(table: str, values: dict[str, Any]) -> None:
-    if table == "bookmarks" and "position" in values and not 0 <= values["position"] <= 1:
+    if table == "bookmarks" and not 0 <= values.get("position", 0) <= 1:
         raise ValidationError("position must be between 0 and 1")
 
     if table == "annotations" and values.get("color", "yellow") not in {
