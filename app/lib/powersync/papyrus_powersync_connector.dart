@@ -88,10 +88,27 @@ class PapyrusPowerSyncConnector extends PowerSyncBackendConnector {
         continue;
       }
 
+      await _attachRemovedBookPreviews(database, batch);
       await authRepository.uploadPowerSyncBatch(batch);
       await transaction.complete();
       await onUploadComplete?.call();
     }
+  }
+}
+
+Future<void> _attachRemovedBookPreviews(PowerSyncDatabase database, List<Map<String, dynamic>> batch) async {
+  for (final mutation in batch) {
+    if (mutation['type'] != 'books' || mutation['op'] != 'DELETE') continue;
+    final local = await database.getOptional(
+      'SELECT cover_image_url, last_read_at FROM local_removed_books WHERE id = ?',
+      [mutation['id']],
+    );
+    if (local == null) continue;
+    final cover = local['cover_image_url'] as String?;
+    mutation['data'] = {
+      'last_read_at': local['last_read_at'],
+      if (cover?.startsWith('data:image/jpeg;base64,') == true) 'cover_image_url': cover,
+    };
   }
 }
 

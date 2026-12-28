@@ -133,7 +133,7 @@ class WeeklyActivityChart extends StatelessWidget {
     final barHeight = maxMinutes > 0 ? (activity.readingMinutes / maxMinutes * maxHeight).clamp(2.0, maxHeight) : 2.0;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 3),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [

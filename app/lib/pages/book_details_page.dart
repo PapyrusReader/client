@@ -852,7 +852,7 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Delete book?'),
-        content: Text('Delete "${book.title}" from your library? This action cannot be undone.'),
+        content: Text('Delete "${book.title}" from your library? This cannot be undone.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
           FilledButton(

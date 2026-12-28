@@ -1,3 +1,4 @@
+import 'package:papyrus/data/repositories/activity_repository.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/models/annotation.dart';
 import 'package:papyrus/models/book.dart';
@@ -20,6 +21,15 @@ abstract interface class EntityRepository<T> {
 abstract interface class EditableBookRepository implements BookRepository {
   bool get isCurrent;
   Future<void> update(Book book, {required Book previous});
+}
+
+abstract interface class BookHistoryWriter {
+  Future<void> deleteWithThumbnail(String id, String thumbnail);
+}
+
+/// Library consumers that page history separately subscribe to the index.
+abstract interface class IndexedLibrary {
+  Stream<LibrarySnapshot> watchLibraryIndex();
 }
 
 abstract interface class LibraryRepository {
@@ -52,7 +62,12 @@ class LibrarySnapshot {
   final Object? loadError;
   final DateTime? statisticsResetAt;
   final List<ReadingGoal> goals;
+
+  /// Completion changes in indexed snapshots, otherwise the full ledger.
   final List<ReadingActivity> activities;
+  final ActivityRepository? history;
+  final Set<String> readBookIds;
+  final Map<String, Book> removedBooks;
   final List<GoalPeriodRecord> goalPeriods;
   final List<Book> books;
   final List<Shelf> shelves;
@@ -69,6 +84,9 @@ class LibrarySnapshot {
     this.statisticsResetAt,
     this.goals = const [],
     this.activities = const [],
+    this.history,
+    this.readBookIds = const {},
+    this.removedBooks = const {},
     this.goalPeriods = const [],
     this.books = const [],
     this.shelves = const [],
@@ -80,20 +98,24 @@ class LibrarySnapshot {
     this.bookTags = const [],
   });
 
-  LibrarySnapshot withLoadState({required bool isLoaded, Object? error}) => LibrarySnapshot(
-    isLoaded: isLoaded,
-    loadError: error,
-    statisticsResetAt: statisticsResetAt,
-    goals: goals,
-    activities: activities,
-    goalPeriods: goalPeriods,
-    books: books,
-    shelves: shelves,
-    tags: tags,
-    notes: notes,
-    annotations: annotations,
-    bookmarks: bookmarks,
-    bookShelves: bookShelves,
-    bookTags: bookTags,
-  );
+  LibrarySnapshot withLoadState({required bool isLoaded, Object? error, List<ReadingActivity>? ledger}) =>
+      LibrarySnapshot(
+        isLoaded: isLoaded,
+        loadError: error,
+        statisticsResetAt: statisticsResetAt,
+        goals: goals,
+        activities: ledger ?? activities,
+        history: history,
+        readBookIds: readBookIds,
+        removedBooks: removedBooks,
+        goalPeriods: goalPeriods,
+        books: books,
+        shelves: shelves,
+        tags: tags,
+        notes: notes,
+        annotations: annotations,
+        bookmarks: bookmarks,
+        bookShelves: bookShelves,
+        bookTags: bookTags,
+      );
 }

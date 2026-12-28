@@ -627,7 +627,7 @@ void main() {
     expect(find.text(book.title), findsOneWidget);
     await tester.tap(find.widgetWithText(ListTile, '2 min').last);
     await tester.pumpAndSettle();
-    expect(find.text('Undo this entry'), findsOneWidget);
+    expect(find.text('Delete activity'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -742,7 +742,7 @@ void main() {
     expect(find.text('2 min · Corrected'), findsOneWidget);
     await tester.tap(find.text('1 min'));
     await tester.pumpAndSettle();
-    expect(find.text('Undo this entry'), findsOneWidget);
+    expect(find.text('Delete activity'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

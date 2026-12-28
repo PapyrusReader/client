@@ -162,7 +162,7 @@ Future<void> handleBulkDelete(BuildContext context, LibraryProvider libraryProvi
       title: const Text('Delete books?'),
       content: Text(
         'Are you sure you want to delete $count ${count == 1 ? 'book' : 'books'}? '
-        'This action cannot be undone.',
+        'This cannot be undone.',
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),

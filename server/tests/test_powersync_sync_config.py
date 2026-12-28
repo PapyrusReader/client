@@ -23,6 +23,11 @@ def test_library_streams_filter_owners_and_setup_publishes_tables() -> None:
         assert "WHERE owner_user_id::text = auth.user_id()" in stream
         assert f"public.{table}" in setup
 
+    assert "FROM books\n      WHERE owner_user_id::text = auth.user_id() AND deleted_at IS NULL" in config
+    assert (
+        "FROM books AS removed_books\n      WHERE owner_user_id::text = auth.user_id() AND deleted_at IS NOT NULL"
+        in config
+    )
     assert "  demo_items:" in config
     assert "sync_tombstones" not in config
     assert "file_path" not in config

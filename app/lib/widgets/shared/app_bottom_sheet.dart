@@ -141,6 +141,7 @@ class BottomSheetFormActions extends StatelessWidget {
     this.cancelLabel = 'Cancel',
     this.saveButtonKey,
     this.equalWidths = false,
+    this.visualDensity = VisualDensity.standard,
   });
 
   final VoidCallback? onCancel;
@@ -149,10 +150,12 @@ class BottomSheetFormActions extends StatelessWidget {
   final String cancelLabel;
   final Key? saveButtonKey;
   final bool equalWidths;
+  final VisualDensity visualDensity;
 
   @override
   Widget build(BuildContext context) => BottomSheetActions(
     equalWidths: equalWidths,
+    visualDensity: visualDensity,
     secondary: OutlinedButton(onPressed: onCancel, child: Text(cancelLabel)),
     primary: FilledButton(key: saveButtonKey, onPressed: onSave, child: Text(saveLabel)),
   );

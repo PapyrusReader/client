@@ -11,38 +11,6 @@ GoalRange? goalDateRange(DateTimeRange? dates, String timezone) => dates == null
         GoalCalendar.deadline(dates.end, timezone),
       );
 
-class GoalScopeFilter extends StatelessWidget {
-  const GoalScopeFilter({
-    super.key,
-    required this.definitions,
-    required this.selected,
-    required this.onChanged,
-  });
-  final Map<String, ReadingGoal> definitions;
-  final ReadingGoal? selected;
-  final ValueChanged<String?> onChanged;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: (MediaQuery.sizeOf(context).width - Spacing.xl * 2).clamp(120, 280).toDouble(),
-    child: DropdownButtonFormField<String>(
-      key: ValueKey(selected?.id),
-      initialValue: selected?.id ?? '',
-      isExpanded: true,
-      decoration: const InputDecoration(labelText: 'Goal scope'),
-      items: [
-        const DropdownMenuItem(value: '', child: Text('Whole library')),
-        for (final goal in definitions.values)
-          DropdownMenuItem(
-            value: goal.id,
-            child: Text(goal.displayTitle, overflow: TextOverflow.ellipsis),
-          ),
-      ],
-      onChanged: (value) => onChanged(value == '' ? null : value),
-    ),
-  );
-}
-
 class GoalTypeFilter extends StatelessWidget {
   const GoalTypeFilter({super.key, required this.selected, required this.onChanged});
 

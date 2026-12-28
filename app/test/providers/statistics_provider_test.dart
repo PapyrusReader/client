@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/reading_activity.dart';
+import 'package:papyrus/providers/book_statistics.dart';
 import 'package:papyrus/providers/statistics_provider.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 
@@ -157,6 +158,7 @@ void main() {
     expect(stats.totalBooks, 0);
     expect(stats.totalReadingSeconds, 120);
     expect(stats.sessionStats.totalSessions, 1);
+    expect(stats.bookStats.single.readingSpeedLabel, '—');
     expect(store.getBook(book.id)!.currentPosition, .6);
     expect(store.getBook(book.id)!.readingStatus, LibraryReadingStatus.completed);
   });
@@ -190,6 +192,7 @@ void main() {
     expect(provider.bucketSize, StatisticsBucketSize.month);
     expect(provider.readingTimeData.length, 12);
     expect(provider.readingTimeData.first.seconds, 30);
+    expect(provider.bookStats.singleWhere((row) => row.id == 'january').readingSpeedLabel, '480.0 pages/hr');
     expect(provider.readingTimeData.fold<int>(0, (sum, bucket) => sum + bucket.seconds), 660);
     expect(provider.readingTimeData.fold<double>(0, (sum, bucket) => sum + bucket.pages), 22);
     expect(provider.totalReadingSeconds, 660);
@@ -206,7 +209,7 @@ void main() {
     expect(provider.averageReadingLabel, '35s');
   });
 
-  test('genres count distinct books read in range and respect corrections', () async {
+  test('genre counts cover the library while time respects the period and corrections', () async {
     final now = DateTime(2026, 11, 2, 12);
     final store = DataStore()
       ..loadData(
@@ -243,17 +246,27 @@ void main() {
     provider.setPeriod(StatsPeriod.month);
     expect(provider.booksRead, 1);
     expect(provider.daysRead, 2);
-    expect(provider.genreDistribution.single.genre, 'read');
-    expect(provider.genreDistribution.single.bookCount, 1);
-    expect(provider.genreDistribution.single.percentage, 1);
+    expect(provider.bookStats.single.sessions.length, 2);
+    expect(provider.bookStats.single.totals.seconds, 1200);
+    expect(provider.libraryStatuses[LibraryReadingStatus.unread], 4);
+    expect(provider.previous!.range.start, DateTime(2026, 10, 1));
+    expect(provider.previous!.range.end, DateTime(2026, 10, 3));
+    ReadingDistribution byTime() => provider.readingGroups(ReadingCategory.genre, BreakdownMetric.time);
+    expect(byTime().groups.single.label, 'read');
+    expect(byTime().groups.single.value, 1200);
+    expect(provider.genreDistribution, hasLength(4));
+    expect(provider.genreDistribution.first.bookCount, 1);
+    expect(provider.genreDistribution.first.percentage, 0.25);
     final book = store.getBook('read')!;
     await store.updateBookAndWait(book.copyWith(customMetadata: {'genre': 'Science fiction'}), previous: book);
-    expect(provider.genreDistribution.single.genre, 'Science fiction');
+    expect(byTime().groups.single.label, 'Science fiction');
     await store.updateBookAndWait(book, previous: store.getBook('read'));
 
     provider.setPeriod(StatsPeriod.allTime);
+    expect(provider.previous, isNull);
     expect(provider.booksRead, 2);
-    expect(provider.genreDistribution.map((genre) => genre.genre), unorderedEquals(['read', 'old']));
+    expect(byTime().groups.map((group) => group.label), unorderedEquals(['read', 'old']));
+    expect(provider.genreDistribution, hasLength(4));
 
     final emptyStore = DataStore()..loadData();
     addTearDown(emptyStore.dispose);
@@ -297,6 +310,39 @@ void main() {
     expect(provider.pagesRead, 8);
     expect(provider.readingTimeData.single.seconds, 600);
     expect(provider.sessionStats.totalSessions, 1);
+  });
+
+  test('patterns merge overlapping sessions, split time bands and average over elapsed weekdays', () async {
+    final store = DataStore()..loadData();
+    addTearDown(store.dispose);
+    final now = DateTime(2026, 11, 9, 12);
+    final start = DateTime(2026, 11, 2, 7, 45);
+
+    ReadingActivity entry(String id, DateTime time, String source) => ReadingActivity(
+      id: id,
+      bookId: id,
+      bookTitle: id,
+      startTime: time,
+      endTime: time.add(const Duration(minutes: 30)),
+      source: source,
+      createdAt: time,
+    );
+
+    await store.commitTracking(
+      activities: [
+        entry('first', start, 'reader'),
+        entry('second', start, 'reader'),
+        entry('manual', DateTime(2026, 11, 3, 10), 'manual'),
+      ],
+    );
+
+    final provider = StatisticsProvider(now: () => now)..attach(store);
+    addTearDown(provider.dispose);
+    provider.setCustomDateRange(DateTime(2026, 11, 2), now);
+    expect(provider.patterns.weekdays, [900, 1800, 0, 0, 0, 0, 0]);
+    expect(provider.patterns.timeOfDay, [0, 900, 900, 0, 0, 0]);
+    provider.setPeriod(StatsPeriod.week);
+    expect(provider.patterns.weekdays, [0, null, null, null, null, null, null]);
   });
 
   test('reading days use the established five-minute threshold', () async {

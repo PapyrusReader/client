@@ -175,7 +175,8 @@ void main() {
 
     // ignore: invalid_use_of_protected_member, invalid_use_of_internal_member
     database.setStatus(_syncStatus(hasSynced: false, downloadError: failure));
-    await first.watchLibrary().firstWhere((snapshot) => snapshot.loadError != null);
+    // A cached transport error can still precede the simulated status.
+    await first.watchLibrary().firstWhere((snapshot) => identical(snapshot.loadError, failure));
     expect(store.isLoaded, isFalse);
     expect(store.libraryLoadError, same(failure));
     expect(goals.isLoading, isFalse);

@@ -13,12 +13,20 @@ import 'package:papyrus/models/goal_period_record.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 
 class GoalsProvider extends ChangeNotifier {
-  GoalsProvider({DateTime Function()? now, this.watchClock = true}) : _now = now ?? DateTime.now;
+  GoalsProvider({DateTime Function()? now, this.watchClock = true, this.loadProgress = true})
+    : _now = now ?? DateTime.now;
   final bool watchClock;
+  final bool loadProgress;
+  List<ReadingActivity>? _progressEntries;
+  int _revision = 0;
+  bool _loadingProgress = false;
+  List<ReadingActivity> get progressEntries => _progressEntries ?? store.readingActivities;
+
   final DateTime Function() _now;
   DataStore? _store;
-  bool _sealing = false;
-  String? _error;
+  Object? _pendingSave;
+  String? _progressError;
+  String? _saveError;
   Timer? _clock;
   DataStore get store => _store!;
 
@@ -27,10 +35,10 @@ class GoalsProvider extends ChangeNotifier {
       return 'Your reading goals will appear when the connection is restored.';
     }
 
-    return _error;
+    return _progressError ?? _saveError;
   }
 
-  bool get isLoading => _store?.isLoaded != true && error == null;
+  bool get isLoading => (_loadingProgress || _store?.isLoaded != true) && error == null;
   DateTime get now => _now().toUtc();
 
   void attach(DataStore dataStore) {
@@ -40,6 +48,12 @@ class GoalsProvider extends ChangeNotifier {
 
     _store?.removeListener(_changed);
     _store = dataStore;
+    _revision++;
+    _pendingSave = null;
+    _saveError = null;
+    _progressError = null;
+    _progressEntries = null;
+    _loadingProgress = loadProgress && dataStore.history != null;
     dataStore.addListener(_changed);
 
     if (watchClock) {
@@ -56,16 +70,53 @@ class GoalsProvider extends ChangeNotifier {
   }
 
   void _changed() {
+    final history = store.history;
+    final revision = ++_revision;
+    _progressError = null;
+    _progressEntries = null;
+    _loadingProgress = false;
+
+    if (!store.isLoaded) {
+      _pendingSave = null;
+      _saveError = null;
+    }
+
+    if (loadProgress && history != null && store.isLoaded) {
+      final starts = [
+        for (final goal in store.storedGoals) goal.startDate,
+        for (final period in store.storedGoalPeriods) period.definition.startDate,
+      ];
+      if (starts.isNotEmpty) {
+        final start = starts.reduce((a, b) => a.isBefore(b) ? a : b);
+        _loadingProgress = true;
+        history
+            .entries(range: GoalRange(start, now.add(const Duration(microseconds: 1))))
+            .then(
+              (entries) {
+                if (_revision != revision || _store?.history != history) return;
+                _progressEntries = entries;
+                _loadingProgress = false;
+                notifyListeners();
+              },
+              onError: (Object error) {
+                if (_revision != revision || _store?.history != history) return;
+                _progressError = 'Unable to load goal progress.';
+                _loadingProgress = false;
+                notifyListeners();
+              },
+            );
+      }
+    }
     notifyListeners();
 
-    if (!_sealing && _store?.isLoaded == true) {
+    if (loadProgress && _pendingSave == null && _store?.isLoaded == true) {
       unawaited(_sealPeriods());
     }
   }
 
   List<GoalProgress> get current => store.goalDefinitions
       .where((goal) => !goal.isArchived)
-      .map((goal) => projectGoal(goal, store.readingActivities, now))
+      .map((goal) => projectGoal(goal, progressEntries, now))
       .where((progress) => progress.range.end.isAfter(now))
       .toList();
 
@@ -73,12 +124,36 @@ class GoalsProvider extends ChangeNotifier {
   List<ReadingGoal> get completedGoals => store.goalDefinitions.where((goal) => goal.isArchived).toList();
   bool get hasActiveGoals => current.isNotEmpty;
   bool get hasCompletedGoals => store.goalPeriods.isNotEmpty || completedGoals.isNotEmpty;
-  GoalProgress progress(ReadingGoal goal) => projectGoal(goal, store.readingActivities, now);
+  GoalProgress progress(ReadingGoal goal) => projectGoal(goal, progressEntries, now);
 
   Map<String, ReadingGoal> get historyDefinitions => {
     for (final record in store.goalPeriods) record.goalId: record.definition,
     for (final goal in store.goalDefinitions) goal.id: goal,
   };
+
+  ReadingGoal? historyGoal(String? id) {
+    if (id == null) {
+      return null;
+    }
+
+    return store.getReadingGoal(id) ??
+        store.storedGoalPeriods.where((record) => record.goalId == id).lastOrNull?.definition;
+  }
+
+  Iterable<ReadingGoal> get activityGoals sync* {
+    yield* store.storedGoals;
+
+    // Deleted goals may have multiple closed periods. Use the same last definition as history.
+    final past = <String, ReadingGoal>{};
+
+    for (final record in store.storedGoalPeriods) {
+      if (store.getReadingGoal(record.goalId) == null) {
+        past[record.goalId] = record.definition;
+      }
+    }
+
+    yield* past.values;
+  }
 
   List<GoalProgress> get history => periodHistory().toList();
 
@@ -126,15 +201,17 @@ class GoalsProvider extends ChangeNotifier {
         return byDate != 0 ? byDate : left.goal.id.compareTo(right.goal.id);
       });
 
-    final activities = store.readingActivities;
+    final activities = progressEntries;
     return sorted.map((period) => projectGoal(period.goal, activities, instant, period: period.range));
   }
 
   Future<void> _sealPeriods() async {
-    _sealing = true;
-    final target = store.trackingRepository;
+    final request = Object();
+    _pendingSave = request;
+    String? saveError;
 
     try {
+      final target = store.trackingRepository;
       final known = store.goalPeriods.map((value) => value.id).toSet();
       final records = <GoalPeriodRecord>[];
 
@@ -173,12 +250,13 @@ class GoalsProvider extends ChangeNotifier {
       if (records.isNotEmpty) {
         await store.commitTracking(periods: records, repository: target);
       }
-
-      _error = null;
     } catch (error) {
-      _error = 'Could not save goal history: $error';
-    } finally {
-      _sealing = false;
+      saveError = 'Could not save goal history: $error';
+    }
+
+    if (_pendingSave == request) {
+      _saveError = saveError;
+      _pendingSave = null;
     }
   }
 
@@ -410,6 +488,15 @@ class GoalsProvider extends ChangeNotifier {
     await store.commitTracking(periods: [record], deleteGoalId: id, repository: repository);
   }
 
+  Future<List<ReadingActivity>> _originals(ReadingActivity original) async {
+    final ids = {original.id, ...original.constituentIds};
+    final history = store.history;
+    if (history == null) return store.effectiveReadingActivities.where((entry) => ids.contains(entry.id)).toList();
+    final entries = await history.entries(ids: ids, bookId: original.bookId);
+    if (_store?.history != history || entries.isEmpty) throw StateError('The selected activity changed.');
+    return entries;
+  }
+
   Future<void> logReading({
     required Book book,
     required DateTime end,
@@ -429,10 +516,7 @@ class GoalsProvider extends ChangeNotifier {
 
     final activities = <ReadingActivity>[
       if (correcting != null)
-        for (final entry in store.effectiveReadingActivities.where(
-          (activity) => activity.id == correcting.id || correcting.constituentIds.contains(activity.id),
-        ))
-          store.reversalFor(entry, note: 'Corrected entry'),
+        for (final entry in await _originals(correcting)) store.reversalFor(entry, note: 'Corrected entry'),
     ];
 
     if (minutes > 0 || pages > 0) {
@@ -496,10 +580,7 @@ class GoalsProvider extends ChangeNotifier {
 
     await store.commitTracking(
       activities: [
-        for (final entry in store.effectiveReadingActivities.where(
-          (activity) => activity.id == original.id || original.constituentIds.contains(activity.id),
-        ))
-          store.reversalFor(entry, note: 'Undone from activity history'),
+        for (final entry in await _originals(original)) store.reversalFor(entry, note: 'Undone from activity history'),
       ],
       book: original.kind == 'completion' && book?.readingStatus == LibraryReadingStatus.completed && !anotherCompletion
           ? book!.copyWith(readingStatus: LibraryReadingStatus.inProgress, clearCompletedAt: true)

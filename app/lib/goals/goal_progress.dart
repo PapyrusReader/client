@@ -7,6 +7,7 @@ class GoalProgress {
   const GoalProgress({
     required this.goal,
     required this.range,
+    required this.elapsedEnd,
     required this.seconds,
     required this.pages,
     required this.finishedBooks,
@@ -23,6 +24,7 @@ class GoalProgress {
 
   final ReadingGoal goal;
   final GoalRange range;
+  final DateTime elapsedEnd;
   final int seconds;
   final double pages;
   final int finishedBooks;
@@ -33,19 +35,20 @@ class GoalProgress {
 
   final Map<DateTime, List<ReadingActivity>> contributionsByDay;
 
-  /// Eligible intervals for presentation only; the ledger remains unchanged.
-  final Map<String, List<(double, double)>> activityIntervals;
+  /// Eligible intervals in Unix microseconds, used for presentation only.
+  final Map<String, List<(int, int)>> activityIntervals;
 
   final Map<String, double> pageCredits;
   final bool hasOverlappingTime;
   final bool hasCreationCutoff;
 
-  Iterable<(double, double)> _intervalsFor(ReadingActivity activity) => [
+  Iterable<(int, int)> _intervalsFor(ReadingActivity activity) => [
     for (final id in activity.constituentIds.isEmpty ? [activity.id] : activity.constituentIds)
       ...?activityIntervals[id],
   ];
 
-  int eligibleSecondsFor(ReadingActivity activity) => unionLength(_intervalsFor(activity).toList()).floor();
+  int eligibleSecondsFor(ReadingActivity activity) =>
+      unionMicroseconds(_intervalsFor(activity).toList()) ~/ Duration.microsecondsPerSecond;
 
   int get value => min(goal.targetValue, switch (goal.type) {
     GoalType.books => finishedBooks,
@@ -63,14 +66,15 @@ class GoalProgress {
       : activity.constituentIds.fold(0.0, (total, id) => total + (pageCredits[id] ?? 0));
 
   int secondsForDay(Iterable<ReadingActivity> entries, GoalRange day) {
-    final start = day.start.microsecondsSinceEpoch / 1000000;
-    final end = day.end.microsecondsSinceEpoch / 1000000;
+    final start = day.start.microsecondsSinceEpoch;
+    final end = day.end.microsecondsSinceEpoch;
 
-    return unionLength([
-      for (final entry in entries)
-        for (final interval in _intervalsFor(entry))
-          if (interval.$1 < end && interval.$2 > start) (max(start, interval.$1), min(end, interval.$2)),
-    ]).floor();
+    return unionMicroseconds([
+          for (final entry in entries)
+            for (final interval in _intervalsFor(entry))
+              if (interval.$1 < end && interval.$2 > start) (max(start, interval.$1), min(end, interval.$2)),
+        ]) ~/
+        Duration.microsecondsPerSecond;
   }
 
   double get fraction {
@@ -134,7 +138,7 @@ bool matchesGoal(ReadingGoal goal, ReadingActivity activity) => switch (goal.sco
 };
 
 /// UTC interval unions remove concurrent-device double counting.
-double unionLength(List<(double, double)> ranges) {
+int unionMicroseconds(List<(int, int)> ranges) {
   if (ranges.isEmpty) {
     return 0;
   }
@@ -142,7 +146,7 @@ double unionLength(List<(double, double)> ranges) {
   ranges.sort((left, right) => left.$1.compareTo(right.$1));
   var start = ranges.first.$1;
   var end = ranges.first.$2;
-  var total = 0.0;
+  var total = 0;
 
   for (final range in ranges.skip(1)) {
     if (range.$1 <= end) {
@@ -205,9 +209,9 @@ double _addCoverage(List<(double, double)> ranges, double start, double end) {
 }
 
 /// First instant at which the union of the intervals reaches the requested duration.
-double? _timeTargetEnd(List<(double, double)> intervals, double remaining) {
+int? _timeTargetEnd(List<(int, int)> intervals, int remaining) {
   intervals.sort((left, right) => left.$1.compareTo(right.$1));
-  var previousEnd = double.negativeInfinity;
+  var previousEnd = intervals.first.$1;
 
   for (final (start, end) in intervals) {
     final from = max(start, previousEnd);
@@ -227,15 +231,41 @@ double? _timeTargetEnd(List<(double, double)> intervals, double remaining) {
   return null;
 }
 
+GoalProgress projectReadingTotals(
+  List<ReadingActivity> readingActivities,
+  DateTime start,
+  DateTime end, {
+  required String timezone,
+  String? bookId,
+  DateTime? now,
+}) => projectGoal(
+  ReadingGoal(
+    id: 'projection',
+    type: GoalType.minutes,
+    targetValue: 1,
+    period: GoalPeriod.custom,
+    startDate: start.toUtc(),
+    endDate: end.toUtc(),
+    createdAt: start.toUtc(),
+    timezone: timezone,
+    isRecurring: false,
+    scope: bookId == null ? GoalScope.library : GoalScope.book,
+    scopeId: bookId,
+  ),
+  readingActivities,
+  (now ?? end).toUtc(),
+);
+
 GoalProgress projectGoal(
   ReadingGoal definition,
   Iterable<ReadingActivity> ledger,
   DateTime now, {
   GoalRange? period,
   bool collectContributions = false,
+  bool collectPageCredits = false,
 }) {
   final range = period ?? GoalCalendar.currentPeriod(definition, now);
-  return _GoalProjection(definition, range, now, collectContributions).calculate(ledger);
+  return _GoalProjection(definition, range, now, collectContributions, collectPageCredits).calculate(ledger);
 }
 
 ReadingGoal _periodGoal(ReadingGoal definition, GoalRange range, DateTime now, _GoalRules rules) {
@@ -255,23 +285,24 @@ ReadingGoal _periodGoal(ReadingGoal definition, GoalRange range, DateTime now, _
 }
 
 class _GoalProjection {
-  _GoalProjection(this.definition, this.range, this.now, this.collectContributions);
+  _GoalProjection(this.definition, this.range, this.now, this.collectContributions, this.collectPageCredits);
 
   final ReadingGoal definition;
   final GoalRange range;
   final DateTime now;
   final bool collectContributions;
+  final bool collectPageCredits;
   late final rules = _GoalRules(definition);
   late final goal = _periodGoal(definition, range, now, rules);
   late final cutoff = definition.createdAt.isAfter(range.start) ? definition.createdAt : range.start;
   late final limit = range.end.isBefore(now) ? range.end : now;
-  final times = <DateTime, List<(double, double)>>{};
+  final times = <DateTime, List<(int, int)>>{};
   final pages = <String, List<(double, double)>>{};
   final scales = <String, double>{};
   final books = <String>{};
   final contributions = <DateTime, List<ReadingActivity>>{};
   final counted = <ReadingActivity>[];
-  final activityIntervals = <String, List<(double, double)>>{};
+  final activityIntervals = <String, List<(int, int)>>{};
   var hasCreationCutoff = false;
   final pageCredits = <String, double>{};
   late double remainingPages = goal.targetValue.toDouble();
@@ -369,6 +400,9 @@ class _GoalProjection {
 
     if (goal.type == GoalType.pages) {
       _creditPages(activity, day, added);
+    } else if (collectPageCredits && added > 0) {
+      // The activity table needs each entry's share of the deduplicated daily total.
+      pageCredits[activity.id] = added;
     }
   }
 
@@ -420,7 +454,7 @@ class _GoalProjection {
 
   void _recordInterval(ReadingActivity activity, DateTime start, DateTime stop) {
     final day = GoalCalendar.midnight(start, goal.timezone);
-    final interval = (start.microsecondsSinceEpoch / 1000000, stop.microsecondsSinceEpoch / 1000000);
+    final interval = (start.microsecondsSinceEpoch, stop.microsecondsSinceEpoch);
     times.putIfAbsent(day, () => []).add(interval);
     activityIntervals.putIfAbsent(activity.id, () => []).add(interval);
     hasCreationCutoff |= activity.startTime.isBefore(definition.createdAt);
@@ -439,22 +473,23 @@ class _GoalProjection {
   }
 
   GoalProgress _result() {
-    final dailySeconds = times.map((day, intervals) => MapEntry(day, unionLength(intervals)));
+    final dailyMicros = times.map((day, intervals) => MapEntry(day, unionMicroseconds(intervals)));
 
-    final qualified = dailySeconds.entries
-        .where((entry) => entry.value >= definition.minimumMinutes * 60)
+    final qualified = dailyMicros.entries
+        .where((entry) => entry.value >= definition.minimumMinutes * Duration.microsecondsPerMinute)
         .map((entry) => entry.key)
         .toSet();
 
-    final totalSeconds = dailySeconds.values.fold(0.0, (total, value) => total + value);
+    final totalMicros = dailyMicros.values.fold<int>(0, (total, value) => total + value);
 
-    final creditedSeconds = collectContributions ? _creditTime(qualified, totalSeconds) : totalSeconds;
+    final creditedMicros = collectContributions ? _creditTime(qualified, totalMicros) : totalMicros;
     counted.sort((left, right) => right.startTime.compareTo(left.startTime));
 
     return GoalProgress(
       goal: goal,
       range: range,
-      seconds: totalSeconds.floor(),
+      elapsedEnd: limit,
+      seconds: totalMicros ~/ Duration.microsecondsPerSecond,
       pages: normalizePageCount(pageCount),
       finishedBooks: books.length,
       days: qualified.length,
@@ -466,46 +501,47 @@ class _GoalProjection {
       activityIntervals: activityIntervals,
       hasCreationCutoff: hasCreationCutoff,
       hasOverlappingTime:
-          activityIntervals.values.fold<double>(0, (total, ranges) => total + unionLength([...ranges])) >
-          creditedSeconds + .000001,
+          activityIntervals.values.fold<int>(0, (total, ranges) => total + unionMicroseconds([...ranges])) >
+          creditedMicros,
     );
   }
 
-  double _creditTime(Set<DateTime> qualified, double totalSeconds) {
-    final dailyCutoffs = <DateTime, double>{};
+  int _creditTime(Set<DateTime> qualified, int totalMicros) {
+    final dailyCutoffs = <DateTime, int>{};
     final dayGoal = goal.type == GoalType.days;
-    final completedTimeGoal = goal.type == GoalType.minutes && totalSeconds >= goal.targetValue * 60;
+    final completedTimeGoal =
+        goal.type == GoalType.minutes && totalMicros >= goal.targetValue * Duration.microsecondsPerMinute;
 
     if (dayGoal) {
       final days = qualified.toList()..sort();
 
       for (final day in days.take(goal.targetValue)) {
-        dailyCutoffs[day] = _timeTargetEnd(times[day]!, goal.minimumMinutes * 60.0)!;
+        dailyCutoffs[day] = _timeTargetEnd(times[day]!, goal.minimumMinutes * Duration.microsecondsPerMinute)!;
       }
     } else if (completedTimeGoal) {
       final completion = _timeTargetEnd(
         times.values.expand((intervals) => intervals).toList(),
-        goal.targetValue * 60.0,
+        goal.targetValue * Duration.microsecondsPerMinute,
       )!;
 
       for (final day in times.keys) {
         dailyCutoffs[day] = completion;
       }
     } else {
-      return totalSeconds;
+      return totalMicros;
     }
 
     return _clipIntervals(dailyCutoffs);
   }
 
-  double _clipIntervals(Map<DateTime, double> dailyCutoffs) {
+  int _clipIntervals(Map<DateTime, int> dailyCutoffs) {
     final creditedIds = <DateTime, Set<String>>{};
 
     activityIntervals.updateAll((id, intervals) {
-      final credited = <(double, double)>[];
+      final credited = <(int, int)>[];
 
       for (final (start, end) in intervals) {
-        final instant = DateTime.fromMicrosecondsSinceEpoch((start * 1000000).round(), isUtc: true);
+        final instant = DateTime.fromMicrosecondsSinceEpoch(start, isUtc: true);
         final day = GoalCalendar.midnight(instant, goal.timezone);
         final cutoff = dailyCutoffs[day];
 
@@ -524,6 +560,6 @@ class _GoalProjection {
     }
 
     contributions.removeWhere((day, entries) => entries.isEmpty);
-    return unionLength(activityIntervals.values.expand((intervals) => intervals).toList());
+    return unionMicroseconds(activityIntervals.values.expand((intervals) => intervals).toList());
   }
 }

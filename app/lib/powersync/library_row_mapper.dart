@@ -20,6 +20,7 @@ const trackingTableNames = ['reading_goals', 'reading_activities', 'goal_periods
 const libraryTableNames = [
   ...trackingTableNames,
   'tracking_staging',
+  'removed_books',
   'books',
   'shelves',
   'tags',

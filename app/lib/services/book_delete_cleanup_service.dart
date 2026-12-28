@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:papyrus/media/history_thumbnail.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/media/media_upload_queue.dart';
 
@@ -11,6 +14,7 @@ Future<void> deleteBookWithMediaCleanup({
   required String bookId,
   required DeleteBookFile deleteBookFile,
   String? coverMediaId,
+  Future<Uint8List?> Function()? loadCover,
   DeleteBookCover? deletePendingCover,
   DeleteBookCover? deleteGuestCover,
   DeleteCoverFile? deleteCoverFile,
@@ -21,7 +25,14 @@ Future<void> deleteBookWithMediaCleanup({
   bool isCurrent() => dataStore.isBookRepositoryCurrent(repository) && mediaUploadQueue.activeScope == mediaScope;
 
   // Keep the file, covers and pending uploads intact if the library write fails.
-  await dataStore.deleteBookAndWait(bookId);
+  final completed = dataStore.getBook(bookId)?.completedAt;
+  final thumbnail =
+      loadCover != null &&
+          ((completed != null && dataStore.isAfterStatisticsReset(completed)) || dataStore.hasHistory(bookId))
+      ? await historyThumbnail(loadCover)
+      : null;
+  if (!isCurrent()) throw StateError('The selected library changed.');
+  await dataStore.deleteBookAndWait(bookId, thumbnail: thumbnail);
 
   if (!isCurrent()) {
     return;

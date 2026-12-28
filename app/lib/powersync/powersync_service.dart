@@ -1,25 +1,26 @@
 import 'dart:async';
-import 'package:papyrus/data/repositories/tracking_repository.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
+import 'package:papyrus/data/repositories/tracking_repository.dart';
 import 'package:papyrus/media/media_storage_scope.dart';
 import 'package:papyrus/models/annotation.dart';
-import 'package:papyrus/models/bookmark.dart';
+import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/book_shelf_relation.dart';
 import 'package:papyrus/models/book_tag_relation.dart';
+import 'package:papyrus/models/bookmark.dart';
 import 'package:papyrus/models/note.dart';
 import 'package:papyrus/models/shelf.dart';
 import 'package:papyrus/models/tag.dart';
-import 'package:papyrus/powersync/library_database.dart';
-import 'package:papyrus/powersync/tracking_schema_version.dart';
-import 'package:papyrus/powersync/library_row_mapper.dart';
-import 'package:papyrus/models/book.dart';
+import 'package:papyrus/powersync/activity_history.dart';
 import 'package:papyrus/powersync/book_metadata_sync_state.dart';
+import 'package:papyrus/powersync/library_database.dart';
+import 'package:papyrus/powersync/library_row_mapper.dart';
 import 'package:papyrus/powersync/papyrus_schema.dart';
 import 'package:papyrus/powersync/powersync_book_mapper.dart';
 import 'package:papyrus/powersync/sync_state.dart';
+import 'package:papyrus/powersync/tracking_schema_version.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:powersync/powersync.dart';
@@ -49,11 +50,12 @@ class SyncStateRevisionCoordinator {
   void invalidate() => _revision++;
 }
 
-class PapyrusPowerSyncService implements BookRepository, LibraryRepository, TrackingRepositoryOwner {
+class PapyrusPowerSyncService implements BookRepository, LibraryRepository, TrackingRepositoryOwner, IndexedLibrary {
   final PowerSyncConnectorFactory connectorFactory;
   final LibraryDatabasePathResolver? pathResolver;
   final bool connectAuthenticated;
   final Future<TrackingCapability> Function()? trackingCapability;
+  final Future<void> Function(MediaStorageScope scope, String id)? deleteCachedCover;
 
   @override
   TrackingRepository get trackingRepository => _activeLibrary;
@@ -112,7 +114,27 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
   LibraryMembershipWriter get memberships => _activeLibrary;
 
   @override
-  Stream<LibrarySnapshot> watchLibrary() => Stream<LibrarySnapshot>.multi((listener) {
+  Stream<LibrarySnapshot> watchLibrary() => watchLibraryIndex().asyncMap((snapshot) {
+    final history = snapshot.history;
+    if (history is! LocalActivityHistory) return snapshot;
+    if (snapshot.readBookIds.isEmpty && snapshot.statisticsResetAt == null) return snapshot;
+    return _withLedger(snapshot, history);
+  });
+
+  Future<LibrarySnapshot> _withLedger(LibrarySnapshot snapshot, LocalActivityHistory history) async {
+    // A profile switch can close this database while the stream is paused.
+    if (_library?.database != history.database) return const LibrarySnapshot(isLoaded: false);
+    try {
+      final ledger = await history.rawLedger();
+      return snapshot.withLoadState(isLoaded: snapshot.isLoaded, error: snapshot.loadError, ledger: ledger);
+    } catch (_) {
+      if (_library?.database == history.database) rethrow;
+      return const LibrarySnapshot(isLoaded: false);
+    }
+  }
+
+  @override
+  Stream<LibrarySnapshot> watchLibraryIndex() => Stream<LibrarySnapshot>.multi((listener) {
     final subscription = _libraryController.stream.listen(listener.addSync, onError: listener.addErrorSync);
     final current = _snapshot;
 
@@ -138,6 +160,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     this.pathResolver,
     this.connectAuthenticated = true,
     this.trackingCapability,
+    this.deleteCachedCover,
   });
 
   LibraryDatabaseMode? get mode => _mode;
@@ -198,7 +221,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
       }
 
       final database = _requireDatabase();
-      final snapshot = await _activeLibrary.snapshot();
+      final snapshot = await _activeLibrary.snapshot(indexed: true);
       await deleteFiles(snapshot.books);
 
       await database.writeTransaction((tx) async {
@@ -406,6 +429,22 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     }
   }
 
+  Future<void> _clearHistoryCovers(LibrarySnapshot snapshot, MediaStorageScope scope) async {
+    final remove = deleteCachedCover;
+    final previous = _databaseSnapshot;
+    if (remove == null || previous == null) return;
+
+    for (final book in previous.removedBooks.values) {
+      final id = book.coverMediaId;
+      if (id == null || snapshot.removedBooks.containsKey(book.id)) continue;
+      try {
+        await remove(scope, id);
+      } catch (_) {
+        // A cache error must not prevent the reset from reaching the UI.
+      }
+    }
+  }
+
   void _watchBooks(PowerSyncDatabase database) {
     unawaited(_booksSubscription?.cancel());
     final library = _activeLibrary;
@@ -414,7 +453,19 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
         .watch('SELECT count(*) FROM books', triggerOnTables: libraryTableNames)
         .asyncMap((_) async {
           final syncedBeforeRead = database.currentStatus.hasSynced == true;
-          final snapshot = await library.snapshot();
+          final snapshot = await library.snapshot(indexed: true);
+          final cutoff = snapshot.statisticsResetAt;
+          if (library.active &&
+              library.profileId != null &&
+              cutoff != null &&
+              cutoff != _databaseSnapshot?.statisticsResetAt) {
+            final scope = MediaStorageScope(profileKey: _authenticatedProfileKey!, userId: library.profileId!);
+            final previous = _databaseSnapshot;
+            await database.writeTransaction((tx) => library.removedBooks.prune(tx, cutoff));
+            if (library.active && identical(previous, _databaseSnapshot)) {
+              await _clearHistoryCovers(snapshot, scope);
+            }
+          }
           return (snapshot: snapshot, syncedBeforeRead: syncedBeforeRead);
         })
         .listen(

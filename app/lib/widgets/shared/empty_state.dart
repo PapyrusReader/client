@@ -6,8 +6,8 @@ import 'package:papyrus/themes/design_tokens.dart';
 /// Provides an aligned display with an icon, title, optional subtitle,
 /// and optional action button.
 class EmptyState extends StatelessWidget {
-  /// The icon to display at the top.
-  final IconData icon;
+  /// Compact states can omit the icon above the title.
+  final IconData? icon;
 
   /// The main title text.
   final String title;
@@ -47,7 +47,7 @@ class EmptyState extends StatelessWidget {
   /// The same visual treatment at the smaller scale used by cards and panels.
   const EmptyState.compact({
     super.key,
-    required this.icon,
+    this.icon,
     required this.title,
     this.subtitle,
     this.action,
@@ -74,8 +74,10 @@ class EmptyState extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: iconSize, color: colorScheme.onSurfaceVariant.withValues(alpha: 0.5)),
-                SizedBox(height: _compact ? Spacing.sm : Spacing.md),
+                if (icon != null) ...[
+                  Icon(icon, size: iconSize, color: colorScheme.onSurfaceVariant.withValues(alpha: 0.5)),
+                  SizedBox(height: _compact ? Spacing.sm : Spacing.md),
+                ],
                 Text(
                   title,
                   style: (_compact ? textTheme.titleMedium : textTheme.titleLarge)?.copyWith(

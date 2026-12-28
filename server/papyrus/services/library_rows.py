@@ -70,6 +70,9 @@ async def owned_row(session: AsyncSession, user_id: UUID, table: str, row_id: UU
     if row is not None and row.owner_user_id != user_id:
         raise ForbiddenError(f"Cannot access another user's {table} row")
 
+    if isinstance(row, SyncBook) and row.deleted_at is not None:
+        return None
+
     return row
 
 

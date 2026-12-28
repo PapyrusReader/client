@@ -68,7 +68,7 @@ class _Database extends Fake implements PapyrusPowerSyncService {
   @override
   Future<void> close() async {}
   @override
-  Stream<LibrarySnapshot> watchLibrary() => const Stream.empty();
+  Stream<LibrarySnapshot> watchLibraryIndex() => const Stream.empty();
   @override
   BookMetadataSyncState get bookMetadataSyncState => const BookMetadataSyncState();
   @override

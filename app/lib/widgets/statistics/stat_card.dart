@@ -172,6 +172,8 @@ class StatSectionCard extends StatelessWidget {
   /// The section title.
   final String title;
   final String? subtitle;
+  final Widget? titleTrailing;
+  final double headerBottomPadding;
 
   /// Optional action widget (e.g., button).
   final Widget? action;
@@ -187,6 +189,8 @@ class StatSectionCard extends StatelessWidget {
     required this.title,
     this.action,
     this.subtitle,
+    this.titleTrailing,
+    this.headerBottomPadding = Spacing.md,
     required this.child,
     this.isDesktop = false,
   });
@@ -197,9 +201,10 @@ class StatSectionCard extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
 
     final shape = Theme.of(context).cardTheme.shape;
+    final inset = isDesktop ? Spacing.lg : Spacing.md;
 
     return Container(
-      padding: EdgeInsets.all(isDesktop ? Spacing.lg : Spacing.md),
+      padding: EdgeInsets.fromLTRB(inset, inset - Spacing.md, inset, inset),
       decoration: ShapeDecoration(
         color: colorScheme.surfaceContainerLow,
         shape: (shape is OutlinedBorder ? shape : const RoundedRectangleBorder()).copyWith(
@@ -209,35 +214,65 @@ class StatSectionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                flex: 1,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: textTheme.titleMedium),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: Spacing.xs),
-                      Text(subtitle!, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
-                    ],
-                  ],
-                ),
-              ),
-              if (action != null) ...[
-                const SizedBox(width: Spacing.sm),
-                Expanded(
-                  flex: 1,
-                  child: Align(alignment: AlignmentDirectional.centerEnd, child: action!),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: Spacing.md),
+          _header(textTheme, colorScheme),
           child,
         ],
       ),
+    );
+  }
+
+  Widget _header(TextTheme textTheme, ColorScheme colorScheme) {
+    final padding = EdgeInsets.only(top: Spacing.md, bottom: headerBottomPadding);
+    final heading = Padding(
+      padding: padding,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: textTheme.titleMedium),
+          if (subtitle != null) ...[
+            const SizedBox(height: Spacing.xs),
+            Text(subtitle!, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
+          ],
+        ],
+      ),
+    );
+
+    if (titleTrailing != null) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.only(bottom: Spacing.sm),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: heading),
+                titleTrailing!,
+              ],
+            ),
+            ?action,
+          ],
+        ),
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: subtitle == null ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+      children: [
+        Expanded(child: heading),
+        if (action != null) ...[
+          const SizedBox(width: Spacing.sm),
+          Expanded(
+            child: Padding(
+              padding: subtitle == null ? EdgeInsets.zero : padding,
+              child: Align(alignment: AlignmentDirectional.centerEnd, child: action!),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

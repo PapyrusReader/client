@@ -1,7 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/goals/goal_calendar.dart';
+import 'package:papyrus/goals/goal_progress.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/daily_activity.dart';
+import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 
@@ -9,6 +12,9 @@ import 'package:papyrus/providers/enums/library_reading_status.dart';
 /// Uses DataStore as the single source of truth.
 class DashboardProvider extends ChangeNotifier {
   DataStore? _dataStore;
+  int _revision = 0;
+  List<ReadingActivity>? _period;
+  int? _lifetimeMinutes;
 
   // Loading state
   bool _isLoading = false;
@@ -28,6 +34,8 @@ class DashboardProvider extends ChangeNotifier {
   void attach(DataStore? dataStore) {
     if (_dataStore != dataStore) {
       _dataStore?.removeListener(_onDataStoreChanged);
+      _period = null;
+      _weeklyActivity = [];
       _dataStore = dataStore;
       _dataStore?.addListener(_onDataStoreChanged);
       _loadActivityData();
@@ -42,7 +50,9 @@ class DashboardProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _revision++;
     _dataStore?.removeListener(_onDataStoreChanged);
+    _dataStore = null;
     super.dispose();
   }
 
@@ -68,7 +78,13 @@ class DashboardProvider extends ChangeNotifier {
       return [];
     }
 
-    return _dataStore!.activeGoals;
+    final entries = _period;
+    if (entries == null) return _dataStore!.activeGoals;
+    final now = DateTime.now().toUtc();
+    return _dataStore!.storedGoals
+        .map((goal) => projectGoal(goal, entries, now).projected)
+        .where((goal) => goal.isActive && !goal.isArchived && goal.endDate.isAfter(now))
+        .toList();
   }
 
   List<DailyActivity> get weeklyActivity => _weeklyActivity;
@@ -91,7 +107,7 @@ class DashboardProvider extends ChangeNotifier {
 
     final today = DateTime.now();
     final todayStart = DateTime(today.year, today.month, today.day);
-    return _dataStore!.activityTotals(todayStart, DateTime(today.year, today.month, today.day + 1)).seconds ~/ 60;
+    return _totals(todayStart, DateTime(today.year, today.month, today.day + 1)).seconds ~/ 60;
   }
 
   int get weekOffset => _weekOffset;
@@ -112,7 +128,7 @@ class DashboardProvider extends ChangeNotifier {
       return 0;
     }
 
-    return _dataStore!.activityTotals(DateTime.utc(1900), DateTime.now().toUtc()).seconds ~/ 60;
+    return _lifetimeMinutes ?? _dataStore!.activityTotals(DateTime.utc(1900), DateTime.now().toUtc()).seconds ~/ 60;
   }
 
   ActivityPeriod get activityPeriod => _activityPeriod;
@@ -183,13 +199,12 @@ class DashboardProvider extends ChangeNotifier {
 
     try {
       await _dataStore?.waitUntilLoaded();
-      _loadActivityData();
-      _isLoading = false;
-      notifyListeners();
+      await _loadActivityData();
     } catch (error) {
       _error = 'Failed to load dashboard data: $error';
+    } finally {
       _isLoading = false;
-      notifyListeners();
+      if (_dataStore != null) notifyListeners();
     }
   }
 
@@ -200,7 +215,7 @@ class DashboardProvider extends ChangeNotifier {
       // Reset offset when switching periods
       _weekOffset = 0;
       _monthOffset = 0;
-      _loadActivityData();
+      _loadActivityData(refresh: false);
       notifyListeners();
     }
   }
@@ -213,7 +228,7 @@ class DashboardProvider extends ChangeNotifier {
       _monthOffset--;
     }
 
-    _loadActivityData();
+    _loadActivityData(refresh: false);
     notifyListeners();
   }
 
@@ -229,7 +244,7 @@ class DashboardProvider extends ChangeNotifier {
       }
     }
 
-    _loadActivityData();
+    _loadActivityData(refresh: false);
     notifyListeners();
   }
 
@@ -272,33 +287,72 @@ class DashboardProvider extends ChangeNotifier {
     await loadDashboardData();
   }
 
-  void _loadActivityData() {
-    if (_dataStore == null) {
+  GoalProgress _totals(DateTime start, DateTime end) {
+    final period = _period;
+    if (period == null) return _dataStore!.activityTotals(start, end);
+    return projectReadingTotals(
+      period.where((entry) => entry.startTime.isBefore(end) && !entry.endTime.isBefore(start)).toList(),
+      start,
+      end,
+      timezone: GoalCalendar.systemTimezone,
+    );
+  }
+
+  Future<void> _loadActivityData({bool refresh = true}) async {
+    final revision = ++_revision;
+    final store = _dataStore;
+    _error = null;
+    if (refresh) _lifetimeMinutes = null;
+    if (store == null || !store.isLoaded) {
+      _period = null;
       _weeklyActivity = [];
       return;
     }
-
-    final offset = _activityPeriod == ActivityPeriod.week ? _weekOffset : _monthOffset;
-    _weeklyActivity = _generateActivityFromSessions(offset);
-  }
-
-  List<DailyActivity> _generateActivityFromSessions(int offset) {
-    if (_dataStore == null) {
-      return [];
+    final now = DateTime.now();
+    final start = _activityPeriod == ActivityPeriod.week
+        ? DateTime(now.year, now.month, now.day - now.weekday + 1 + _weekOffset * 7)
+        : DateTime(now.year, now.month + _monthOffset);
+    final count = _activityPeriod == ActivityPeriod.week ? 7 : DateTime(start.year, start.month + 1, 0).day;
+    if (store.history == null) {
+      _period = null;
+      _weeklyActivity = _generateActivityFromSessions(start, count);
+      return;
     }
 
-    final now = DateTime.now();
+    try {
+      await _loadHistory(store, start, now, revision);
+      if (revision != _revision) return;
+      _weeklyActivity = _generateActivityFromSessions(start, count);
+    } catch (_) {
+      if (revision != _revision) return;
+      _period = null;
+      _weeklyActivity = [];
+      _error = 'Unable to load reading history.';
+    }
+    notifyListeners();
+  }
 
-    final start = _activityPeriod == ActivityPeriod.week
-        ? DateTime(now.year, now.month, now.day - now.weekday + 1 + offset * 7)
-        : DateTime(now.year, now.month + offset);
+  Future<void> _loadHistory(DataStore store, DateTime start, DateTime now, int revision) async {
+    final history = store.history!;
+    final earliest = store.storedGoals
+        .where((goal) => !goal.isArchived)
+        .map((goal) => GoalCalendar.currentPeriod(goal, now).start)
+        .fold(start, (first, date) => date.isBefore(first) ? date : first);
+    final end = DateTime(now.year, now.month, now.day + 1);
+    if (_lifetimeMinutes == null) {
+      final daily = await history.dailyMicroseconds(GoalCalendar.systemTimezone, now);
+      if (revision != _revision) return;
+      _lifetimeMinutes = daily.values.fold<int>(0, (sum, v) => sum + v) ~/ Duration.microsecondsPerMinute;
+    }
+    final entries = await history.entries(range: GoalRange(earliest, end));
+    if (revision == _revision) _period = entries;
+  }
 
-    final count = _activityPeriod == ActivityPeriod.week ? 7 : DateTime(start.year, start.month + 1, 0).day;
-
+  List<DailyActivity> _generateActivityFromSessions(DateTime start, int count) {
     return List.generate(count, (i) {
       final day = DateTime(start.year, start.month, start.day + i);
       final end = DateTime(day.year, day.month, day.day + 1);
-      final totals = _dataStore!.activityTotals(day, end);
+      final totals = _totals(day, end);
 
       return DailyActivity(
         date: day,
