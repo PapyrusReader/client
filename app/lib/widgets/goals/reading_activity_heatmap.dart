@@ -8,6 +8,26 @@ import 'package:papyrus/models/reading_goal.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 
 class ReadingActivityHeatmap extends StatefulWidget {
+  static const gap = 3.0;
+
+  static ({double labelWidth, double cell, double stride}) gridSize(BuildContext context, double width, int columns) {
+    final texts = Theme.of(context).textTheme;
+    final labelWidth = MediaQuery.textScalerOf(context).scale(24);
+
+    final labelPainter = TextPainter(
+      text: TextSpan(text: 'M', style: texts.labelSmall),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+
+    final minCell = math.max(11.0, labelPainter.height + 2 - gap);
+    labelPainter.dispose();
+
+    final cell = ((width - labelWidth) / columns - gap).clamp(minCell, math.max(20.0, minCell)).toDouble();
+
+    return (labelWidth: labelWidth, cell: cell, stride: cell + gap);
+  }
+
   const ReadingActivityHeatmap({
     super.key,
     this.activities = const [],
@@ -149,23 +169,12 @@ class _ReadingActivityHeatmapState extends State<ReadingActivityHeatmap> with Au
             const SizedBox(height: Spacing.lg),
             LayoutBuilder(
               builder: (context, constraints) {
-                const gap = 3.0;
-                final labelWidth = MediaQuery.textScalerOf(context).scale(24);
-
-                final labelPainter = TextPainter(
-                  text: TextSpan(text: 'M', style: texts.labelSmall),
-                  textDirection: Directionality.of(context),
-                  textScaler: MediaQuery.textScalerOf(context),
-                )..layout();
-
-                final minCell = math.max(11.0, labelPainter.height + 2 - gap);
-                labelPainter.dispose();
-
-                final cell = ((constraints.maxWidth - labelWidth) / columns - gap)
-                    .clamp(minCell, math.max(20.0, minCell))
-                    .toDouble();
-
-                final stride = cell + gap;
+                final (:labelWidth, :cell, :stride) = ReadingActivityHeatmap.gridSize(
+                  context,
+                  constraints.maxWidth,
+                  columns,
+                );
+                const gap = ReadingActivityHeatmap.gap;
 
                 if (_lastStride != stride) {
                   _lastStride = stride;

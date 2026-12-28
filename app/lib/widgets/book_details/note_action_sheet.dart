@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:papyrus/models/note.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/themes/app_motion.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 
 /// Result of note action sheet selection.
 enum NoteAction { edit, delete }
@@ -61,37 +62,10 @@ class NoteActionSheet extends StatelessWidget {
 }
 
 /// Confirmation dialog for deleting a note.
-class DeleteNoteDialog extends StatelessWidget {
-  final Note note;
-
-  const DeleteNoteDialog({super.key, required this.note});
-
-  /// Shows the delete confirmation dialog.
-  static Future<bool> show(BuildContext context, {required Note note}) async {
-    final result = await showDialog<bool>(
-      animationStyle: AppMotion.animationStyle(context),
-      context: context,
-      builder: (context) => DeleteNoteDialog(note: note),
-    );
-
-    return result ?? false;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return AlertDialog(
-      title: const Text('Delete note'),
-      content: Text('Are you sure you want to delete "${note.title}"? This action cannot be undone.'),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          style: FilledButton.styleFrom(backgroundColor: colorScheme.error),
-          child: const Text('Delete'),
-        ),
-      ],
-    );
-  }
+class DeleteNoteDialog {
+  static Future<bool> show(BuildContext context, {required Note note}) => showDestructiveConfirmation(
+    context: context,
+    title: 'Delete note',
+    message: 'Are you sure you want to delete "${note.title}"? This action cannot be undone.',
+  );
 }

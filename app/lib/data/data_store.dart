@@ -755,6 +755,7 @@ class DataStore extends ChangeNotifier {
     List<GoalPeriodRecord> periods = const [],
     DateTime? statisticsResetAt,
     String? deleteGoalId,
+    String? deleteArchivedPeriodId,
     Book? book,
     Book? previousBook,
     TrackingRepository? repository,
@@ -769,6 +770,7 @@ class DataStore extends ChangeNotifier {
         periods: periods,
         statisticsResetAt: statisticsResetAt,
         deleteGoalId: deleteGoalId,
+        deleteArchivedPeriodId: deleteArchivedPeriodId,
         book: book,
         previousBook: previousBook,
       );
@@ -815,6 +817,10 @@ class DataStore extends ChangeNotifier {
 
     for (final period in periods) {
       _goalPeriods[period.id] = period;
+    }
+
+    if (deleteArchivedPeriodId != null) {
+      _goalPeriods.remove(deleteArchivedPeriodId);
     }
 
     if (deleteGoalId != null) {

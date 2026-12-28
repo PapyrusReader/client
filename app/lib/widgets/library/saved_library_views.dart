@@ -5,6 +5,7 @@ import 'package:papyrus/widgets/library/collection_filter_row.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 
 CollectionFilterChip buildSavedViewsChip(
   BuildContext context,
@@ -76,21 +77,8 @@ Future<String?> _promptLibraryViewName(
   );
 }
 
-Future<bool?> _confirmViewDeletion(BuildContext context, String name) => showDialog<bool>(
-  context: context,
-  animationStyle: AppMotion.animationStyle(context),
-  builder: (context) => AlertDialog(
-    title: Text('Delete “$name”?'),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-      FilledButton(
-        style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-        onPressed: () => Navigator.pop(context, true),
-        child: const Text('Delete'),
-      ),
-    ],
-  ),
-);
+Future<bool> _confirmViewDeletion(BuildContext context, String name) =>
+    showDestructiveConfirmation(context: context, title: 'Delete “$name”?');
 
 Future<bool> _writeLibraryView(BuildContext context, Future<void> Function() write) async {
   try {
@@ -179,7 +167,7 @@ Future<bool?> showSavedLibraryViews(BuildContext context, SavedViewsProvider<Col
                         case _ViewAction.delete:
                           final confirmed = await _confirmViewDeletion(context, name);
 
-                          if (confirmed != true || !context.mounted || library.viewScope != scope) {
+                          if (!confirmed || !context.mounted || library.viewScope != scope) {
                             return;
                           }
 

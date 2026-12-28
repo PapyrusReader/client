@@ -156,7 +156,9 @@ const _timerColumns = [
 ];
 const papyrusAccountSchema = Schema([
   Table('reading_timers', _timerColumns),
-  Table('reading_goals', _trackingColumns),
+  Table('reading_goals', _trackingColumns, trackPreviousValues: TrackPreviousValuesOptions(columnFilter: ['payload'])),
+  // Requeue a deferred delete after the original local row has already gone.
+  Table.insertOnly('goal_deletions', [Column.text('target_table')]),
   Table('reading_activities', _trackingColumns),
   Table('removed_books', _removedBookColumns),
   Table.localOnly('local_removed_books', [..._removedBookColumns, Column.text('last_read_at')]),

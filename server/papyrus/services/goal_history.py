@@ -1,23 +1,47 @@
 """Retain period rules when a goal definition is deleted."""
 
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from papyrus.core.exceptions import ValidationError
 from papyrus.models import SyncGoalPeriod, SyncReadingGoal
 from papyrus.schemas.tracking import GoalDefinition, GoalRule, PeriodRecord
 from papyrus.services.goal_progress import calendar_period, rule_at
+from papyrus.services.library_rows import tombstoned
 
 
-async def preserve_goal_history(session: AsyncSession, user_id: UUID, row: SyncReadingGoal) -> None:
-    goal = GoalDefinition.model_validate(row.payload)
+async def validate_archived_period_deletion(session: AsyncSession, user_id: UUID, row: SyncGoalPeriod) -> None:
+    period = PeriodRecord.model_validate(row.payload)
+
+    if not period.definition.is_archived or not await tombstoned(session, user_id, "reading_goals", period.goal_id):
+        raise ValidationError("Only archived entries of deleted goals can be removed")
+
+
+def _periods_to_preserve(goal: GoalDefinition) -> Iterator[tuple[datetime, datetime, bool]]:
     now = datetime.now(UTC)
     boundary = min(now, goal.rules[-1].at) if goal.is_archived and goal.rules else now
     start, end = goal.start_date, goal.end_date
 
     while start < boundary:
-        stop = min(end, boundary)
+        # Keep earlier periods, without recreating the archived entry being removed.
+        if goal.is_archived and end > boundary:
+            break
+
+        yield start, min(end, boundary), end > boundary
+
+        if not goal.is_recurring or end >= boundary:
+            break
+
+        start, end = calendar_period(goal, end)
+
+
+async def preserve_goal_history(session: AsyncSession, user_id: UUID, row: SyncReadingGoal) -> None:
+    goal = GoalDefinition.model_validate(row.payload)
+
+    for start, stop, archived in _periods_to_preserve(goal):
         at = stop - timedelta(microseconds=1)
         rule = rule_at(goal, at)
 
@@ -34,7 +58,6 @@ async def preserve_goal_history(session: AsyncSession, user_id: UUID, row: SyncR
 
         if existing is None:
             revisions = [revision for revision in goal.rules if revision.at < stop]
-            archived = end > boundary
 
             if archived:
                 revisions.append(
@@ -75,8 +98,3 @@ async def preserve_goal_history(session: AsyncSession, user_id: UUID, row: SyncR
             )
 
             await session.flush()
-
-        if not goal.is_recurring or end >= boundary:
-            break
-
-        start, end = calendar_period(goal, end)

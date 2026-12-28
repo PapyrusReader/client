@@ -3,6 +3,7 @@ import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/models/reading_goal.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/app_date_picker.dart';
+import 'package:papyrus/widgets/statistics/statistics_date_range_button.dart';
 
 GoalRange? goalDateRange(DateTimeRange? dates, String timezone) => dates == null
     ? null
@@ -34,40 +35,26 @@ class GoalTypeFilter extends StatelessWidget {
 }
 
 class GoalDateFilter extends StatelessWidget {
-  const GoalDateFilter({super.key, required this.dates, required this.onChanged, this.emptyLabel = 'Filter dates'});
+  const GoalDateFilter({super.key, required this.dates, required this.onChanged});
 
   final DateTimeRange? dates;
   final ValueChanged<DateTimeRange?> onChanged;
-  final String emptyLabel;
 
   @override
-  Widget build(BuildContext context) {
-    final range = dates;
-    final label = range == null ? emptyLabel : formatDateRangeLabel(range.start, range.end);
+  Widget build(BuildContext context) => StatisticsDateRangeButton(
+    dates: dates,
+    onClear: () => onChanged(null),
+    onPressed: () async {
+      final picked = await showAppDateRangePicker(
+        context: context,
+        firstDate: DateTime(1900),
+        lastDate: DateTime.now(),
+        initialDateRange: dates,
+      );
 
-    return Wrap(
-      spacing: Spacing.sm,
-      runSpacing: Spacing.sm,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        OutlinedButton.icon(
-          onPressed: () async {
-            final picked = await showAppDateRangePicker(
-              context: context,
-              firstDate: DateTime(1900),
-              lastDate: DateTime.now(),
-              initialDateRange: range,
-            );
-
-            if (picked != null && context.mounted) {
-              onChanged(picked);
-            }
-          },
-          icon: const Icon(Icons.date_range_outlined),
-          label: Text(label),
-        ),
-        if (range != null) TextButton(onPressed: () => onChanged(null), child: const Text('Clear dates')),
-      ],
-    );
-  }
+      if (picked != null && context.mounted) {
+        onChanged(picked);
+      }
+    },
+  );
 }

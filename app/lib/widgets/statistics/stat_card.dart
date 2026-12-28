@@ -197,9 +197,45 @@ class StatSectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
 
+    return StatSectionFrame(
+      title: Text(title, style: theme.textTheme.titleMedium),
+      subtitle: subtitle == null
+          ? null
+          : Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      titleTrailing: titleTrailing,
+      action: action,
+      headerBottomPadding: headerBottomPadding,
+      isDesktop: isDesktop,
+      child: child,
+    );
+  }
+}
+
+class StatSectionFrame extends StatelessWidget {
+  const StatSectionFrame({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.titleTrailing,
+    this.action,
+    this.headerBottomPadding = Spacing.md,
+    this.isDesktop = false,
+    required this.child,
+  });
+
+  final Widget title;
+  final Widget? subtitle;
+  final Widget? titleTrailing;
+  final Widget? action;
+  final double headerBottomPadding;
+  final bool isDesktop;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     final shape = Theme.of(context).cardTheme.shape;
     final inset = isDesktop ? Spacing.lg : Spacing.md;
 
@@ -214,14 +250,14 @@ class StatSectionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _header(textTheme, colorScheme),
+          _header(),
           child,
         ],
       ),
     );
   }
 
-  Widget _header(TextTheme textTheme, ColorScheme colorScheme) {
+  Widget _header() {
     final padding = EdgeInsets.only(top: Spacing.md, bottom: headerBottomPadding);
     final heading = Padding(
       padding: padding,
@@ -229,10 +265,10 @@ class StatSectionCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: textTheme.titleMedium),
+          title,
           if (subtitle != null) ...[
             const SizedBox(height: Spacing.xs),
-            Text(subtitle!, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
+            subtitle!,
           ],
         ],
       ),

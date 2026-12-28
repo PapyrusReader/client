@@ -24,9 +24,9 @@ import 'package:papyrus/widgets/opds/opds_download_actions.dart';
 import 'package:papyrus/widgets/opds/opds_download_panel.dart';
 import 'package:papyrus/widgets/opds/opds_feed_view.dart';
 import 'package:papyrus/widgets/opds/opds_filter_row.dart';
-import 'package:papyrus/widgets/opds/opds_sheet.dart';
 import 'package:papyrus/widgets/shared/app_drawer.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:provider/provider.dart';
 
@@ -225,19 +225,15 @@ class _CatalogsPageState extends State<CatalogsPage> {
     final scope = catalogs.scope;
     ScaffoldMessenger.of(context).clearSnackBars();
 
-    final confirmed = await showOpdsSheet<bool>(
-      context,
+    final confirmed = await showDestructiveConfirmation(
+      context: context,
       title: 'Delete catalog',
-      cancelLabel: 'Cancel',
-      saveLabel: 'Delete',
-      onSave: () => Navigator.of(context, rootNavigator: true).pop(true),
-      child: Text(
-        'This will delete “${catalog.name}” and its saved credentials. '
-        'Downloaded books will remain in your library.',
-      ),
+      message:
+          'This will delete “${catalog.name}” and its saved credentials. '
+          'Downloaded books will remain in your library.',
     );
 
-    if (confirmed != true || !mounted || catalogs.scope != scope) {
+    if (!confirmed || !mounted || catalogs.scope != scope) {
       return;
     }
 

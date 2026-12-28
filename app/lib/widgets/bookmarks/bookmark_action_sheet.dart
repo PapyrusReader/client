@@ -6,6 +6,7 @@ import 'package:papyrus/models/bookmark.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/persistent_save.dart';
 import 'package:papyrus/themes/app_motion.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 
 /// Result of bookmark action sheet selection.
 enum BookmarkAction { editNote, changeColor, delete }
@@ -273,51 +274,10 @@ class DeleteBookmarkDialog {
     required Bookmark bookmark,
     required String bookTitle,
     FutureOr<void> Function()? onDelete,
-  }) async {
-    final result = await showDialog<bool>(
-      animationStyle: AppMotion.animationStyle(context),
-      context: context,
-      builder: (context) => _DeleteBookmarkConfirmation(bookmark: bookmark, bookTitle: bookTitle, onDelete: onDelete),
-    );
-
-    return result ?? false;
-  }
-}
-
-class _DeleteBookmarkConfirmation extends StatefulWidget {
-  final Bookmark bookmark;
-  final String bookTitle;
-  final FutureOr<void> Function()? onDelete;
-
-  const _DeleteBookmarkConfirmation({required this.bookmark, required this.bookTitle, this.onDelete});
-
-  @override
-  State<_DeleteBookmarkConfirmation> createState() => _DeleteBookmarkConfirmationState();
-}
-
-class _DeleteBookmarkConfirmationState extends State<_DeleteBookmarkConfirmation>
-    with PersistentSave<_DeleteBookmarkConfirmation> {
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Delete bookmark'),
-      content: Text('Delete bookmark at ${widget.bookmark.displayLocation} in "${widget.bookTitle}"?'),
-      actions: [
-        TextButton(onPressed: isSaving ? null : () => Navigator.pop(context, false), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: isSaving
-              ? null
-              : () async {
-                  final saved = await persist(() => widget.onDelete?.call());
-
-                  if (saved && context.mounted) {
-                    Navigator.pop(context, true);
-                  }
-                },
-          style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-          child: const Text('Delete'),
-        ),
-      ],
-    );
-  }
+  }) => showDestructiveConfirmation(
+    context: context,
+    title: 'Delete bookmark',
+    message: 'Delete bookmark at ${bookmark.displayLocation} in "$bookTitle"?',
+    onConfirm: onDelete,
+  );
 }

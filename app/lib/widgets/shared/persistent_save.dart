@@ -7,7 +7,7 @@ import 'package:papyrus/themes/app_motion.dart';
 mixin PersistentSave<T extends StatefulWidget> on State<T> {
   bool isSaving = false;
 
-  Future<bool> persist(FutureOr<void> Function() save) async {
+  Future<bool> persist(FutureOr<void> Function() save, {String? failureMessage}) async {
     if (isSaving) {
       return false;
     }
@@ -21,7 +21,7 @@ mixin PersistentSave<T extends StatefulWidget> on State<T> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           snackBarAnimationStyle: AppMotion.animationStyle(context),
-          const SnackBar(content: Text('Could not save changes. Please try again.')),
+          SnackBar(content: Text(failureMessage ?? 'Could not save changes. Please try again.')),
         );
       }
 

@@ -79,26 +79,7 @@ void main() {
     return value;
   }
 
-  testWidgets('clear dates aligns with the selected date range', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.dark.copyWith(materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
-        home: Scaffold(
-          body: GoalControls(
-            child: GoalDateFilter(
-              dates: DateTimeRange(start: DateTime(2026, 11, 24), end: DateTime(2026, 11, 25)),
-              onChanged: (_) {},
-            ),
-          ),
-        ),
-      ),
-    );
-
-    final dates = tester.getCenter(find.text('Nov 24 – Nov 25'));
-    final clear = tester.getCenter(find.text('Clear dates'));
-    expect(clear.dx, greaterThan(dates.dx));
-    expect(clear.dy, closeTo(dates.dy, 1));
-  });
+  testWidgets('the X inside the date range clears it without opening the picker', _checkClearDates);
 
   testWidgets('desktop rows align goal cards without reader launch controls', (tester) async {
     await size(tester);
@@ -745,4 +726,34 @@ void main() {
     expect(find.text('Delete activity'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+}
+
+Future<void> _checkClearDates(WidgetTester tester) async {
+  DateTimeRange? range = DateTimeRange(start: DateTime(2026, 11, 24), end: DateTime(2026, 11, 25));
+
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: AppTheme.dark.copyWith(materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
+      home: Scaffold(
+        body: GoalControls(
+          child: StatefulBuilder(
+            builder: (context, update) => GoalDateFilter(
+              dates: range,
+              onChanged: (value) => update(() => range = value),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  final button = find.widgetWithText(OutlinedButton, 'Nov 24 – Nov 25');
+  final clear = find.byTooltip('Clear dates');
+  expect(tester.getRect(button).contains(tester.getCenter(clear)), isTrue);
+  expect(find.text('Clear dates'), findsNothing);
+  await tester.tap(clear);
+  await tester.pumpAndSettle();
+  expect(find.widgetWithText(OutlinedButton, 'Custom range'), findsOneWidget);
+  expect(clear, findsNothing);
+  expect(find.byType(Dialog), findsNothing);
 }

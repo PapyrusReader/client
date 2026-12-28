@@ -87,6 +87,8 @@ Future<void> pumpStatistics(
     ),
   );
 
+  // Static skeletons on e-ink have no animation for pumpAndSettle to wait for.
+  await tester.pump(const Duration(milliseconds: 200));
   await tester.pumpAndSettle();
 }
 

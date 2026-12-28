@@ -196,6 +196,48 @@ async def test_tracking_ownership_applies_to_payload_references(test_session_mak
             await apply_powersync_upload_batch(session, intruder_id, [mutation("reading_goals", goal)])
 
 
+async def test_only_the_owner_can_remove_an_archived_entry_after_goal_deletion(test_session_maker):
+    async with test_session_maker() as session:
+        owner, _, goal, activity = await setup(session, now=datetime.now(UTC) - timedelta(hours=26))
+        other, _, _, _ = await setup(session)
+        await apply_powersync_upload_batch(
+            session, owner, [mutation("reading_goals", goal), mutation("reading_activities", activity)]
+        )
+        delete_goal = PowerSyncCrudMutation(table="reading_goals", op="DELETE", id=str(goal.id))
+        await apply_powersync_upload_batch(session, owner, [delete_goal])
+        periods = (await session.execute(select(SyncGoalPeriod))).scalars().all()
+        archived = next(
+            PeriodRecord.model_validate(row.payload) for row in periods if row.payload["definition"]["is_archived"]
+        )
+        earlier = next(row.id for row in periods if not row.payload["definition"]["is_archived"])
+        remove = PowerSyncCrudMutation(table="goal_periods", op="DELETE", id=str(archived.id))
+
+        with pytest.raises(ForbiddenError):
+            await apply_powersync_upload_batch(session, other, [remove])
+
+        with pytest.raises(ValidationError, match="Only archived"):
+            await apply_powersync_upload_batch(session, owner, [remove.model_copy(update={"id": str(earlier)})])
+
+        assert await apply_powersync_upload_batch(session, owner, [remove]) == 1
+        assert await apply_powersync_upload_batch(session, owner, [remove, mutation("goal_periods", archived)]) == 0
+        assert await session.get(SyncGoalPeriod, archived.id) is None
+        assert await session.get(SyncGoalPeriod, earlier) is not None
+        assert await session.get(SyncReadingActivity, activity.id) is not None
+
+
+async def test_deleting_an_archived_goal_does_not_recreate_it(test_session_maker):
+    async with test_session_maker() as session:
+        created = (datetime.now(UTC) - timedelta(days=1)).replace(hour=12, minute=0)
+        owner, _, goal, _ = await setup(session, now=created)
+        goal.is_active = False
+        goal.is_archived = True
+        goal.rules.append(GoalRule(at=goal.created_at + timedelta(minutes=1), target=30, active=False, archived=True))
+        await apply_powersync_upload_batch(session, owner, [mutation("reading_goals", goal)])
+        await goals.delete_goal(session, owner, goal.id)
+        assert await session.get(SyncReadingGoal, goal.id) is None
+        assert (await session.execute(select(SyncGoalPeriod))).scalars().all() == []
+
+
 @pytest.mark.parametrize("operation", ["PUT", "PATCH"])
 async def test_period_snapshot_retries_are_allowed_but_rule_changes_are_rejected(test_session_maker, operation):
     async with test_session_maker() as session:

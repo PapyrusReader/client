@@ -41,6 +41,7 @@ import 'package:papyrus/widgets/annotations/annotation_action_sheet.dart' as ann
 import 'package:papyrus/widgets/bookmarks/bookmark_action_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:papyrus/themes/app_motion.dart';
+import 'package:papyrus/widgets/book/book_delete_confirmation.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 
 /// Book details page with responsive layouts for desktop and mobile.
@@ -847,27 +848,9 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
 
     final deleteScope = captureBookDeleteScope(context);
 
-    final confirmed = await showDialog<bool>(
-      animationStyle: AppMotion.animationStyle(context),
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete book?'),
-        content: Text('Delete "${book.title}" from your library? This cannot be undone.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
+    final confirmed = await confirmBookDeletion(context, book);
 
-    if (confirmed != true || !mounted) {
+    if (!confirmed || !mounted) {
       return;
     }
 
