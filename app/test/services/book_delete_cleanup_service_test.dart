@@ -12,7 +12,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('deleteBookWithMediaCleanup removes media after deleting the book', () async {
+  test('deleteBooksWithMediaCleanup removes media after deleting the book', () async {
     final prefs = await SharedPreferences.getInstance();
     final repository = InMemoryBookRepository();
     final dataStore = DataStore(bookRepository: repository);
@@ -33,12 +33,12 @@ void main() {
     await pumpEventQueue();
     await queue.enqueueBookFile(book: book, filename: 'book.epub', contentType: 'application/epub+zip');
 
-    await deleteBookWithMediaCleanup(
+    await deleteBooksWithMediaCleanup(
       dataStore: dataStore,
       mediaUploadQueue: queue,
-      bookId: book.id,
-      coverMediaId: book.coverMediaId,
-      deleteBookFile: (bookId) async {
+      bookIds: {book.id},
+      deleteBookFiles: (ids, _) async {
+        final bookId = ids.single;
         expect(dataStore.getBook(bookId), isNull);
         deletedLocalFiles.add(bookId);
       },
@@ -69,11 +69,11 @@ void main() {
 
     final cleanup = <String>[];
 
-    await deleteBookWithMediaCleanup(
+    await deleteBooksWithMediaCleanup(
       dataStore: store,
       mediaUploadQueue: queue,
-      bookId: book.id,
-      deleteBookFile: (id) async => cleanup.add(id),
+      bookIds: {book.id},
+      deleteBookFiles: (ids, _) async => cleanup.addAll(ids),
       deletePendingCover: (id) async => cleanup.add(id),
     );
 

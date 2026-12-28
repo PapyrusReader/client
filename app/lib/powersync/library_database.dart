@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
+import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
 import 'package:papyrus/data/repositories/reading_timer_repository.dart';
 import 'package:papyrus/data/repositories/tracking_repository.dart';
@@ -58,7 +61,12 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     });
 
     if (active) {
-      await onWrite();
+      try {
+        await onWrite();
+      } catch (error) {
+        // The transaction has committed. A failed status refresh must not cause a retry.
+        debugPrint('Could not refresh pending library writes: $error');
+      }
     }
   }
 
@@ -148,26 +156,38 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
 
   late final removedBooks = RemovedBooks(synced: profileId != null);
 
-  Future<void> delete(String table, String id, {String? thumbnail}) => write((tx) async {
-    if (table == 'books') {
-      await removedBooks.retain(tx, id, await _statisticsResetAt(tx), thumbnail);
+  Future<void> deleteBooks(Map<String, String?> thumbnails) => write((tx) async {
+    final ids = jsonEncode(thumbnails.keys.toList());
+    await removedBooks.retain(tx, ids, await _statisticsResetAt(tx), thumbnails);
 
-      for (final dependent in ['notes', 'annotations', 'bookmarks', 'book_shelves', 'book_tags']) {
-        await tx.execute('DELETE FROM $dependent WHERE book_id = ?', [id]);
-      }
-    } else if (table == 'shelves') {
-      await tx.execute('DELETE FROM book_shelves WHERE shelf_id = ?', [id]);
-
-      await tx.execute('UPDATE shelves SET parent_shelf_id = NULL, updated_at = ? WHERE parent_shelf_id = ?', [
-        DateTime.now().toUtc().toIso8601String(),
-        id,
-      ]);
-    } else if (table == 'tags') {
-      await tx.execute('DELETE FROM book_tags WHERE tag_id = ?', [id]);
+    for (final dependent in ['notes', 'annotations', 'bookmarks', 'book_shelves', 'book_tags']) {
+      await tx.execute('DELETE FROM $dependent WHERE book_id IN (SELECT value FROM json_each(?))', [ids]);
     }
 
-    await tx.execute('DELETE FROM $table WHERE id = ?', [id]);
+    await tx.execute('DELETE FROM books WHERE id IN (SELECT value FROM json_each(?))', [ids]);
+    checkActive();
   });
+
+  Future<void> delete(String table, String id, {String? thumbnail}) {
+    if (table == 'books') {
+      return deleteBooks({id: thumbnail});
+    }
+
+    return write((tx) async {
+      if (table == 'shelves') {
+        await tx.execute('DELETE FROM book_shelves WHERE shelf_id = ?', [id]);
+
+        await tx.execute('UPDATE shelves SET parent_shelf_id = NULL, updated_at = ? WHERE parent_shelf_id = ?', [
+          DateTime.now().toUtc().toIso8601String(),
+          id,
+        ]);
+      } else if (table == 'tags') {
+        await tx.execute('DELETE FROM book_tags WHERE tag_id = ?', [id]);
+      }
+
+      await tx.execute('DELETE FROM $table WHERE id = ?', [id]);
+    });
+  }
 
   @override
   Future<void> updateMemberships({
@@ -745,7 +765,7 @@ class SqlEntityRepository<T> implements EntityRepository<T> {
   Future<void> delete(String id) => library.delete(mapper.table, id);
 }
 
-class ScopedBooks implements EditableBookRepository, BookHistoryWriter {
+class ScopedBooks implements EditableBookRepository, BookHistoryWriter, BulkBookRepository {
   final LibraryDatabase library;
   ScopedBooks(this.library);
 
@@ -772,8 +792,11 @@ class ScopedBooks implements EditableBookRepository, BookHistoryWriter {
       library.upsert('books', PowerSyncBookMapper.toRow(book), previous: PowerSyncBookMapper.toRow(previous));
 
   @override
-  Future<void> delete(String id) => library.delete('books', id);
+  Future<void> delete(String id) => deleteBooks({id: null});
 
   @override
-  Future<void> deleteWithThumbnail(String id, String thumbnail) => library.delete('books', id, thumbnail: thumbnail);
+  Future<void> deleteWithThumbnail(String id, String thumbnail) => deleteBooks({id: thumbnail});
+
+  @override
+  Future<void> deleteBooks(Map<String, String?> thumbnails) => library.deleteBooks(thumbnails);
 }

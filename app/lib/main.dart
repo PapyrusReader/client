@@ -317,7 +317,7 @@ class _PapyrusState extends State<Papyrus> {
         database: _powerSyncService,
       ),
     );
-    _dataStore.beforeBookDelete = (book) => _watchedFolders.recordDeletion(book.id, book.fileHash);
+    _dataStore.withBookExclusions = _watchedFolders.withBookExclusions;
     _dataStore.addListener(_handleFolderLibraryReady);
 
     _bookStorageStatusController = BookStorageStatusController(

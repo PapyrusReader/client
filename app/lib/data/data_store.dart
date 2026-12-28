@@ -55,6 +55,7 @@ class DataStore extends ChangeNotifier {
   ActivityRepository? _history;
   ActivityRepository? get history => _history;
   Set<String> _readBookIds = const {};
+  Set<String> get booksWithHistory => {..._readBookIds, ..._localHistoryIds};
   bool hasHistory(String id) => _readBookIds.contains(id) || _localHistoryIds.contains(id);
 
   Iterable<String> get _localHistoryIds =>
@@ -96,6 +97,7 @@ class DataStore extends ChangeNotifier {
   final _bookTagRelations = BookRelations<BookTagRelation>(bookId: (row) => row.bookId, groupId: (row) => row.tagId);
 
   Future<void> Function(Book book)? beforeBookDelete;
+  Future<void> Function(Map<String, String> hashesByBook, Future<void> Function() commit)? withBookExclusions;
 
   bool _isLoaded = false;
   Object? _libraryLoadError;
@@ -405,8 +407,7 @@ class DataStore extends ChangeNotifier {
     _reportWrite(deleteBookAndWait(id));
   }
 
-  Future<void> deleteBookAndWait(String id, {String? thumbnail}) async {
-    final repository = requireBookRepository();
+  Future<String?> prepareBookDeletion(BookRepository repository, String id) async {
     final book = await repository.getById(id);
 
     if (!isBookRepositoryCurrent(repository)) {
@@ -417,7 +418,13 @@ class DataStore extends ChangeNotifier {
       await beforeBookDelete?.call(book);
     }
 
-    await deleteBookFromRepositoryAndWait(repository, id, thumbnail: thumbnail);
+    return book?.fileHash;
+  }
+
+  Future<void> deleteBookAndWait(String id, {String? thumbnail}) async {
+    final repository = requireBookRepository();
+    final hash = await prepareBookDeletion(repository, id);
+    await deletePreparedBooks(repository, {id: thumbnail}, {id: ?hash});
   }
 
   Future<void> deleteBookFromRepositoryAndWait(BookRepository repository, String id, {String? thumbnail}) async {
@@ -427,14 +434,55 @@ class DataStore extends ChangeNotifier {
       await repository.delete(id);
     }
 
+    _applyBookDeletion(repository, {id: thumbnail});
+  }
+
+  Future<void> deletePreparedBooks(
+    BookRepository repository,
+    Map<String, String?> thumbnails,
+    Map<String, String> hashesByBook, {
+    bool Function()? isCurrent,
+  }) async {
+    Future<void> commit() async {
+      if (!isBookRepositoryCurrent(repository) || (isCurrent != null && !isCurrent())) {
+        throw StateError('The selected library changed.');
+      }
+
+      if (repository is BulkBookRepository && thumbnails.length > 1) {
+        await repository.deleteBooks(thumbnails);
+        _applyBookDeletion(repository, thumbnails);
+      } else {
+        final entry = thumbnails.entries.single;
+        await deleteBookFromRepositoryAndWait(repository, entry.key, thumbnail: entry.value);
+      }
+    }
+
+    final exclude = withBookExclusions;
+
+    if (exclude == null || hashesByBook.isEmpty) {
+      return commit();
+    }
+
+    await exclude(hashesByBook, commit);
+  }
+
+  void _applyBookDeletion(BookRepository repository, Map<String, String?> thumbnails) {
     if (!isBookRepositoryCurrent(repository)) {
       return;
     }
 
-    final removed = _books.remove(id);
+    final removed = <Book>[];
 
-    if (removed != null) {
-      _retainRemovedBooks([thumbnail == null ? removed : removed.copyWith(coverUrl: thumbnail)]);
+    for (final entry in thumbnails.entries) {
+      final book = _books.remove(entry.key);
+
+      if (book != null) {
+        removed.add(entry.value == null ? book : book.copyWith(coverUrl: entry.value));
+      }
+    }
+
+    if (removed.isNotEmpty) {
+      _retainRemovedBooks(removed);
       notifyListeners();
     }
   }

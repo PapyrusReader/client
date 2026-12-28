@@ -248,8 +248,14 @@ void main() {
     await library.books.upsert(book);
     await library.commitTracking(activities: [activity]);
     const preview = 'data:image/jpeg;base64,abc';
-    await library.books.deleteWithThumbnail(book.id, preview);
-    final retained = (await library.snapshot()).removedBooks[book.id]!;
+    final unread = Book(id: 'unread', title: 'Unread', author: 'Author', addedAt: now);
+    await library.books.upsert(unread);
+    final deleting = LibraryDatabase(db, () async => throw StateError('Refresh failed'), profileId: 'owner');
+    await deleting.books.deleteBooks({book.id: preview, unread.id: null});
+    final snapshot = await library.snapshot();
+    expect(snapshot.books, isEmpty);
+    expect(snapshot.removedBooks.keys, [book.id]);
+    final retained = snapshot.removedBooks[book.id]!;
     expect(retained.allAuthors, 'Author');
     expect(retained.coverUrl, preview);
     expect(await db.getAll("SELECT * FROM ps_crud WHERE data LIKE '%removed_books%'"), isEmpty);
@@ -258,7 +264,9 @@ void main() {
       authRepository: auth,
       config: PapyrusApiConfig(serverBaseUri: Uri.parse('https://example.invalid')),
     ).uploadData(db);
-    final deletion = auth.batches.expand((batch) => batch).singleWhere((entry) => entry['op'] == 'DELETE');
+    final deletions = auth.batches.singleWhere((batch) => batch.any((entry) => entry['op'] == 'DELETE'));
+    expect(deletions.map((entry) => entry['id']), unorderedEquals([book.id, unread.id]));
+    final deletion = deletions.singleWhere((entry) => entry['id'] == book.id);
     expect(deletion['data'], {'last_read_at': activity.endTime.toIso8601String(), 'cover_image_url': preview});
     await db.execute('INSERT INTO removed_books (id, author) VALUES (?, ?)', [book.id, 'Synced']);
     expect((await library.snapshot()).removedBooks[book.id]!.allAuthors, 'Synced');

@@ -564,23 +564,28 @@ class WatchedFolders extends ChangeNotifier with WidgetsBindingObserver {
     }
   });
 
-  Future<void> recordDeletion(String bookId, String? hash) async {
-    final repository = _repository;
-
-    if (repository == null) {
-      return;
+  Future<void> withBookExclusions(Map<String, String> hashesByBook, Future<void> Function() commit) async {
+    if (_repository == null || hashesByBook.isEmpty) {
+      return commit();
     }
 
-    if (hash != null) {
-      await _edit((repository) async {
-        await repository.exclude(hash, bookId);
+    var committed = false;
 
-        for (final job in await repository.records('jobs')) {
-          if (job['bookId'] == bookId) {
-            await repository.delete('jobs', job['recordId'] as String);
-          }
-        }
-      });
+    try {
+      await _edit(
+        (repository) => repository.withBookExclusions(hashesByBook, () async {
+          _checkEditLease();
+          await commit();
+          committed = true;
+        }),
+      );
+    } catch (error) {
+      if (!committed) {
+        rethrow;
+      }
+
+      // A failure in the separate folder database cannot undo a library commit.
+      debugPrint('Could not finish watched folder exclusions: $error');
     }
   }
 

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/providers/book_storage_status_controller.dart';
+import 'package:papyrus/providers/library_provider.dart';
 import 'package:provider/provider.dart';
 
 /// Keep file checks and their notifications inside the lazily built item.
@@ -15,6 +16,14 @@ class BookDeviceStatusBuilder extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final book = this.book;
+
+    if (book != null && context.watch<LibraryProvider>().isDeletingBook(book.id)) {
+      return ExcludeFocus(
+        child: IgnorePointer(
+          child: Opacity(opacity: 0.45, child: builder(null)),
+        ),
+      );
+    }
 
     if (book == null || book.isPhysical) {
       return builder(null);

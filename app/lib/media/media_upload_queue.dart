@@ -217,7 +217,9 @@ class MediaUploadQueue extends ChangeNotifier {
     }
   }
 
-  Future<void> removeTasksForBook(String bookId) async {
+  Future<void> removeTasksForBook(String bookId) => removeTasksForBooks({bookId});
+
+  Future<void> removeTasksForBooks(Set<String> bookIds) async {
     final scope = _activeScope;
 
     if (scope == null) {
@@ -225,11 +227,15 @@ class MediaUploadQueue extends ChangeNotifier {
     }
 
     await _withMutation(() async {
-      for (final task in _tasks.where((task) => task.bookId == bookId)) {
+      if (scope != _activeScope || !_tasks.any((task) => bookIds.contains(task.bookId))) {
+        return;
+      }
+
+      for (final task in _tasks.where((task) => bookIds.contains(task.bookId))) {
         _advanceTaskVersion(task.id);
       }
 
-      _tasks = _tasks.where((task) => task.bookId != bookId).toList(growable: false);
+      _tasks = _tasks.where((task) => !bookIds.contains(task.bookId)).toList(growable: false);
       await _save(scope);
       notifyListeners();
     });
@@ -290,31 +296,35 @@ class MediaUploadQueue extends ChangeNotifier {
     required PendingCoverReader readPendingCover,
     required MediaUploader uploadMedia,
   }) async {
-    final processedVersions = <String>{};
+    final processedVersions = <(String, int)>{};
 
     while (_activeScope == scope) {
       await _waitForMutations();
 
       final tasks = _tasks
-          .where((task) {
-            if (task.status == MediaUploadTaskStatus.failed) {
-              return false;
-            }
-
-            return !processedVersions.contains(_taskVersionKey(task.id));
-          })
+          .where((task) => task.status != MediaUploadTaskStatus.failed)
+          .map((task) => (task, _taskVersions[task.id] ?? 0))
+          .where((entry) => !processedVersions.contains((entry.$1.id, entry.$2)))
           .toList(growable: false);
 
       if (tasks.isEmpty) {
         return;
       }
 
-      for (final task in tasks) {
-        final version = _taskVersions[task.id] ?? 0;
-        processedVersions.add('${task.id}:$version');
+      for (final (task, version) in tasks) {
+        bool isCurrent() => _activeScope == scope && (_taskVersions[task.id] ?? 0) == version;
+        processedVersions.add((task.id, version));
+
+        if (!isCurrent()) {
+          continue;
+        }
 
         try {
           final bytes = await _bytesForTask(task, scope, readBookFile, readPendingCover);
+
+          if (!isCurrent()) {
+            continue;
+          }
 
           if (bytes == null) {
             await _replaceTaskIfCurrent(
@@ -433,8 +443,6 @@ class MediaUploadQueue extends ChangeNotifier {
 
     return _tasks.indexWhere((candidate) => identical(candidate, task));
   }
-
-  String _taskVersionKey(String taskId) => '$taskId:${_taskVersions[taskId] ?? 0}';
 
   void _advanceTaskVersion(String taskId) {
     _taskVersions[taskId] = (_taskVersions[taskId] ?? 0) + 1;

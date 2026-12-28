@@ -22,38 +22,42 @@ class RemovedBooks {
     return date.isAfter(cutoff) ? date : null;
   }
 
-  Future<void> retain(SqliteWriteContext tx, String id, DateTime? cutoff, String? thumbnail) async {
+  Future<void> retain(SqliteWriteContext tx, String ids, DateTime? cutoff, Map<String, String?> thumbnails) async {
     final sessions = await tx.getAll(
       r"""
-      SELECT json_extract(payload, '$.end_time') AS ended FROM (
+      WITH selected AS (SELECT value FROM json_each(?))
+      SELECT json_extract(payload, '$.book_id') AS id, json_extract(payload, '$.end_time') AS ended FROM (
         SELECT payload FROM reading_activities
         UNION ALL
         SELECT payload FROM tracking_staging WHERE table_name = 'reading_activities' AND deleted = 0
-      ) WHERE json_extract(payload, '$.book_id') = ? AND coalesce(json_extract(payload, '$.kind'), 'reading') != 'reversal'
-      UNION ALL SELECT completed_at FROM books WHERE id = ? AND completed_at IS NOT NULL
+      ) WHERE json_extract(payload, '$.book_id') IN selected AND coalesce(json_extract(payload, '$.kind'), 'reading') != 'reversal'
+      UNION ALL SELECT id, completed_at FROM books WHERE id IN selected AND completed_at IS NOT NULL
       """,
-      [id, id],
+      [ids],
     );
 
-    DateTime? latest;
+    final latestByBook = <String, DateTime>{};
 
     for (final session in sessions) {
       final end = _afterReset(session['ended'], cutoff);
+
       if (end == null) {
         continue;
       }
 
+      final id = session['id'] as String;
+      final latest = latestByBook[id];
+
       if (latest == null || end.isAfter(latest)) {
-        latest = end;
+        latestByBook[id] = end;
       }
     }
 
-    if (latest == null) {
-      return;
-    }
+    for (final entry in latestByBook.entries) {
+      final id = entry.key;
 
-    await tx.execute(
-      """
+      await tx.execute(
+        """
       INSERT OR REPLACE INTO $_local
         (id, title, author, co_authors, completed_at, file_format, is_physical, custom_metadata, cover_image_url, cover_media_id, last_read_at)
       SELECT id, title, author, co_authors, completed_at, file_format, is_physical,
@@ -61,8 +65,9 @@ class RemovedBooks {
         COALESCE(?, cover_image_url), cover_media_id, ?
       FROM books WHERE id = ?
       """,
-      [thumbnail, latest.toUtc().toIso8601String(), id],
-    );
+        [thumbnails[id], entry.value.toUtc().toIso8601String(), id],
+      );
+    }
   }
 
   Future<Map<String, Book>> load(SqliteReadContext tx, Set<String> visible, DateTime? cutoff) async {

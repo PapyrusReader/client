@@ -128,6 +128,22 @@ class FolderRepository {
     await database.execute('INSERT OR REPLACE INTO exclusions (id, book_id) VALUES (?, ?)', [hash, bookId]);
   }
 
+  Future<void> withBookExclusions(Map<String, String> hashesByBook, Future<void> Function() commit) =>
+      database.writeTransaction((tx) async {
+        final selection = jsonEncode(hashesByBook);
+
+        await tx.execute('INSERT OR REPLACE INTO exclusions (id, book_id) SELECT value, key FROM json_each(?)', [
+          selection,
+        ]);
+
+        await tx.execute(r"DELETE FROM jobs WHERE json_extract(json, '$.bookId') IN (SELECT key FROM json_each(?))", [
+          selection,
+        ]);
+
+        // Roll back the exclusions and pending jobs if the library rejects the deletion.
+        await commit();
+      });
+
   Future<bool> isExcluded(String hash) async =>
       await database.getOptional('SELECT id FROM exclusions WHERE id = ?', [hash]) != null;
 

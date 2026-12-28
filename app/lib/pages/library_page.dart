@@ -429,7 +429,7 @@ class _LibraryPageState extends State<LibraryPage> {
       return _buildShelfSelectionAction(provider);
     }
 
-    if (!provider.isSelectionMode) {
+    if (!provider.isSelectionMode && provider.deletion == null) {
       return null;
     }
 

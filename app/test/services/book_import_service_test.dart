@@ -239,6 +239,18 @@ void main() {
     });
 
     group('deleteBookFile', () {
+      test('batch deletion removes only selected files and their temporary copies', () async {
+        final directory = await Directory(p.join(tempDir.path, 'books')).create();
+
+        for (final name in ['a.epub', 'a.epub.tmp', 'b.pdf', 'ab.pdf', 'other.txt']) {
+          await File(p.join(directory.path, name)).create();
+        }
+
+        await service.deleteBookFiles({'other'}, isCurrent: () => false);
+        await service.deleteBookFiles({'a', 'b'});
+        expect(directory.listSync().map((file) => p.basename(file.path)), unorderedEquals(['ab.pdf', 'other.txt']));
+      });
+
       test('removes stored file', () async {
         final bytes = loadTestFile('book1.epub');
 

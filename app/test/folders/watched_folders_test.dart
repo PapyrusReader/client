@@ -589,11 +589,31 @@ void main() {
     expect(target.books, hasLength(1));
   });
 
+  test('bulk deletion excludes each selected hash and clears only those import jobs', () async {
+    for (final id in ['first', 'second', 'other']) {
+      await repository.save('jobs', id, {'bookId': id});
+    }
+
+    const hashes = {'first': 'hash1', 'second': 'hash2'};
+    await expectLater(
+      folders.withBookExclusions(hashes, () async => throw StateError('Deletion rejected')),
+      throwsStateError,
+    );
+    expect(await repository.isExcluded('hash1'), isFalse);
+    expect(await repository.isExcluded('hash2'), isFalse);
+    expect(await repository.records('jobs'), hasLength(3));
+
+    await folders.withBookExclusions(hashes, () async {});
+    expect(await repository.isExcluded('hash1'), isTrue);
+    expect(await repository.isExcluded('hash2'), isTrue);
+    expect((await repository.records('jobs')).single['bookId'], 'other');
+  });
+
   test('user deletion suppresses renamed copies until explicit reimport', () async {
     access.put('book.epub', [1]);
     final folder = await connect();
     final book = target.books.single;
-    await folders.recordDeletion(book.id, book.fileHash);
+    await folders.withBookExclusions({book.id: ?book.fileHash}, () async {});
     target.saved.clear();
     access.put('renamed.epub', [1]);
     await folders.scanNow(folder.id);
@@ -615,7 +635,7 @@ void main() {
     final second = folders.folders.singleWhere((folder) => folder.id != first.id);
     await folders.update(second, enabled: false);
     await folders.waitUntilIdle();
-    await folders.recordDeletion(original.id, original.fileHash);
+    await folders.withBookExclusions({original.id: ?original.fileHash}, () async {});
     await folders.waitUntilIdle();
     target.saved.clear();
     await folders.scanNow(first.id);
