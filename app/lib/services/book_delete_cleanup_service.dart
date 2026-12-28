@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:papyrus/data/data_store.dart';
@@ -75,36 +74,28 @@ Future<Set<String>> deleteBooksWithMediaCleanup({
   // Keep the files, covers and uploads intact until the library write succeeds.
   await _bestEffort(() => mediaUploadQueue.removeTasksForBooks(deleted));
 
-  Future<void> cleanup() async {
-    if (isCurrent()) {
-      await _bestEffort(() => deleteBookFiles(deleted, isCurrent));
-    }
-
-    for (final id in deleted) {
-      if (!isCurrent()) {
-        return;
-      }
-
-      if (deletePendingCover != null) {
-        await _bestEffort(() => deletePendingCover(id));
-      }
-
-      if (deleteGuestCover != null && isCurrent()) {
-        await _bestEffort(() => deleteGuestCover(id));
-      }
-
-      final coverId = covers[id];
-
-      if (coverId != null && deleteCoverFile != null && isCurrent()) {
-        await _bestEffort(() => deleteCoverFile(coverId));
-      }
-    }
+  if (isCurrent()) {
+    await _bestEffort(() => deleteBookFiles(deleted, isCurrent));
   }
 
-  if (bookIds.length == 1) {
-    await cleanup();
-  } else {
-    unawaited(cleanup());
+  for (final id in deleted) {
+    if (!isCurrent()) {
+      break;
+    }
+
+    if (deletePendingCover != null) {
+      await _bestEffort(() => deletePendingCover(id));
+    }
+
+    if (deleteGuestCover != null && isCurrent()) {
+      await _bestEffort(() => deleteGuestCover(id));
+    }
+
+    final coverId = covers[id];
+
+    if (coverId != null && deleteCoverFile != null && isCurrent()) {
+      await _bestEffort(() => deleteCoverFile(coverId));
+    }
   }
 
   return deleted;

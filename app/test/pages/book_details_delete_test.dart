@@ -105,7 +105,7 @@ void main() {
     expect(find.text('Library books'), findsOneWidget);
   });
 
-  testWidgets('bulk deletion keeps the library stable until the write and releases the UI before file cleanup', (
+  testWidgets('bulk deletion removes books together and keeps progress visible through file cleanup', (
     tester,
   ) async {
     final store = DataStore();
@@ -176,12 +176,16 @@ void main() {
     expect(find.text('Alpha'), findsNothing);
     expect(find.text('Bravo'), findsNothing);
     expect(find.text('Charlie'), findsWidgets);
-    expect(library.deletion, isNull);
-    expect(library.isSelectionMode, isFalse);
+    expect(find.text('Deleting 2 of 2 books…'), findsOneWidget);
+    expect(bottomBar(), selectionBar);
+    expect(library.deletion, isNotNull);
     expect(files.deletedBookIds, ['Alpha', 'Bravo']);
+    expect(files.deletedGuestCovers, isEmpty);
     files.cleanup.complete();
     await tester.pumpAndSettle();
     expect(files.deletedGuestCovers, ['Alpha', 'Bravo']);
+    expect(library.deletion, isNull);
+    expect(library.isSelectionMode, isFalse);
   }, variant: const TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.android}));
 
   testWidgets('bulk deletion keeps failed books, their uploads and their selection for retry', (tester) async {
