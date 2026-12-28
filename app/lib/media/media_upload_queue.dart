@@ -71,6 +71,8 @@ class MediaUploadTask {
   }
 }
 
+typedef _VersionedTask = ({MediaUploadTask task, int version});
+
 class MediaUploadQueue extends ChangeNotifier {
   MediaUploadQueue(this._prefs, {this.onWorkAvailable});
 
@@ -288,21 +290,26 @@ class MediaUploadQueue extends ChangeNotifier {
     return operation;
   }
 
+  _VersionedTask _snapshotTask(MediaUploadTask task) => (task: task, version: _taskVersions[task.id] ?? 0);
+
+  bool _isCurrentTask(MediaStorageScope scope, _VersionedTask entry) =>
+      _activeScope == scope && (_taskVersions[entry.task.id] ?? 0) == entry.version;
+
   Future<void> _processPending({
     required MediaStorageScope scope,
     required BookFileReader readBookFile,
     required PendingCoverReader readPendingCover,
     required MediaUploader uploadMedia,
   }) async {
-    final processedVersions = <(String, int)>{};
+    final processedVersions = <String, int>{};
 
     while (_activeScope == scope) {
       await _waitForMutations();
 
       final tasks = _tasks
           .where((task) => task.status != MediaUploadTaskStatus.failed)
-          .map((task) => (task: task, version: _taskVersions[task.id] ?? 0))
-          .where((entry) => !processedVersions.contains((entry.task.id, entry.version)))
+          .map(_snapshotTask)
+          .where((entry) => processedVersions[entry.task.id] != entry.version)
           .toList(growable: false);
 
       if (tasks.isEmpty) {
@@ -310,7 +317,7 @@ class MediaUploadQueue extends ChangeNotifier {
       }
 
       for (final entry in tasks) {
-        processedVersions.add((entry.task.id, entry.version));
+        processedVersions[entry.task.id] = entry.version;
         await _processTask(
           scope,
           entry,
@@ -323,21 +330,20 @@ class MediaUploadQueue extends ChangeNotifier {
 
   Future<void> _processTask(
     MediaStorageScope scope,
-    ({MediaUploadTask task, int version}) entry,
+    _VersionedTask entry,
     Future<Uint8List?> Function() readBytes,
     MediaUploader uploadMedia,
   ) async {
     final (:task, :version) = entry;
-    bool isCurrent() => _activeScope == scope && (_taskVersions[task.id] ?? 0) == version;
 
-    if (!isCurrent()) {
+    if (!_isCurrentTask(scope, entry)) {
       return;
     }
 
     try {
       final bytes = await readBytes();
 
-      if (!isCurrent()) {
+      if (!_isCurrentTask(scope, entry)) {
         return;
       }
 
