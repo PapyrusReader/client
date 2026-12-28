@@ -67,16 +67,16 @@ Future<Set<String>> deleteBooksWithMediaCleanup({
 
   final deleted = await _commit(dataStore, repository, thumbnails, hashesByBook, isCurrent);
 
-  if (!isCurrent() || deleted.isEmpty) {
-    return {};
+  // The committed result belongs to the original library even if the user has switched profiles.
+  if (mediaScope != null && deleted.isNotEmpty) {
+    await _bestEffort(() => mediaUploadQueue.removeTasksForBooks(deleted, scope: mediaScope));
   }
 
-  // Keep the files, covers and uploads intact until the library write succeeds.
-  await _bestEffort(() => mediaUploadQueue.removeTasksForBooks(deleted));
-
-  if (isCurrent()) {
-    await _bestEffort(() => deleteBookFiles(deleted, isCurrent));
+  if (deleted.isEmpty || !isCurrent()) {
+    return deleted;
   }
+
+  await _bestEffort(() => deleteBookFiles(deleted, isCurrent));
 
   for (final id in deleted) {
     if (!isCurrent()) {

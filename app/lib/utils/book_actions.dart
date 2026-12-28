@@ -146,7 +146,7 @@ Future<Set<String>> deleteLibraryBooks(
   );
 
   if (!isCurrent()) {
-    return {};
+    return deleted;
   }
 
   final failed = bookIds.length - deleted.length;

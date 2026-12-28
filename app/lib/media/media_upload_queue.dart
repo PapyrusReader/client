@@ -221,24 +221,34 @@ class MediaUploadQueue extends ChangeNotifier {
 
   Future<void> removeTasksForBook(String bookId) => removeTasksForBooks({bookId});
 
-  Future<void> removeTasksForBooks(Set<String> bookIds) async {
-    final scope = _activeScope;
+  Future<void> removeTasksForBooks(Set<String> bookIds, {MediaStorageScope? scope}) async {
+    final owner = scope ?? _activeScope;
 
-    if (scope == null) {
+    if (owner == null || bookIds.isEmpty) {
       return;
     }
 
     await _withMutation(() async {
-      if (scope != _activeScope || !_tasks.any((task) => bookIds.contains(task.bookId))) {
+      final active = owner == _activeScope;
+      final tasks = active ? _tasks : _loadTasks(owner);
+      final remaining = tasks.where((task) => !bookIds.contains(task.bookId)).toList(growable: false);
+
+      if (remaining.length == tasks.length) {
         return;
       }
 
-      for (final task in _tasks.where((task) => bookIds.contains(task.bookId))) {
+      if (!active) {
+        // A deletion can finish after the library switched. Only update its original queue.
+        await _saveTasks(owner, remaining);
+        return;
+      }
+
+      for (final task in tasks.where((task) => bookIds.contains(task.bookId))) {
         _advanceTaskVersion(task.id);
       }
 
-      _tasks = _tasks.where((task) => !bookIds.contains(task.bookId)).toList(growable: false);
-      await _save(scope);
+      _tasks = remaining;
+      await _save(owner);
       notifyListeners();
     });
   }

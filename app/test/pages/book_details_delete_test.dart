@@ -17,6 +17,7 @@ import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/services/book_download_service.dart';
 import 'package:papyrus/services/book_import_service_stub.dart'
     if (dart.library.js_interop) 'package:papyrus/services/book_import_service.dart';
+import 'package:papyrus/utils/book_actions.dart';
 import 'package:papyrus/utils/bulk_book_actions.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -262,6 +263,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(library.isSelectionMode, isFalse);
     expect(files.deletedBookIds, ['deleted', 'failed']);
+    expect(queue.pendingTasks, isEmpty);
+  });
+
+  testWidgets('a switch after commit preserves deleted IDs and only clears the original uploads', (tester) async {
+    final store = DataStore();
+    final queue = MediaUploadQueue(await SharedPreferences.getInstance());
+    final first = MediaStorageScope(profileKey: 'official', userId: 'first');
+    final second = MediaStorageScope(profileKey: 'official', userId: 'second');
+    final files = _RecordingBookImportService();
+    final book = Book(id: 'shared', title: 'Book', author: 'Author', fileHash: 'hash', addedAt: DateTime(2026));
+
+    await store.addBookAndWait(book);
+    await queue.activateScope(first);
+    await queue.enqueueBookFile(book: book, filename: 'first.epub', contentType: 'application/epub+zip');
+    store.withBookExclusions = (_, commit) async {
+      await commit();
+      await queue.activateScope(second);
+      await queue.enqueueBookFile(book: book, filename: 'second.epub', contentType: 'application/epub+zip');
+    };
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<DataStore>.value(value: store),
+          ChangeNotifierProvider<MediaUploadQueue>.value(value: queue),
+          Provider<BookImportService>.value(value: files),
+        ],
+        child: const MaterialApp(home: Scaffold()),
+      ),
+    );
+
+    final context = tester.element(find.byType(Scaffold));
+    final deleted = await deleteLibraryBooks(context, captureBookDeleteScope(context), {book.id});
+    expect(deleted, {book.id});
+    expect(queue.pendingTasks.single.filename, 'second.epub');
+    expect(files.deletedBookIds, isEmpty);
+
+    await queue.activateScope(first);
     expect(queue.pendingTasks, isEmpty);
   });
 
