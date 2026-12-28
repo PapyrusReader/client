@@ -19,7 +19,7 @@ class GoalsProvider extends ChangeNotifier {
   final bool loadProgress;
   List<ReadingActivity>? _progressEntries;
   int _revision = 0;
-  bool _loadingProgress = false;
+  DateTime? _progressResetAt;
   List<ReadingActivity> get progressEntries => _progressEntries ?? store.readingActivities;
 
   final DateTime Function() _now;
@@ -38,7 +38,11 @@ class GoalsProvider extends ChangeNotifier {
     return _progressError ?? _saveError;
   }
 
-  bool get isLoading => (_loadingProgress || _store?.isLoaded != true) && error == null;
+  bool get isLoading {
+    final awaitingProgress = loadProgress && _store?.history != null && _progressEntries == null;
+    return (_store?.isLoaded != true || awaitingProgress) && error == null;
+  }
+
   DateTime get now => _now().toUtc();
 
   void attach(DataStore dataStore) {
@@ -53,7 +57,7 @@ class GoalsProvider extends ChangeNotifier {
     _saveError = null;
     _progressError = null;
     _progressEntries = null;
-    _loadingProgress = loadProgress && dataStore.history != null;
+    _progressResetAt = dataStore.statisticsResetAt;
     dataStore.addListener(_changed);
 
     if (watchClock) {
@@ -70,48 +74,58 @@ class GoalsProvider extends ChangeNotifier {
   }
 
   void _changed() {
-    final history = store.history;
     final revision = ++_revision;
     _progressError = null;
-    _progressEntries = null;
-    _loadingProgress = false;
 
     if (!store.isLoaded) {
       _pendingSave = null;
       _saveError = null;
     }
 
-    if (loadProgress && history != null && store.isLoaded) {
-      final starts = [
-        for (final goal in store.storedGoals) goal.startDate,
-        for (final period in store.storedGoalPeriods) period.definition.startDate,
-      ];
-      if (starts.isNotEmpty) {
-        final start = starts.reduce((a, b) => a.isBefore(b) ? a : b);
-        _loadingProgress = true;
-        history
-            .entries(range: GoalRange(start, now.add(const Duration(microseconds: 1))))
-            .then(
-              (entries) {
-                if (_revision != revision || _store?.history != history) return;
-                _progressEntries = entries;
-                _loadingProgress = false;
-                notifyListeners();
-              },
-              onError: (Object error) {
-                if (_revision != revision || _store?.history != history) return;
-                _progressError = 'Unable to load goal progress.';
-                _loadingProgress = false;
-                notifyListeners();
-              },
-            );
-      }
+    if (!store.isLoaded || store.history == null || _progressResetAt != store.statisticsResetAt) {
+      _progressEntries = null;
+      _progressResetAt = store.statisticsResetAt;
     }
+
+    if (loadProgress && store.isLoaded && store.history != null) {
+      unawaited(_refreshProgress(revision));
+    }
+
     notifyListeners();
 
     if (loadProgress && _pendingSave == null && _store?.isLoaded == true) {
       unawaited(_sealPeriods());
     }
+  }
+
+  Future<void> _refreshProgress(int revision) async {
+    final history = store.history!;
+
+    final starts = [
+      for (final goal in store.storedGoals) goal.startDate,
+      for (final period in store.storedGoalPeriods) period.definition.startDate,
+    ];
+
+    if (starts.isEmpty) {
+      _progressEntries = const [];
+      return;
+    }
+
+    // A save and its database snapshot both refresh progress. Keep the last
+    // result available so goal changes can be projected immediately.
+    final start = starts.reduce((a, b) => a.isBefore(b) ? a : b);
+    final range = GoalRange(start, now.add(const Duration(microseconds: 1)));
+
+    try {
+      final entries = await history.entries(range: range);
+      if (_revision != revision || _store?.history != history) return;
+      _progressEntries = entries;
+    } catch (_) {
+      if (_revision != revision || _store?.history != history) return;
+      _progressError = 'Unable to load goal progress.';
+    }
+
+    notifyListeners();
   }
 
   List<GoalProgress> get current => store.goalDefinitions
@@ -451,11 +465,38 @@ class GoalsProvider extends ChangeNotifier {
   Future<void> restoreGoal(String id, {TrackingRepository? repository}) =>
       _revise(store.getReadingGoal(id)!, archived: false, active: true, repository: repository);
 
+  GoalPeriodRecord? archivedPeriod(GoalProgress? history) {
+    if (history == null || !history.goal.isArchived || store.getReadingGoal(history.goal.id) != null) {
+      return null;
+    }
+
+    return store.storedGoalPeriods.where((record) {
+      final definition = record.definition;
+      return record.goalId == history.goal.id &&
+          definition.isArchived &&
+          definition.startDate.isAtSameMomentAs(history.range.start) &&
+          definition.endDate.isAtSameMomentAs(history.range.end);
+    }).firstOrNull;
+  }
+
+  Future<void> deleteArchivedPeriod(GoalProgress history, {TrackingRepository? repository}) async {
+    final period = archivedPeriod(history);
+
+    if (period != null) {
+      await store.commitTracking(deleteArchivedPeriodId: period.id, repository: repository);
+    }
+  }
+
   Future<void> deleteGoal(String id, {TrackingRepository? repository}) async {
     await _sealPeriods();
     final goal = store.getReadingGoal(id);
 
     if (goal == null) {
+      return;
+    }
+
+    if (goal.isArchived) {
+      await store.commitTracking(deleteGoalId: id, repository: repository);
       return;
     }
 

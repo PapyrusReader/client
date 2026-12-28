@@ -21,6 +21,7 @@ import 'package:papyrus/widgets/shelves/shelves_filter_chips.dart';
 import 'package:provider/provider.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 
 /// Shelves page for managing book collections.
 ///
@@ -338,38 +339,13 @@ class _ShelvesPageState extends State<_ShelvesBody> {
 
   void _confirmDeleteShelf(BuildContext context, Shelf shelf) {
     final repository = context.read<DataStore>().libraryRepository?.shelves;
-    final colorScheme = Theme.of(context).colorScheme;
 
-    showDialog(
-      animationStyle: AppMotion.animationStyle(context),
+    showDestructiveConfirmation(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete shelf'),
-        content: Text('Delete "${shelf.name}"? Books will not be deleted.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              try {
-                await _provider.deleteShelf(shelf.id, repository: repository);
-
-                if (context.mounted) {
-                  Navigator.of(context).pop();
-                }
-              } catch (_) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    snackBarAnimationStyle: AppMotion.animationStyle(context),
-                    const SnackBar(content: Text('Could not delete shelf. Please try again.')),
-                  );
-                }
-              }
-            },
-            style: FilledButton.styleFrom(backgroundColor: colorScheme.error),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      title: 'Delete shelf',
+      message: 'Delete "${shelf.name}"? Books will not be deleted.',
+      onConfirm: () => _provider.deleteShelf(shelf.id, repository: repository),
+      failureMessage: 'Could not delete shelf. Please try again.',
     );
   }
 }

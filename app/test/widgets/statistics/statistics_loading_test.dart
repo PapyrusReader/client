@@ -8,6 +8,7 @@ import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/themes/app_theme.dart';
 import 'package:papyrus/widgets/goals/reading_activity_heatmap.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
+import 'package:papyrus/widgets/statistics/stat_card.dart';
 import 'package:papyrus/widgets/statistics/statistics_activity_tab.dart';
 import 'package:papyrus/widgets/statistics/statistics_loading.dart';
 import 'package:provider/provider.dart';
@@ -18,6 +19,8 @@ Finder skeleton() => find.bySemanticsLabel(RegExp(r'^Loading (statistics|activit
 final updating = find.byWidgetPredicate((w) => w is AppLinearProgressIndicator && w.value == null);
 
 void main() {
+  testWidgets('Overview placeholders follow the available width and text scale', _skeletonLayout);
+  testWidgets('skeleton appears immediately and stays for at least 200 ms', _skeletonMinimum);
   testWidgets('skeletons animate unless motion is disabled or the display is e-ink', _skeletonMotion);
   testWidgets('Overview waits for the library and keeps results visible while changing periods', _overviewLoading);
   testWidgets('preset reuse stops when the ledger or calendar day changes', _presetCache);
@@ -25,6 +28,63 @@ void main() {
   testWidgets('Activity limits the picker to the supplied day', _pickerDay);
   testWidgets('Activity mounts the last week when switching between 53 and 54 weeks', _calendarWeeks);
   testWidgets('Activity keeps the calendar visible while applying and clearing a date', _activityLoading);
+}
+
+Future<void> _skeletonLayout(WidgetTester tester) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(1200, 900);
+  addTearDown(tester.view.reset);
+
+  for (final (width, scale, stacked) in [(1120.0, 1.0, false), (390.0, 1.0, true), (1120.0, 2.0, true)]) {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(size: const Size(1200, 900), textScaler: TextScaler.linear(scale)),
+          child: Center(
+            child: SizedBox(width: width, child: const StatisticsLoading(loading: true, child: null)),
+          ),
+        ),
+      ),
+    );
+
+    final cards = find.byType(StatSectionFrame);
+    expect(cards, findsNWidgets(6));
+    final chart = tester.getRect(cards.first);
+    final habits = tester.getRect(cards.at(stacked ? 1 : 3));
+    expect(habits.top, stacked ? greaterThan(chart.bottom) : equals(chart.top));
+    expect(habits.left, stacked ? equals(chart.left) : greaterThan(chart.right));
+    expect(tester.takeException(), isNull);
+  }
+
+  await tester.pumpWidget(const SizedBox());
+}
+
+Future<void> _skeletonMinimum(WidgetTester tester) async {
+  Future<void> showPage({required bool loading}) => tester.pumpWidget(
+    MaterialApp(
+      home: StatisticsLoading(loading: loading, child: loading ? null : const Text('Ready')),
+    ),
+  );
+
+  await showPage(loading: false);
+  expect(find.text('Ready'), findsOneWidget);
+  await showPage(loading: true);
+  expect(skeleton(), findsOneWidget);
+  await tester.pump(const Duration(milliseconds: 50));
+  await showPage(loading: false);
+  await tester.pump(const Duration(milliseconds: 149));
+  expect(skeleton(), findsOneWidget);
+  expect(find.text('Ready'), findsNothing);
+  await tester.pump(const Duration(milliseconds: 1));
+  expect(skeleton(), findsNothing);
+  expect(find.text('Ready'), findsOneWidget);
+
+  await showPage(loading: true);
+  await tester.pump(const Duration(milliseconds: 350));
+  expect(skeleton(), findsOneWidget);
+  await showPage(loading: false);
+  expect(skeleton(), findsNothing);
+  expect(find.text('Ready'), findsOneWidget);
 }
 
 Future<void> _skeletonMotion(WidgetTester tester) async {

@@ -134,7 +134,7 @@ void main() {
     );
     final store = DataStore()..loadData(books: [book]);
     await store.commitTracking(activities: [entry]);
-    store.replaceBooksFromSync([]);
+    await store.deleteBookAndWait(book.id);
     await _openActivity(tester, store, entry, theme: AppTheme.light);
     expect(find.text(entry.bookTitle), findsWidgets);
     expect(find.text(book.author), findsOneWidget);

@@ -10,6 +10,7 @@ import 'package:papyrus/widgets/goals/goal_controls.dart';
 import 'package:papyrus/widgets/book_details/book_cover_image.dart';
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:papyrus/widgets/shared/app_date_picker.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 import 'package:papyrus/widgets/shared/searchable_book_field.dart';
 
 class LogReadingSheet extends StatefulWidget {
@@ -622,25 +623,13 @@ class _ActivityDetailsState extends State<_ActivityDetails> {
   );
 
   Future<void> _deleteActivity() async {
-    final confirmed = await showDialog<bool>(
-      // Keep the Activity tab's taller GoalControls out of the confirmation dialog.
-      context: Navigator.of(context, rootNavigator: true).context,
-      animationStyle: AppMotion.animationStyle(context),
-      builder: (context) => AlertDialog(
-        title: const Text('Delete activity?'),
-        content: const Text('This activity will no longer count toward your goals or statistics.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final confirmed = await showDestructiveConfirmation(
+      context: context,
+      title: 'Delete activity?',
+      message: 'This activity will no longer count toward your goals or statistics.',
     );
 
-    if (confirmed != true || !mounted) {
+    if (!confirmed || !mounted) {
       return;
     }
 

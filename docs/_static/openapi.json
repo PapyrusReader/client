@@ -3809,6 +3809,11 @@
           "file_storage": {
             "$ref": "#/components/schemas/FileStorageSettings"
           },
+          "supports_archived_goal_deletion": {
+            "default": true,
+            "title": "Supports Archived Goal Deletion",
+            "type": "boolean"
+          },
           "supports_statistics_reset": {
             "default": true,
             "title": "Supports Statistics Reset",

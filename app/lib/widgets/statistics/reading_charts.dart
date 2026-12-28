@@ -208,7 +208,7 @@ class ReadingActivityBarChart extends StatelessWidget {
 
   Widget _buildEmptyState(BuildContext context) {
     return SizedBox(
-      height: isDesktop ? 200 : 160,
+      height: ReadingBarChart.chartHeight(isDesktop),
       child: const EmptyState.compact(icon: Icons.bar_chart_outlined, title: 'No reading data for this period'),
     );
   }
@@ -225,6 +225,8 @@ String chartDuration(int seconds) {
 }
 
 class ReadingBarChart extends StatelessWidget {
+  static double chartHeight(bool isDesktop) => isDesktop ? 200 : 160;
+
   const ReadingBarChart({
     super.key,
     required this.bars,
@@ -280,12 +282,11 @@ class ReadingBarChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final chartHeight = isDesktop ? 200.0 : 160.0;
     final maxValue = bars.map((bar) => bar.value).reduce(math.max);
     final yAxis = _niceYAxis(maxValue, minutes: metric == ReadingActivityMetric.time);
 
     return SizedBox(
-      height: chartHeight,
+      height: chartHeight(isDesktop),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final availableWidth = constraints.maxWidth - MediaQuery.textScalerOf(context).scale(60);

@@ -293,6 +293,7 @@ class _PapyrusState extends State<Papyrus> {
           trackingCapability: () => fetchTrackingCapability(_syncSettingsProvider.activeApiConfig),
           connectorFactory: () => PapyrusPowerSyncConnector(
             supportsStatisticsReset: () => _powerSyncService.supportsStatisticsReset,
+            supportsArchivedGoalDeletion: () => _powerSyncService.supportsArchivedGoalDeletion,
             supportsTracking: () => _powerSyncService.supportsTracking,
             trackingSchemaVersion: () => _powerSyncService.trackingSchemaVersion,
             authRepository: _authRepository,

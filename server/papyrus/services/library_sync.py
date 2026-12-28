@@ -12,7 +12,7 @@ from papyrus.models import SyncShelf, SyncTombstone
 from papyrus.schemas.sync import PowerSyncCrudMutation
 from papyrus.services import media as media_service
 from papyrus.services.book_history import retire_book
-from papyrus.services.goal_history import preserve_goal_history
+from papyrus.services.goal_history import preserve_goal_history, validate_archived_period_deletion
 from papyrus.services.library_rows import MODELS, PRIMARY_KEYS, MutationTarget, owned_row, tombstoned
 from papyrus.services.library_validation import convert_value, uuid_value
 from papyrus.services.tracking_validation import TRACKING_SCHEMAS, validate_tracking_mutation
@@ -51,6 +51,16 @@ async def mark_book_children_deleted(session: AsyncSession, user_id: UUID, book_
             await session.delete(child)
 
 
+async def prepare_goal_deletion(session: AsyncSession, target: MutationTarget) -> None:
+    if target.row is None:
+        return
+
+    if target.table == "goal_periods":
+        await validate_archived_period_deletion(session, target.user_id, target.row)
+    else:
+        await preserve_goal_history(session, target.user_id, target.row)
+
+
 async def delete_entity(session: AsyncSession, target: MutationTarget, payload: dict[str, Any]) -> None:
     """Record deletion before cascading so delayed entity writes cannot revive it."""
     user_id = target.user_id
@@ -58,11 +68,11 @@ async def delete_entity(session: AsyncSession, target: MutationTarget, payload: 
     row_id = uuid_value(target.row_id, "id")
     row = target.row
 
-    if table in {"reading_activities", "goal_periods"}:
+    if table == "reading_activities":
         raise ValidationError("Retain history and append an activity correction instead")
 
-    if table == "reading_goals" and row is not None:
-        await preserve_goal_history(session, user_id, row)
+    if table in {"reading_goals", "goal_periods"}:
+        await prepare_goal_deletion(session, target)
 
     await mark_deleted(session, user_id, table, row_id)
 
@@ -312,6 +322,10 @@ async def apply_library_mutation(
         return 0
 
     if mutation.op.upper() == "DELETE":
+        # A missing period has no definition to verify as archived.
+        if target.table == "goal_periods" and target.row is None:
+            return 0
+
         await delete_entity(session, target, payload)
         return int(target.row is not None)
 

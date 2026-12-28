@@ -24,7 +24,7 @@ void main() {
     }
 
     projections.remove('powersync_demo_items');
-    final replicated = papyrusAccountSchema.tables.where((table) => !table.localOnly);
+    final replicated = papyrusAccountSchema.tables.where((table) => !table.localOnly && !table.insertOnly);
     expect(projections.keys, unorderedEquals(replicated.map((table) => table.name)));
 
     for (final table in replicated) {

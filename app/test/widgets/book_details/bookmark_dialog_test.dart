@@ -115,11 +115,7 @@ void main() {
         expect(calls, 1);
         expect(action, findsOneWidget);
 
-        if (kind == 'color') {
-          expect(tester.widget<GestureDetector>(action).onTap, isNull);
-        } else {
-          expect(tester.widget<FilledButton>(action).onPressed, isNull);
-        }
+        await _checkPendingWrite(tester, action, kind);
 
         if (fails) {
           write.completeError(StateError('Disk full'));
@@ -214,4 +210,20 @@ void main() {
     expect(saved!.chapterTitle, isNull);
     expect(saved!.note, isNull);
   });
+}
+
+Future<void> _checkPendingWrite(WidgetTester tester, Finder action, String kind) async {
+  if (kind == 'delete') {
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(action, findsOneWidget);
+  }
+
+  if (kind == 'color') {
+    expect(tester.widget<GestureDetector>(action).onTap, isNull);
+  } else {
+    expect(tester.widget<FilledButton>(action).onPressed, isNull);
+  }
 }

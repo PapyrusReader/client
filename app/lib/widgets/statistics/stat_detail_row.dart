@@ -3,11 +3,18 @@ import 'package:flutter/rendering.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 
 class StatDetailRow extends StatelessWidget {
-  const StatDetailRow({super.key, required this.label, required this.value, this.stackWhenNarrow = false});
+  const StatDetailRow({
+    super.key,
+    required this.label,
+    required this.value,
+    this.stackWhenNarrow = false,
+    this.showLeader = true,
+  });
 
   final Widget label;
   final Widget value;
   final bool stackWhenNarrow;
+  final bool showLeader;
 
   @override
   Widget build(BuildContext context) {
@@ -34,14 +41,17 @@ class StatDetailRow extends StatelessWidget {
             textBaseline: TextBaseline.alphabetic,
             children: [
               ConstrainedBox(constraints: textBounds, child: label),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: Spacing.sm),
-                  child: _BottomBaseline(
-                    child: CustomPaint(size: const Size.fromHeight(2), painter: _DottedLeader(color)),
+              if (showLeader)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Spacing.sm),
+                    child: _BottomBaseline(
+                      child: CustomPaint(size: const Size.fromHeight(2), painter: _DottedLeader(color)),
+                    ),
                   ),
-                ),
-              ),
+                )
+              else
+                const Spacer(),
               ConstrainedBox(constraints: textBounds, child: value),
             ],
           );

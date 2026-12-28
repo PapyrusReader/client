@@ -73,6 +73,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
   bool _waitingForFirstSync = false;
   bool get supportsTracking => _library?.trackingSupported == true;
   bool get supportsStatisticsReset => _library?.supportsStatisticsReset == true;
+  bool get supportsArchivedGoalDeletion => _library?.supportsArchivedGoalDeletion == true;
   int get trackingSchemaVersion => _library?.trackingSchemaVersion ?? 0;
   final _libraryController = StreamController<LibrarySnapshot>.broadcast();
 
@@ -372,6 +373,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     _database = database;
     _library = LibraryDatabase(database, _refreshPendingWrites, profileId: authenticatedUserId);
     _library!.supportsStatisticsReset = mode == LibraryDatabaseMode.guest;
+    _library!.supportsArchivedGoalDeletion = mode == LibraryDatabaseMode.guest;
     _library!.trackingSupported = mode == LibraryDatabaseMode.guest;
     await _library!.migrateTimer();
     _watchBooks(database);
@@ -413,18 +415,25 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
   Future<void> _refreshTracking(LibraryDatabase library) async {
     try {
-      final capability = await trackingCapability?.call() ?? (version: 0, statisticsReset: false);
+      final capability =
+          await trackingCapability?.call() ?? (version: 0, statisticsReset: false, archivedGoalDeletion: false);
 
       if (library.active &&
           (capability.version != library.trackingSchemaVersion ||
-              capability.statisticsReset != library.supportsStatisticsReset)) {
-        await library.enableTracking(schemaVersion: capability.version, statisticsReset: capability.statisticsReset);
+              capability.statisticsReset != library.supportsStatisticsReset ||
+              capability.archivedGoalDeletion != library.supportsArchivedGoalDeletion)) {
+        await library.enableTracking(
+          schemaVersion: capability.version,
+          statisticsReset: capability.statisticsReset,
+          archivedGoalDeletion: capability.archivedGoalDeletion,
+        );
       }
     } catch (_) {
       // Discovery failure keeps tracking local and does not prevent library sync.
       if (library.active) {
         library.trackingSchemaVersion = 0;
         library.supportsStatisticsReset = false;
+        library.supportsArchivedGoalDeletion = false;
       }
     }
   }

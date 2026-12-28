@@ -23,6 +23,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
   final Future<void> Function() onWrite;
   final String? profileId;
   bool supportsStatisticsReset = false;
+  bool supportsArchivedGoalDeletion = false;
   bool active = true;
   int trackingSchemaVersion = 0;
   bool get trackingSupported => trackingSchemaVersion == currentTrackingSchemaVersion;
@@ -313,7 +314,12 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     return latest;
   }
 
-  Future<void> enableTracking({int schemaVersion = currentTrackingSchemaVersion, bool statisticsReset = false}) async {
+  Future<void> enableTracking({
+    int schemaVersion = currentTrackingSchemaVersion,
+    bool statisticsReset = false,
+    bool archivedGoalDeletion = false,
+  }) async {
+    final previousDeletion = supportsArchivedGoalDeletion;
     final previousReset = supportsStatisticsReset;
     final previous = trackingSchemaVersion;
 
@@ -322,19 +328,20 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
         trackingSchemaVersion = schemaVersion;
 
         supportsStatisticsReset = statisticsReset;
+        supportsArchivedGoalDeletion = archivedGoalDeletion;
 
         final staged = await tx.getAll('SELECT * FROM tracking_staging ORDER BY table_name DESC');
 
         for (final table in trackingTableNames) {
-          if (!_canUploadTrackingTable(table)) {
-            continue;
-          }
-
           for (final row in staged.where((row) => row['table_name'] == table)) {
             final payload = Map<String, dynamic>.from(jsonDecode(row['payload'] as String) as Map);
+            final deleted = row['deleted'] == 1;
+            if (!trackingCapability.allows(table, deleting: deleted, archived: payload['is_archived'] == true)) {
+              continue;
+            }
 
-            if (row['deleted'] == 1) {
-              await tx.execute('DELETE FROM $table WHERE id = ?', [row['row_id']]);
+            if (deleted) {
+              await _replayGoalDeletion(tx, table, payload);
             } else {
               if (table == 'statistics_resets') {
                 payload['reset_at'] = (await _statisticsResetAt(tx))!.toIso8601String();
@@ -350,12 +357,33 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     } catch (_) {
       trackingSchemaVersion = previous;
       supportsStatisticsReset = previousReset;
+      supportsArchivedGoalDeletion = previousDeletion;
       rethrow;
     }
   }
 
-  bool _canUploadTrackingTable(String table) =>
-      table == 'statistics_resets' ? supportsStatisticsReset : trackingSupported;
+  Future<void> _replayGoalDeletion(SqliteWriteContext tx, String table, Map<String, dynamic> payload) async {
+    final id = payload['id'] as String;
+
+    // The server preserves an active goal's last period. Send the archive rule
+    // before its deletion in the same transaction so it stays removed.
+    if (table == 'reading_goals' && payload['is_archived'] == true) {
+      await _trackingRow(tx, table, payload, force: true);
+    }
+
+    if (await tx.getOptional('SELECT id FROM $table WHERE id = ?', [id]) != null) {
+      await tx.execute('DELETE FROM $table WHERE id = ?', [id]);
+    } else if (table == 'reading_goals' || table == 'goal_periods') {
+      // An SQL delete affecting zero rows would enqueue nothing.
+      await tx.execute('INSERT INTO goal_deletions (id, target_table) VALUES (?, ?)', [id, table]);
+    }
+  }
+
+  TrackingCapability get trackingCapability => (
+    version: trackingSchemaVersion,
+    statisticsReset: supportsStatisticsReset,
+    archivedGoalDeletion: supportsArchivedGoalDeletion,
+  );
 
   Future<void> _trackingRow(
     SqliteWriteContext tx,
@@ -367,10 +395,19 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     final id = payload['id'] as String;
 
     final staged = deleted
-        ? await tx.getOptional('SELECT id FROM tracking_staging WHERE id = ?', ['$table:$id'])
+        ? await tx.getOptional('SELECT payload FROM tracking_staging WHERE id = ?', ['$table:$id'])
         : null;
 
-    if (!_canUploadTrackingTable(table) || staged != null) {
+    if (deleted && table == 'reading_goals') {
+      final goal = staged ?? await tx.getOptional('SELECT payload FROM reading_goals WHERE id = ?', [id]);
+      if (goal != null) {
+        final definition = jsonDecode(goal['payload'] as String) as Map<String, dynamic>;
+        if (definition['is_archived'] == true) payload = definition;
+      }
+    }
+
+    if (!trackingCapability.allows(table, deleting: deleted, archived: payload['is_archived'] == true) ||
+        staged != null) {
       await tx.execute(
         'INSERT OR REPLACE INTO tracking_staging (id, table_name, row_id, payload, deleted) VALUES (?, ?, ?, ?, ?)',
         ['$table:$id', table, id, jsonEncode(payload), deleted ? 1 : 0],
@@ -582,6 +619,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     List<GoalPeriodRecord> periods = const [],
     DateTime? statisticsResetAt,
     String? deleteGoalId,
+    String? deleteArchivedPeriodId,
     Book? book,
     Book? previousBook,
     ReadingActivity? readerCompletion,
@@ -658,6 +696,10 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
 
     for (final period in periods) {
       await _trackingRow(tx, 'goal_periods', period.toJson());
+    }
+
+    if (deleteArchivedPeriodId != null) {
+      await _trackingRow(tx, 'goal_periods', {'id': deleteArchivedPeriodId}, deleted: true);
     }
 
     if (deleteGoalId != null) {

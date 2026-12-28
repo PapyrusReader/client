@@ -13,6 +13,7 @@ import 'package:papyrus/widgets/goals/goal_controls.dart';
 import 'package:papyrus/widgets/library/library_page_header.dart';
 import 'package:papyrus/widgets/shared/app_date_picker.dart';
 import 'package:papyrus/widgets/statistics/statistics_loading.dart';
+import 'package:papyrus/widgets/statistics/statistics_layout.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/widgets/statistics/reading_charts.dart';
 import 'package:papyrus/widgets/statistics/stat_card.dart';
@@ -168,7 +169,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
             children: [
               _overview(context),
               const SizedBox(height: Spacing.xl),
-              _cards(constraints.maxWidth >= Breakpoints.desktopSmall),
+              _cards(context, constraints.maxWidth >= Breakpoints.desktopSmall),
             ],
           );
         }
@@ -257,50 +258,35 @@ class _StatisticsPageState extends State<StatisticsPage> {
     final colors = Theme.of(context).colorScheme;
     final previous = _provider.previous;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final minimumWidth = MediaQuery.textScalerOf(context).scale(140);
-        final columns = (constraints.maxWidth / minimumWidth).floor().clamp(1, 4);
-        final width = (constraints.maxWidth - Spacing.md * (columns - 1)) / columns;
-
-        return Wrap(
-          spacing: Spacing.md,
-          runSpacing: Spacing.lg,
+    return statisticsMetrics([
+      for (final metric in [
+        (_provider.totalReadingLabel, 'Reading time', _provider.totalReadingSeconds, previous?.seconds),
+        (_provider.pagesReadLabel, 'Pages read', _provider.pagesRead, previous?.pages),
+        ('${_provider.totalBooks}', 'Books completed', _provider.totalBooks, previous?.completed),
+        ('${_provider.daysRead}', 'Days read', _provider.daysRead, previous?.days),
+      ])
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final metric in [
-              (_provider.totalReadingLabel, 'Reading time', _provider.totalReadingSeconds, previous?.seconds),
-              (_provider.pagesReadLabel, 'Pages read', _provider.pagesRead, previous?.pages),
-              ('${_provider.totalBooks}', 'Books completed', _provider.totalBooks, previous?.completed),
-              ('${_provider.daysRead}', 'Days read', _provider.daysRead, previous?.days),
-            ])
-              SizedBox(
-                width: width,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      metric.$1,
-                      style: textTheme.headlineMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-                    ),
-                    const SizedBox(height: Spacing.xs),
-                    if (metric.$2 == 'Days read')
-                      Tooltip(
-                        message: 'Days with at least 5 minutes of reading',
-                        child: Text(
-                          metric.$2,
-                          style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                      )
-                    else
-                      Text(metric.$2, style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
-                    if (previous != null) _comparison(context, metric.$3 - metric.$4!, metric.$2 == 'Reading time'),
-                  ],
+            Text(
+              metric.$1,
+              style: textTheme.headlineMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            ),
+            const SizedBox(height: Spacing.xs),
+            if (metric.$2 == 'Days read')
+              Tooltip(
+                message: 'Days with at least 5 minutes of reading',
+                child: Text(
+                  metric.$2,
+                  style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
                 ),
-              ),
+              )
+            else
+              Text(metric.$2, style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+            if (previous != null) _comparison(context, metric.$3 - metric.$4!, metric.$2 == 'Reading time'),
           ],
-        );
-      },
-    );
+        ),
+    ]);
   }
 
   Widget _comparison(BuildContext context, int change, bool time) {
@@ -326,35 +312,13 @@ class _StatisticsPageState extends State<StatisticsPage> {
     );
   }
 
-  Widget _cards(bool wide) => LayoutBuilder(
-    builder: (context, constraints) {
-      final stacked = constraints.maxWidth < 800 || MediaQuery.textScalerOf(context).scale(16) > 24;
-      final activity = _activity(context, wide);
-      final sessions = _sessions(context);
-      final books = BookStatisticsList(books: _provider.bookStats, onSelected: (book) => _openBook(context, book));
-      final patterns = ReadingPatternsCard(patterns: _provider.patterns, isDesktop: wide);
-      final statuses = LibraryStatusCard(statistics: _provider);
-      final genres = ReadingBreakdown(statistics: _provider, onSelected: (book) => _openBook(context, book));
-
-      Widget column(List<Widget> children) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: Spacing.lg,
-        children: children,
-      );
-
-      if (stacked) {
-        return column([activity, sessions, books, statuses, genres, patterns]);
-      }
-
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(flex: 5, child: column([activity, books, patterns])),
-          const SizedBox(width: Spacing.lg),
-          Expanded(flex: 3, child: column([sessions, statuses, genres])),
-        ],
-      );
-    },
+  Widget _cards(BuildContext context, bool wide) => statisticsCards(
+    activity: _activity(context, wide),
+    sessions: _sessions(context),
+    books: BookStatisticsList(books: _provider.bookStats, onSelected: (book) => _openBook(context, book)),
+    patterns: ReadingPatternsCard(patterns: _provider.patterns, isDesktop: wide),
+    statuses: LibraryStatusCard(statistics: _provider),
+    genres: ReadingBreakdown(statistics: _provider, onSelected: (book) => _openBook(context, book)),
   );
 
   String get _chartRange {

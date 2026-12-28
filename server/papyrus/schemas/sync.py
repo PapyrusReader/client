@@ -146,5 +146,6 @@ class DataSyncSettingsResponse(BaseModel):
 
     tracking_schema_version: int = 2
     supports_statistics_reset: bool = True
+    supports_archived_goal_deletion: bool = True
     data_sync_url: str
     file_storage: FileStorageSettings

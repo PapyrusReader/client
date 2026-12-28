@@ -11,6 +11,7 @@ import 'package:papyrus/widgets/shelves/move_to_shelf_sheet.dart';
 import 'package:papyrus/widgets/topics/manage_topics_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:papyrus/themes/app_motion.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 
 /// Add all selected books to the given shelves.
 Future<void> bulkAddToShelves(
@@ -155,27 +156,13 @@ Future<void> handleBulkDelete(BuildContext context, LibraryProvider libraryProvi
   final selectedBookIds = libraryProvider.selectedBookIds;
   final count = selectedBookIds.length;
 
-  final confirmed = await showDialog<bool>(
-    animationStyle: AppMotion.animationStyle(context),
+  final confirmed = await showDestructiveConfirmation(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Delete books?'),
-      content: Text(
-        'Are you sure you want to delete $count ${count == 1 ? 'book' : 'books'}? '
-        'This cannot be undone.',
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-          child: const Text('Delete'),
-        ),
-      ],
-    ),
+    title: 'Delete books?',
+    message: 'Are you sure you want to delete $count ${count == 1 ? 'book' : 'books'}? This cannot be undone.',
   );
 
-  if (confirmed != true || !context.mounted) {
+  if (!confirmed || !context.mounted) {
     return;
   }
 
