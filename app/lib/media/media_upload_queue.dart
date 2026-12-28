@@ -271,7 +271,6 @@ class MediaUploadQueue extends ChangeNotifier {
 
           await _processPending(
             scope: scope,
-            dataStore: dataStore,
             readBookFile: readBookFile,
             readPendingCover: readPendingCover,
             uploadMedia: uploadMedia,
@@ -291,7 +290,6 @@ class MediaUploadQueue extends ChangeNotifier {
 
   Future<void> _processPending({
     required MediaStorageScope scope,
-    required DataStore dataStore,
     required BookFileReader readBookFile,
     required PendingCoverReader readPendingCover,
     required MediaUploader uploadMedia,
@@ -303,70 +301,85 @@ class MediaUploadQueue extends ChangeNotifier {
 
       final tasks = _tasks
           .where((task) => task.status != MediaUploadTaskStatus.failed)
-          .map((task) => (task, _taskVersions[task.id] ?? 0))
-          .where((entry) => !processedVersions.contains((entry.$1.id, entry.$2)))
+          .map((task) => (task: task, version: _taskVersions[task.id] ?? 0))
+          .where((entry) => !processedVersions.contains((entry.task.id, entry.version)))
           .toList(growable: false);
 
       if (tasks.isEmpty) {
         return;
       }
 
-      for (final (task, version) in tasks) {
-        bool isCurrent() => _activeScope == scope && (_taskVersions[task.id] ?? 0) == version;
-        processedVersions.add((task.id, version));
-
-        if (!isCurrent()) {
-          continue;
-        }
-
-        try {
-          final bytes = await _bytesForTask(task, scope, readBookFile, readPendingCover);
-
-          if (!isCurrent()) {
-            continue;
-          }
-
-          if (bytes == null) {
-            await _replaceTaskIfCurrent(
-              scope,
-              task,
-              version,
-              task.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: 'Local file not found'),
-            );
-
-            continue;
-          }
-
-          await uploadMedia(
-            MediaUploadPayload(
-              bookId: task.bookId,
-              kind: task.kind,
-              filename: task.filename,
-              contentType: task.contentType,
-              bytes: bytes,
-            ),
-          );
-
-          await _removeTaskIfCurrent(scope, task, version);
-        } on MediaUploadException catch (error) {
-          await _replaceTaskIfCurrent(
-            scope,
-            task,
-            version,
-            task.copyWith(
-              status: error.storageFull ? MediaUploadTaskStatus.failed : MediaUploadTaskStatus.pending,
-              errorMessage: error.message,
-            ),
-          );
-        } catch (error) {
-          await _replaceTaskIfCurrent(
-            scope,
-            task,
-            version,
-            task.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: error.toString()),
-          );
-        }
+      for (final entry in tasks) {
+        processedVersions.add((entry.task.id, entry.version));
+        await _processTask(
+          scope,
+          entry,
+          () => _bytesForTask(entry.task, scope, readBookFile, readPendingCover),
+          uploadMedia,
+        );
       }
+    }
+  }
+
+  Future<void> _processTask(
+    MediaStorageScope scope,
+    ({MediaUploadTask task, int version}) entry,
+    Future<Uint8List?> Function() readBytes,
+    MediaUploader uploadMedia,
+  ) async {
+    final (:task, :version) = entry;
+    bool isCurrent() => _activeScope == scope && (_taskVersions[task.id] ?? 0) == version;
+
+    if (!isCurrent()) {
+      return;
+    }
+
+    try {
+      final bytes = await readBytes();
+
+      if (!isCurrent()) {
+        return;
+      }
+
+      if (bytes == null) {
+        await _replaceTaskIfCurrent(
+          scope,
+          task,
+          version,
+          task.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: 'Local file not found'),
+        );
+
+        return;
+      }
+
+      await uploadMedia(
+        MediaUploadPayload(
+          bookId: task.bookId,
+          kind: task.kind,
+          filename: task.filename,
+          contentType: task.contentType,
+          bytes: bytes,
+        ),
+      );
+
+      await _removeTaskIfCurrent(scope, task, version);
+    } on MediaUploadException catch (error) {
+      await _replaceTaskIfCurrent(
+        scope,
+        task,
+        version,
+        task.copyWith(
+          status: error.storageFull ? MediaUploadTaskStatus.failed : MediaUploadTaskStatus.pending,
+          errorMessage: error.message,
+        ),
+      );
+    } catch (error) {
+      await _replaceTaskIfCurrent(
+        scope,
+        task,
+        version,
+        task.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: error.toString()),
+      );
     }
   }
 
