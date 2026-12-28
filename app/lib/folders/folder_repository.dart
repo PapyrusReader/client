@@ -8,6 +8,8 @@ import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:powersync/powersync.dart';
 
+typedef FolderExclusionBatch = ({String id, Map<String, String> hashesByBook});
+
 /// This database is never connected to a server or cleared with the sync cache.
 class FolderRepository {
   FolderRepository(this.database);
@@ -19,6 +21,7 @@ class FolderRepository {
     Table.localOnly('files', [Column.text('folder_id'), Column.text('json')]),
     Table.localOnly('jobs', [Column.text('folder_id'), Column.text('json')]),
     Table.localOnly('exclusions', [Column.text('book_id')]),
+    Table.localOnly('pending_exclusions', [Column.text('json')]),
     Table.localOnly('lease', [Column.text('owner'), Column.integer('expires')]),
     Table.localOnly('retired_grants', [Column.text('json')]),
     Table.localOnly('folder_books', [Column.text('folder_id'), Column.text('book_id')]),
@@ -128,21 +131,35 @@ class FolderRepository {
     await database.execute('INSERT OR REPLACE INTO exclusions (id, book_id) VALUES (?, ?)', [hash, bookId]);
   }
 
-  Future<void> withBookExclusions(Map<String, String> hashesByBook, Future<void> Function() commit) =>
-      database.writeTransaction((tx) async {
-        final selection = jsonEncode(hashesByBook);
+  Future<void> stageExclusions(FolderExclusionBatch batch) async {
+    await database.execute('INSERT INTO pending_exclusions (id, json) VALUES (?, ?)', [
+      batch.id,
+      jsonEncode(batch.hashesByBook),
+    ]);
+  }
 
-        await tx.execute('INSERT OR REPLACE INTO exclusions (id, book_id) SELECT value, key FROM json_each(?)', [
-          selection,
-        ]);
+  Future<List<FolderExclusionBatch>> pendingExclusions() async => [
+    for (final row in await database.getAll('SELECT id, json FROM pending_exclusions'))
+      (
+        id: row['id'] as String,
+        hashesByBook: Map<String, String>.from(jsonDecode(row['json'] as String) as Map<String, dynamic>),
+      ),
+  ];
 
-        await tx.execute(r"DELETE FROM jobs WHERE json_extract(json, '$.bookId') IN (SELECT key FROM json_each(?))", [
-          selection,
-        ]);
+  Future<void> finishExclusions(FolderExclusionBatch batch) => database.writeTransaction((tx) async {
+    if (batch.hashesByBook.isNotEmpty) {
+      final selection = jsonEncode(batch.hashesByBook);
+      await tx.execute('INSERT OR REPLACE INTO exclusions (id, book_id) SELECT value, key FROM json_each(?)', [
+        selection,
+      ]);
 
-        // Roll back the exclusions and pending jobs if the library rejects the deletion.
-        await commit();
-      });
+      await tx.execute(r"DELETE FROM jobs WHERE json_extract(json, '$.bookId') IN (SELECT key FROM json_each(?))", [
+        selection,
+      ]);
+    }
+
+    await tx.execute('DELETE FROM pending_exclusions WHERE id = ?', [batch.id]);
+  });
 
   Future<bool> isExcluded(String hash) async =>
       await database.getOptional('SELECT id FROM exclusions WHERE id = ?', [hash]) != null;
@@ -186,7 +203,7 @@ class FolderRepository {
   });
 
   Future<void> clear() => database.writeTransaction((transaction) async {
-    for (final table in ['folders', 'files', 'jobs', 'exclusions', 'folder_books']) {
+    for (final table in ['folders', 'files', 'jobs', 'exclusions', 'pending_exclusions', 'folder_books']) {
       await transaction.execute('DELETE FROM $table');
     }
   });

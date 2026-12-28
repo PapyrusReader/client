@@ -48,6 +48,7 @@ class WatchedFolders extends ChangeNotifier with WidgetsBindingObserver {
   final Duration pollInterval;
   final String _owner = const Uuid().v4();
   FolderRepository? _repository;
+  String? _repositoryScope;
   final List<WatchedFolder> _folders = [];
   final Map<String, Set<String>> _bookIds = {};
   final Map<String, String> _knownHashes = {};
@@ -76,7 +77,8 @@ class WatchedFolders extends ChangeNotifier with WidgetsBindingObserver {
   String? error;
 
   List<WatchedFolder> get folders => List.unmodifiable(_folders);
-  bool get ready => _repository != null && libraryReady() && !_suspended;
+  bool get _matchesLibrary => _repository != null && _repositoryScope == _scope && libraryReady();
+  bool get ready => _matchesLibrary && !_suspended;
   String? get scope => _scope;
   bool get supportsWatching => access.supportsWatching;
   bool get _desktop =>
@@ -106,6 +108,7 @@ class WatchedFolders extends ChangeNotifier with WidgetsBindingObserver {
       await _cancelEvents();
       await _repository?.close();
       _repository = null;
+      _repositoryScope = null;
       _folders.clear();
       _bookIds.clear();
 
@@ -123,6 +126,7 @@ class WatchedFolders extends ChangeNotifier with WidgetsBindingObserver {
           }
 
           _repository = repository;
+          _repositoryScope = scope;
           _suspended = false;
           _folders.addAll(await repository.folders());
 
@@ -278,7 +282,35 @@ class WatchedFolders extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _recoverExclusions(FolderRepository repository) async {
+    final pending = await repository.pendingExclusions();
+
+    for (final batch in pending) {
+      if (!_matchesLibrary) {
+        throw _ScanCancelled();
+      }
+
+      final target = captureTarget();
+      final deleted = <String, String>{};
+
+      // A restart can interrupt either side of the library commit. Only exclude missing books.
+      for (final entry in batch.hashesByBook.entries) {
+        if (await target.getBook(entry.key) == null) {
+          deleted[entry.key] = entry.value;
+        }
+
+        if (!target.isCurrent || !_matchesLibrary) {
+          throw _ScanCancelled();
+        }
+      }
+
+      _checkEditLease();
+      await repository.finishExclusions((id: batch.id, hashesByBook: deleted));
+    }
+  }
+
   Future<void> _refreshFolders(FolderRepository repository) async {
+    await _recoverExclusions(repository);
     final saved = await repository.folders();
     final identities = saved.map((folder) => folder.id).toSet();
 
@@ -323,12 +355,17 @@ class WatchedFolders extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _edit(Future<void> Function(FolderRepository) action) {
     final repository = _repository;
     final scope = _scope;
+
+    if (repository == null || scope != _repositoryScope) {
+      return Future.error(StateError('The selected library changed.'));
+    }
+
     invalidate();
     _pendingEdits++;
     final operation = _edits.catchError((Object _) {}).then((_) async {
       await _running;
 
-      if (repository == null || repository != _repository || scope != _scope || _disposed) {
+      if (repository != _repository || scope != _scope || _disposed) {
         throw StateError('The selected library changed.');
       }
 
@@ -565,27 +602,36 @@ class WatchedFolders extends ChangeNotifier with WidgetsBindingObserver {
   });
 
   Future<void> withBookExclusions(Map<String, String> hashesByBook, Future<void> Function() commit) async {
-    if (_repository == null || hashesByBook.isEmpty) {
+    if (hashesByBook.isEmpty || (_scope == null && _repository == null)) {
       return commit();
+    }
+
+    if (!_matchesLibrary) {
+      throw StateError('Wait for the selected library to finish loading before deleting books.');
     }
 
     var committed = false;
 
     try {
-      await _edit(
-        (repository) => repository.withBookExclusions(hashesByBook, () async {
+      await _edit((repository) async {
+        final batch = (id: const Uuid().v4(), hashesByBook: hashesByBook);
+        await repository.stageExclusions(batch);
+
+        try {
           _checkEditLease();
           await commit();
           committed = true;
-        }),
-      );
-    } catch (error) {
+        } finally {
+          await repository.finishExclusions(committed ? batch : (id: batch.id, hashesByBook: const {}));
+        }
+      });
+    } catch (failure) {
       if (!committed) {
         rethrow;
       }
 
-      // A failure in the separate folder database cannot undo a library commit.
-      debugPrint('Could not finish watched folder exclusions: $error');
+      // The persisted batch is retried before any further scans or edits.
+      debugPrint('Watched folder cleanup will retry: $failure');
     }
   }
 

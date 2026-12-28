@@ -167,6 +167,16 @@ class _FolderRepository extends FolderRepository {
 
   String? rejectedName;
   bool rejectReplacement = false;
+  bool rejectExclusions = false;
+
+  @override
+  Future<void> finishExclusions(FolderExclusionBatch batch) async {
+    if (rejectExclusions) {
+      throw StateError('Folder database unavailable');
+    }
+
+    await super.finishExclusions(batch);
+  }
 
   @override
   Future<void> replaceGrant(WatchedFolder folder, FolderGrant previous) async {
@@ -607,6 +617,66 @@ void main() {
     expect(await repository.isExcluded('hash1'), isTrue);
     expect(await repository.isExcluded('hash2'), isTrue);
     expect((await repository.records('jobs')).single['bookId'], 'other');
+  });
+
+  test('pausing scans keeps deletion available in the same library', () async {
+    await folders.suspend();
+    await folders.activate('guest');
+    await folders.withBookExclusions({'book': 'hash'}, () async {});
+    expect(await repository.isExcluded('hash'), isTrue);
+    expect(folders.ready, isFalse);
+  });
+
+  test('a failed folder write blocks reimport and recovers before the next scan after restart', () async {
+    access.put('book.epub', [1]);
+    final folder = await connect();
+    final book = target.books.single;
+    await repository.save('jobs', 'pending', {'bookId': book.id}, folderId: folder.id);
+    repository.rejectExclusions = true;
+    final scans = access.enumerated;
+
+    await folders.withBookExclusions({book.id: book.fileHash!}, () async => target.saved.clear());
+    await folders.waitUntilIdle();
+    expect(await repository.pendingExclusions(), hasLength(1));
+    expect(await repository.records('jobs'), hasLength(1));
+    expect(access.enumerated, scans);
+
+    await folders.activate(null);
+    await folders.activate('guest');
+    await folders.waitUntilIdle();
+    expect(await repository.pendingExclusions(), isEmpty);
+    expect(await repository.isExcluded(book.fileHash!), isTrue);
+    expect(await repository.records('jobs'), isEmpty);
+
+    await folders.scanNow(folder.id);
+    expect(access.enumerated, greaterThan(scans));
+    expect(target.books, isEmpty);
+  });
+
+  test('recovery checks the original library when a profile switch interrupts deletion', () async {
+    target.saved['kept'] = Book(id: 'kept', title: 'Book', author: 'Author', addedAt: DateTime(2026));
+    await repository.save('jobs', 'job', {'bookId': 'kept'});
+    await repository.stageExclusions((id: 'interrupted', hashesByBook: {'kept': 'hash'}));
+
+    final original = target;
+    target = MemoryTarget();
+    ready = false;
+    folders.schedule();
+    await folders.waitUntilIdle();
+    expect(await repository.pendingExclusions(), hasLength(1));
+
+    final switching = folders.activate('other');
+    ready = true;
+    folders.schedule();
+    await switching;
+    await folders.waitUntilIdle();
+
+    target = original;
+    await folders.activate('guest');
+    await folders.waitUntilIdle();
+    expect(await repository.pendingExclusions(), isEmpty);
+    expect(await repository.isExcluded('hash'), isFalse);
+    expect((await repository.records('jobs')).single['bookId'], 'kept');
   });
 
   test('user deletion suppresses renamed copies until explicit reimport', () async {
