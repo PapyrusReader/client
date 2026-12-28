@@ -111,7 +111,6 @@ Future<void> _stageTracking(PowerSyncDatabase database, List<CrudEntry> deferred
       for (final entry in deferred) {
         final deleted = entry.op == UpdateType.delete;
         final payload = deleted ? _deletionPayload(entry) : await _currentPayload(tx, entry);
-        if (payload == null) continue;
 
         // A staged edit already includes earlier queued changes. A queued
         // deletion supersedes those edits and retains the final archive rule.
@@ -124,9 +123,15 @@ Future<void> _stageTracking(PowerSyncDatabase database, List<CrudEntry> deferred
       }
     });
 
-Future<String?> _currentPayload(SqliteReadContext tx, CrudEntry entry) async {
+Future<String> _currentPayload(SqliteReadContext tx, CrudEntry entry) async {
   final row = await tx.getOptional('SELECT payload FROM ${entry.table} WHERE id = ?', [entry.id]);
-  return row?['payload'] as String?;
+  // A row can disappear before its queued write is staged. Keep the transaction
+  // pending if neither source can supply the edit.
+  final payload = row?['payload'] ?? entry.opData?['payload'];
+  if (payload is! String) {
+    throw StateError('Cannot defer a ${entry.table} write without its payload.');
+  }
+  return payload;
 }
 
 String _deletionPayload(CrudEntry entry) => _archivedDefinition(entry) ?? jsonEncode({'id': entry.id});

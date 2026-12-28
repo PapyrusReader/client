@@ -292,9 +292,12 @@ void main() {
   test('unavailable tracking discovery retains queued tracking while library writes upload', () async {
     final db = PowerSyncDatabase(path: '${directory.path}/downgrade.db', schema: papyrusAccountSchema);
     await db.initialize();
+    addTearDown(db.close);
     final library = LibraryDatabase(db, () async {});
     await library.enableTracking();
     await library.commitTracking(goals: [goal], activities: [activity]);
+    // Simulate a missing local row without queuing a user deletion.
+    await db.execute('DELETE FROM ps_data__reading_activities WHERE id = ?', [activity.id]);
     await library.upsert('books', PowerSyncBookMapper.toRow(book));
     final auth = CapturingUploadRepository();
 
@@ -312,7 +315,6 @@ void main() {
     expect(await db.getAll('SELECT * FROM tracking_staging'), isEmpty);
     expect((await db.getAll('SELECT * FROM ps_crud')).length, 2);
     expect((await library.snapshot()).activities.single.id, activity.id);
-    await db.close();
   });
 
   test('all tracking stays local across restart until current contract is available', () async {
