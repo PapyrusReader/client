@@ -86,14 +86,6 @@ class BookImportSheet extends StatefulWidget {
           committer: effectiveCommitter,
           scrollController: scrollController,
           onClose: () => Navigator.of(sheetContext).pop(),
-          onCompleted: (books) {
-            final count = books.length;
-
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-              snackBarAnimationStyle: AppMotion.animationStyle(context),
-              SnackBar(content: Text('$count ${count == 1 ? 'book' : 'books'} added to library')),
-            );
-          },
         );
 
         if (MediaQuery.sizeOf(sheetContext).width < Breakpoints.tablet) {

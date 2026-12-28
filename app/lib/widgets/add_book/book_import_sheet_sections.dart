@@ -93,7 +93,7 @@ class BookImportSelectingSection extends StatelessWidget {
       itemBuilder: (context, index) {
         if (index > 0) {
           final file = files[index - 1];
-          return _FileSelectCard(file: file, onRemove: () => onRemoveFile(file));
+          return BookImportItemCard.selected(file: file, onRemove: () => onRemoveFile(file), showDivider: index > 1);
         }
 
         return Column(
@@ -163,19 +163,18 @@ class BookImportProcessingSection extends StatelessWidget {
       title: 'Importing books',
       canClose: !isClosing,
       onClose: onClose,
-      body: ListView.separated(
+      body: ListView.builder(
         shrinkWrap: true,
         controller: scrollController,
         padding: const EdgeInsets.symmetric(horizontal: Spacing.lg, vertical: Spacing.md),
         itemCount: items.length,
-        separatorBuilder: (_, _) => const SizedBox(height: Spacing.xs),
         itemBuilder: (context, index) {
           final item = items[index];
 
           return BookImportItemCard(
             key: ValueKey(item.id),
             item: item,
-            presentation: BookImportItemCardPresentation.progress,
+            showDivider: index > 0,
             onRetry: isClosing ? null : () => onRetry(item.id),
             onRemove: isClosing ? null : () => onRemove(item.id),
           );
@@ -232,7 +231,7 @@ class BookImportSummarySection extends StatelessWidget {
           return BookImportItemCard(
             key: ValueKey(item.id),
             item: item,
-            presentation: BookImportItemCardPresentation.summary,
+            showDivider: index > 0,
             onRetry: hasFailures && !isClosing ? () => onRetry(item.id) : null,
           );
         },
@@ -245,95 +244,4 @@ class BookImportSummarySection extends StatelessWidget {
       ),
     );
   }
-}
-
-class _FileSelectCard extends StatelessWidget {
-  const _FileSelectCard({required this.file, required this.onRemove});
-
-  final SelectedBookFile file;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final readable = file.bytes != null;
-    final sizeText = file.bytes != null ? _formatSize(file.bytes!.length) : 'Unknown size';
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: Spacing.sm),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: colorScheme.outlineVariant),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.sm),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: readable ? colorScheme.primaryContainer : colorScheme.errorContainer,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
-            ),
-            child: Icon(
-              readable ? _iconForExtension(file.name) : Icons.error_outline,
-              size: 20,
-              color: readable ? colorScheme.onPrimaryContainer : colorScheme.onErrorContainer,
-            ),
-          ),
-          const SizedBox(width: Spacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(file.name, style: textTheme.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-                Text(
-                  readable ? sizeText : 'Unreadable',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: readable ? colorScheme.onSurfaceVariant : colorScheme.error,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            tooltip: 'Remove ${file.name}',
-            onPressed: onRemove,
-            icon: const Icon(Icons.close, size: 20),
-            constraints: const BoxConstraints(
-              minWidth: TouchTargets.mobileRecommended,
-              minHeight: TouchTargets.mobileRecommended,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-String _formatSize(int bytes) {
-  if (bytes < 1024) {
-    return '$bytes B';
-  }
-
-  if (bytes < 1024 * 1024) {
-    return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  }
-
-  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-}
-
-IconData _iconForExtension(String name) {
-  final extension = name.toLowerCase().split('.').last;
-
-  return switch (extension) {
-    'pdf' => Icons.picture_as_pdf,
-    'epub' || 'mobi' || 'azw3' => Icons.menu_book,
-    'cbz' || 'cbr' => Icons.folder_zip,
-    'txt' => Icons.text_snippet,
-    _ => Icons.insert_drive_file,
-  };
 }
