@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/config/page_history.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
@@ -93,7 +92,6 @@ class _FactorLoginPageState extends State<FactorLoginPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        FormError(_error),
         FactorCode(
           errorText: _codeError,
           onChanged: _clearFeedback,
@@ -116,8 +114,8 @@ class _FactorLoginPageState extends State<FactorLoginPage> {
     return PopScope(
       canPop: !_busy,
       child: desktop
-          ? DesktopAuthLayout(heading: heading, subtitle: subtitle, form: form, footer: footer)
-          : MobileAuthLayout(heading: heading, subtitle: subtitle, form: form, footer: footer),
+          ? DesktopAuthLayout(heading: heading, subtitle: subtitle, formError: _error, form: form, footer: footer)
+          : MobileAuthLayout(heading: heading, subtitle: subtitle, formError: _error, form: form, footer: footer),
     );
   }
 }

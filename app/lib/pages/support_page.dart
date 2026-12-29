@@ -195,7 +195,7 @@ class _SupportPageState extends State<SupportPage> {
                                   'Report a problem or suggest an improvement. '
                                   'Do not include passwords, private book content, or other personal information.',
                                 ),
-                                const SizedBox(height: Spacing.lg),
+                                SizedBox(height: _error == null ? Spacing.lg : Spacing.sm),
                                 FormError(_error),
                                 DropdownButtonFormField<String>(
                                   initialValue: _kind,

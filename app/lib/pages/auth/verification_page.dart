@@ -222,7 +222,7 @@ class _VerificationPageState extends State<VerificationPage> {
               style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
           ),
-          const SizedBox(height: Spacing.lg),
+          SizedBox(height: deliveryError == null ? Spacing.lg : Spacing.sm),
           FormError(deliveryError),
           Form(
             key: _formKey,

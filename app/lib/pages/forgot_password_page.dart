@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/utils/responsive.dart';
@@ -201,7 +200,6 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         confirmPasswordController: _confirmPasswordController,
         passwordFocusNode: _passwordFocusNode,
         confirmPasswordFocusNode: _confirmPasswordFocusNode,
-        error: _error,
         onChanged: _clearError,
         isLoading: _isLoading,
         isDesktop: isDesktop,
@@ -219,7 +217,6 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       formKey: _formKey,
       emailController: _emailController,
       emailFocusNode: _emailFocusNode,
-      error: _error,
       onChanged: _clearError,
       isLoading: _isLoading,
       onSubmit: _handleResetPassword,
@@ -249,6 +246,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         heading: heading,
         subtitle: subtitle,
         showHeader: showHeader,
+        formError: _error,
         form: _buildForm(isDesktop: false),
         footer: const [],
         bottomActions: _buildFooter(),
@@ -257,6 +255,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         heading: heading,
         subtitle: subtitle,
         showHeader: showHeader,
+        formError: _error,
         form: _buildForm(isDesktop: true),
         footer: _buildFooter(isDesktop: true),
       ),
@@ -269,7 +268,6 @@ class _ForgotPasswordForm extends StatelessWidget {
   final GlobalKey<FormState> formKey;
   final TextEditingController emailController;
   final FocusNode emailFocusNode;
-  final String? error;
   final VoidCallback onChanged;
   final bool isLoading;
   final VoidCallback onSubmit;
@@ -279,7 +277,6 @@ class _ForgotPasswordForm extends StatelessWidget {
     required this.formKey,
     required this.emailController,
     required this.emailFocusNode,
-    required this.error,
     required this.onChanged,
     required this.isLoading,
     required this.onSubmit,
@@ -296,7 +293,6 @@ class _ForgotPasswordForm extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            FormError(error),
             EmailInput(
               labelText: 'Email address',
               controller: emailController,
@@ -357,7 +353,6 @@ class _SetNewPasswordForm extends StatelessWidget {
   final TextEditingController confirmPasswordController;
   final FocusNode passwordFocusNode;
   final FocusNode confirmPasswordFocusNode;
-  final String? error;
   final VoidCallback onChanged;
   final bool isLoading;
   final bool isDesktop;
@@ -371,7 +366,6 @@ class _SetNewPasswordForm extends StatelessWidget {
     required this.confirmPasswordController,
     required this.passwordFocusNode,
     required this.confirmPasswordFocusNode,
-    required this.error,
     required this.onChanged,
     required this.isLoading,
     required this.isDesktop,
@@ -390,7 +384,6 @@ class _SetNewPasswordForm extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            FormError(error),
             PasswordInput(
               autofillHints: const [AutofillHints.newPassword],
               labelText: 'New password',

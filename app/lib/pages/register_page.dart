@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/pages/auth/actions.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
@@ -181,6 +180,7 @@ class _RegisterPageState extends State<RegisterPage> {
       mobile: (context) => MobileAuthLayout(
         heading: 'Create an account',
         subtitle: 'Sign up for a new account to get started',
+        formError: _error,
         form: _RegisterForm(
           formKey: _formKey,
           displayNameController: _displayNameController,
@@ -191,7 +191,6 @@ class _RegisterPageState extends State<RegisterPage> {
           emailFocusNode: _emailFocusNode,
           passwordFocusNode: _passwordFocusNode,
           confirmPasswordFocusNode: _confirmPasswordFocusNode,
-          error: _error,
           onChanged: _clearError,
           isLoading: _isLoading,
           onRegister: _handleRegister,
@@ -205,6 +204,7 @@ class _RegisterPageState extends State<RegisterPage> {
       desktop: (context) => DesktopAuthLayout(
         heading: 'Create an account',
         subtitle: 'Sign up for a new account to get started',
+        formError: _error,
         form: _RegisterForm(
           formKey: _formKey,
           displayNameController: _displayNameController,
@@ -215,7 +215,6 @@ class _RegisterPageState extends State<RegisterPage> {
           emailFocusNode: _emailFocusNode,
           passwordFocusNode: _passwordFocusNode,
           confirmPasswordFocusNode: _confirmPasswordFocusNode,
-          error: _error,
           onChanged: _clearError,
           isLoading: _isLoading,
           onRegister: _handleRegister,
@@ -239,7 +238,6 @@ class _RegisterForm extends StatelessWidget {
   final FocusNode emailFocusNode;
   final FocusNode passwordFocusNode;
   final FocusNode confirmPasswordFocusNode;
-  final String? error;
   final VoidCallback onChanged;
   final bool isLoading;
   final VoidCallback onRegister;
@@ -257,7 +255,6 @@ class _RegisterForm extends StatelessWidget {
     required this.emailFocusNode,
     required this.passwordFocusNode,
     required this.confirmPasswordFocusNode,
-    required this.error,
     required this.onChanged,
     required this.isLoading,
     required this.onRegister,
@@ -276,7 +273,6 @@ class _RegisterForm extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            FormError(error),
             NameInput(
               labelText: 'Display name',
               controller: displayNameController,

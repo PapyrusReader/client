@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/pages/auth/actions.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
@@ -183,13 +182,13 @@ class _LoginPageState extends State<LoginPage> {
       mobile: (context) => MobileAuthLayout(
         heading: 'Welcome back',
         subtitle: 'Sign in to your account to continue',
+        formError: error,
         form: _LoginForm(
           formKey: _formKey,
           emailController: _emailController,
           passwordController: _passwordController,
           emailFocusNode: _emailFocusNode,
           passwordFocusNode: _passwordFocusNode,
-          error: error,
           onChanged: _clearError,
           isLoading: _isLoading,
           onLogin: _handleLogin,
@@ -201,13 +200,13 @@ class _LoginPageState extends State<LoginPage> {
       desktop: (context) => DesktopAuthLayout(
         heading: 'Welcome back',
         subtitle: 'Sign in to your account to continue',
+        formError: error,
         form: _LoginForm(
           formKey: _formKey,
           emailController: _emailController,
           passwordController: _passwordController,
           emailFocusNode: _emailFocusNode,
           passwordFocusNode: _passwordFocusNode,
-          error: error,
           onChanged: _clearError,
           isLoading: _isLoading,
           onLogin: _handleLogin,
@@ -225,7 +224,6 @@ class _LoginForm extends StatelessWidget {
   final TextEditingController passwordController;
   final FocusNode emailFocusNode;
   final FocusNode passwordFocusNode;
-  final String? error;
   final VoidCallback onChanged;
   final bool isLoading;
   final VoidCallback onLogin;
@@ -237,7 +235,6 @@ class _LoginForm extends StatelessWidget {
     required this.passwordController,
     required this.emailFocusNode,
     required this.passwordFocusNode,
-    required this.error,
     required this.onChanged,
     required this.isLoading,
     required this.onLogin,
@@ -254,7 +251,6 @@ class _LoginForm extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            FormError(error),
             EmailInput(
               labelText: 'Email address',
               controller: emailController,
