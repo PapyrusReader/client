@@ -339,7 +339,12 @@ class AppRouter {
                 path: 'support',
                 pageBuilder: (context, state) => NoTransitionPage(
                   key: state.pageKey,
-                  child: SupportPage(client: SupportApiClient(config: syncSettingsProvider.activeApiConfig)),
+                  child: authProvider.needsServerRecovery
+                      ? Scaffold(
+                          appBar: AppBar(title: const Text('Support')),
+                          body: const Center(child: Text('Reconnect your server to send a support request.')),
+                        )
+                      : SupportPage(client: SupportApiClient(config: syncSettingsProvider.activeApiConfig)),
                 ),
               ),
             ],
@@ -374,10 +379,22 @@ class AppRouter {
     ),
   ];
 
+  bool get _acquisitionAvailable =>
+      preferencesProvider.acquisitionEnabled &&
+      acquisitionAvailabilityProvider.isAvailableFor(syncSettingsProvider.activeApiConfig.serverBaseUri);
+
+  bool _requiresServer(String path) => const {
+    '/acquisition',
+    '/verify-email',
+    '/verification',
+    '/auth/callback',
+    '/forgot-password',
+  }.contains(path);
+
   String? redirectForPath(String destination) {
     var uri = Uri.parse(destination);
 
-    if (uri.path == '/verify-email' || uri.path == '/verification') {
+    if (!authProvider.needsServerRecovery && (uri.path == '/verify-email' || uri.path == '/verification')) {
       return null;
     }
 
@@ -404,6 +421,10 @@ class AppRouter {
     }
 
     final location = uri.path;
+    if (authProvider.needsServerRecovery && _requiresServer(location)) {
+      return authProvider.isOfflineMode ? '/library/books' : '/';
+    }
+
     final restoredDestination = uri.toString() == destination ? null : uri.toString();
     final isAuthRoute =
         location == '/' ||
@@ -430,11 +451,7 @@ class AppRouter {
       return '/profile';
     }
 
-    final acquisitionAvailable = acquisitionAvailabilityProvider.isAvailableFor(
-      syncSettingsProvider.activeApiConfig.serverBaseUri,
-    );
-
-    if (location == '/acquisition' && (!preferencesProvider.acquisitionEnabled || !acquisitionAvailable)) {
+    if (location == '/acquisition' && !_acquisitionAvailable) {
       return '/profile';
     }
 

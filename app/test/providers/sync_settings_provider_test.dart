@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/widgets/profile/sync_server_recovery.dart';
 import 'package:papyrus/auth/papyrus_api_config.dart';
@@ -69,6 +68,35 @@ void main() {
     expect(() => provider.activeApiConfig, throwsA(isA<SyncSettingsException>()));
   });
 
+  testWidgets('a failed HTTPS discovery still allows local access', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'sync_active_server_id': 'reader',
+      'sync_custom_servers': jsonEncode([
+        {'id': 'reader', 'url': 'http://reader.test', 'label': 'Reader', 'data_sync_url': 'http://sync.test'},
+      ]),
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final settings = providerWithFetcher(prefs);
+    addTearDown(settings.dispose);
+    var continued = false;
+    await tester.pumpWidget(
+      SyncServerRecovery(
+        settings: settings,
+        server: settings.activeCustomServer!,
+        eink: true,
+        onContinueOffline: () => continued = true,
+      ),
+    );
+
+    await tester.tap(find.text('Reconnect with HTTPS'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not connect securely'), findsOneWidget);
+    await tester.tap(find.text('Continue offline'));
+    expect(continued, isTrue);
+    expect(settings.activeServerId, 'reader');
+    expect(settings.activeCustomServer?.canConnect, isFalse);
+  });
+
   testWidgets('an HTTPS upgrade keeps the local library but requires a fresh sign-in', (tester) async {
     const original = 'custom-d867d200d27af628';
     SharedPreferences.setMockInitialValues({
@@ -97,14 +125,12 @@ void main() {
         settings: provider,
         server: provider.activeCustomServer!,
         eink: false,
-        child: const SizedBox(key: Key('app')),
+        onContinueOffline: () => fail('Unexpected offline selection'),
       ),
     );
 
-    expect(find.byKey(const Key('app')), findsNothing);
     await tester.tap(find.text('Reconnect with HTTPS'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('app')), findsOneWidget);
     final restored = providerWithFetcher(prefs);
     expect(restored.activeProfileKey, original);
     expect(restored.activeApiConfig.serverBaseUri, Uri.parse('https://reader.test'));

@@ -408,6 +408,24 @@ void main() {
     expect(appRouter.redirectForPath('/library/books'), isNull);
   });
 
+  test('offline recovery allows reading and redirects server-only deep links', () async {
+    SharedPreferences.setMockInitialValues({
+      'offline_mode': true,
+      'sync_active_server_id': 'reader',
+      'sync_custom_servers':
+          '[{"id":"reader","url":"http://reader.test","label":"Reader","data_sync_url":"http://sync.test"}]',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final auth = AuthProvider(prefs, repository: null);
+    final router = await _buildRouter(authProvider: auth, prefs: prefs);
+    expect(router.redirectForPath('/'), '/library/books');
+    expect(router.redirectForPath('/library/books'), isNull);
+    expect(router.redirectForPath('/library/read/book-1'), isNull);
+    expect(router.redirectForPath('/startup?from=%2Facquisition'), '/library/books');
+    expect(router.redirectForPath('/verify-email'), '/library/books');
+    expect(router.redirectForPath('/auth/callback'), '/library/books');
+  });
+
   test('book edit has a stable reloadable URL', () async {
     final prefs = await SharedPreferences.getInstance();
     final provider = AuthProvider(prefs, repository: FakeAuthRepository(), bootstrapOnCreate: false);

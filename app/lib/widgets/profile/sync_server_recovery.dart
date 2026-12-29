@@ -9,20 +9,19 @@ class SyncServerRecovery extends StatefulWidget {
     required this.settings,
     required this.server,
     required this.eink,
-    required this.child,
+    required this.onContinueOffline,
   });
 
   final SyncSettingsProvider settings;
   final CustomSyncServer server;
   final bool eink;
-  final Widget child;
+  final VoidCallback onContinueOffline;
 
   @override
   State<SyncServerRecovery> createState() => _SyncServerRecoveryState();
 }
 
 class _SyncServerRecoveryState extends State<SyncServerRecovery> {
-  bool _ready = false;
   bool _checking = false;
   bool _failed = false;
 
@@ -31,10 +30,6 @@ class _SyncServerRecoveryState extends State<SyncServerRecovery> {
 
     try {
       await widget.settings.updateCustomServer(widget.server.id, widget.server.secureUri.toString());
-
-      if (mounted) {
-        setState(() => _ready = true);
-      }
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -46,17 +41,7 @@ class _SyncServerRecoveryState extends State<SyncServerRecovery> {
   }
 
   @override
-  void dispose() {
-    widget.settings.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (_ready) {
-      return widget.child;
-    }
-
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: widget.eink ? AppTheme.eink : AppTheme.light,
@@ -73,12 +58,11 @@ class _SyncServerRecoveryState extends State<SyncServerRecovery> {
             ),
             actions: [
               TextButton(
-                onPressed: _checking
-                    ? null
-                    : () {
-                        widget.settings.selectServer(SyncSettingsProvider.officialServerId);
-                        setState(() => _ready = true);
-                      },
+                onPressed: _checking ? null : widget.onContinueOffline,
+                child: const Text('Continue offline'),
+              ),
+              TextButton(
+                onPressed: _checking ? null : () => widget.settings.selectServer(SyncSettingsProvider.officialServerId),
                 child: const Text('Use official server'),
               ),
               FilledButton(
