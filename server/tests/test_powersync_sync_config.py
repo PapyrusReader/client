@@ -44,3 +44,24 @@ def test_production_publishes_and_grants_every_synced_table() -> None:
     assert tables
     assert tables <= set(re.findall(r"public\.(\w+)", grants))
     assert tables <= set(re.findall(r"public\.(\w+)", publication))
+
+
+def test_powersync_grants_and_transport_stay_scoped_to_packaged_databases() -> None:
+    root = Path(__file__).parents[1]
+    service = (root / "powersync/service.yaml").read_text()
+    assert service.count("sslmode: verify-full") == 2
+    assert service.count("cacert: !env PS_DATABASE_CA") == 2
+    assert re.findall(r"^ +hostname: (.+)$", service, re.MULTILINE) == ["database", "powersync-storage"]
+
+    for compose, bootstrap in (
+        ("docker-compose.yml", "scripts/setup_local_powersync.sh"),
+        ("deploy/compose.yml", "deploy/bootstrap-powersync.sql"),
+    ):
+        setup = (root / bootstrap).read_text()
+        assert "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES" in setup
+        assert "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT" not in setup
+        deployment = (root / compose).read_text()
+        assert deployment.count("ssl=on") == 2
+        assert deployment.count("condition: service_completed_successfully") == 2
+        assert "PS_DATABASE_CA=" in deployment
+        assert "database-ca:/run/database-ca:ro" in deployment

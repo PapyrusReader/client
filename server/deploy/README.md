@@ -14,8 +14,11 @@ books, and off-host backups. Avoid sizing from an untested load estimate; monito
 memory, database storage and replication lag during internal testing. Configure
 SSH key access and a Hetzner firewall allowing SSH from your own IP and public
 TCP 80/443 (UDP 443 is optional for HTTP/3). This Compose project publishes no
-host ports. Databases remain on its private network; only API, sync and the
-Flutter web server join the external `papyrus-edge` network.
+host ports. Only the API, sync and Flutter web services join the external
+`papyrus-edge` network. The databases stay on the private Compose bridge.
+PowerSync requires verified TLS for both logical replication and bucket storage.
+It checks each certificate against the project CA and the Compose hostname
+(`database` or `powersync-storage`).
 
 The registered domain is `papyrus-reader.com`. Use `api.papyrus-reader.com`,
 `sync.papyrus-reader.com` and `app.papyrus-reader.com`.
@@ -188,6 +191,38 @@ docker compose --env-file production.env -f compose.yml logs --tail 100 api powe
 Do not expose logs containing tokens or environment values when asking for help.
 Verify public DNS, SMTP/OAuth, credentials and real-device sync/auth after
 deployment; local container compilation is not a deployment test.
+
+### PowerSync database certificates
+
+Deploy the matching server image, Compose file and PowerSync configuration together.
+The first upgrade recreates the two PostgreSQL containers and keeps their data
+volumes. Allow for a brief interruption. The isolated `database-tls` job issues
+a separate key and certificate for each database. The CA signing key exists
+only in memory during issuance. PowerSync receives only the public CA certificate.
+
+The job reuses existing certificates and checks them on subsequent starts.
+Schedule rotation before the three-year expiry. Check the dates from
+`server/deploy` with the following commands.
+
+```sh
+compose() { docker compose --env-file production.env -f compose.yml "$@"; }
+compose run --rm --entrypoint openssl database-tls x509 -in /certs/database/server.crt -noout -dates
+compose run --rm --entrypoint openssl database-tls x509 -in /certs/powersync-storage/server.crt -noout -dates
+```
+
+During a maintenance window, stop the services before replacing the CA and
+both certificates. Restart them together so all connections use the new CA.
+The same procedure recovers from missing or expired certificates.
+
+```sh
+compose stop powersync api database powersync-storage
+compose run --rm database-tls --rotate
+compose up -d --wait database powersync-storage
+compose up -d --wait api powersync
+```
+
+For development, use `docker compose` from `server/` and substitute `server`
+for `api` if running the API in Docker. Stop any host API process separately.
 
 ### Unattended release job
 

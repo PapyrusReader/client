@@ -5,7 +5,11 @@ COPY pyproject.toml uv.lock README.md ./
 COPY papyrus/ ./papyrus/
 RUN uv sync --locked --no-dev --no-editable
 
-FROM python:3.12-slim AS runtime
+FROM python:3.12-slim AS database-tls
+RUN openssl version
+COPY scripts/provision_database_tls.sh /usr/local/bin/provision-database-tls
+
+FROM database-tls AS runtime
 WORKDIR /app
 RUN groupadd --gid 10001 papyrus && useradd --uid 10001 --gid papyrus --no-create-home papyrus \
     && mkdir -p /var/lib/papyrus/media && chown papyrus:papyrus /var/lib/papyrus/media
