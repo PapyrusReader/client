@@ -363,6 +363,7 @@ class _PhysicalBookContentState extends State<_PhysicalBookContent> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                FormError(_saveError),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(Spacing.md, Spacing.md, Spacing.md, Spacing.md + Spacing.xs),
                   child: CoverImagePicker(
@@ -391,16 +392,10 @@ class _PhysicalBookContentState extends State<_PhysicalBookContent> {
           ],
         ),
         footerPadding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.sm),
-        footer: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_saveError != null) InlineError(_saveError!),
-            BottomSheetFormActions(
-              onCancel: () => Navigator.of(context).pop(),
-              onSave: _canSave && !_saving ? _onSave : null,
-              saveLabel: 'Add',
-            ),
-          ],
+        footer: BottomSheetFormActions(
+          onCancel: () => Navigator.of(context).pop(),
+          onSave: _canSave && !_saving ? _onSave : null,
+          saveLabel: 'Add',
         ),
       ),
     );

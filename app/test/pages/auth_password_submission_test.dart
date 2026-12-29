@@ -101,14 +101,20 @@ void main() {
 
   testWidgets('register submits password exactly as typed', (tester) async {
     setViewport(tester);
+    tester.view.physicalSize = const Size(390, 400);
     final repository = await pumpAuthPage(tester, const RegisterPage());
     await tester.enterText(find.widgetWithText(TextFormField, 'Display name'), 'Reader');
     await tester.enterText(find.widgetWithText(TextFormField, 'Email address'), 'reader@example.com');
     await tester.enterText(find.widgetWithText(TextFormField, 'Password'), ' NewSecureP@ss123 ');
     await tester.enterText(find.widgetWithText(TextFormField, 'Confirm password'), ' NewSecureP@ss123 ');
+    await tester.ensureVisible(find.text('Continue'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Continue'));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(repository.registerPassword, ' NewSecureP@ss123 ');
+    final error = tester.getRect(find.text('Registration failed.'));
+    expect(error.top, greaterThanOrEqualTo(0));
+    expect(error.bottom, lessThan(tester.getTopLeft(find.byType(TextFormField).first).dy));
   });
 
   testWidgets('login does not enforce password creation rules', (tester) async {
@@ -120,7 +126,9 @@ void main() {
     await tester.pump();
     expect(repository.loginPassword, 'short');
     await tester.pump(const Duration(seconds: 8));
-    expect(find.text('Incorrect email or password.'), findsOneWidget);
+    final error = find.text('Incorrect email or password.');
+    expect(error, findsOneWidget);
+    expect(tester.getBottomLeft(error).dy, lessThan(tester.getTopLeft(find.byType(TextFormField).first).dy));
     expect(find.byType(SnackBar), findsNothing);
     await tester.enterText(find.widgetWithText(TextFormField, 'Password'), 'corrected');
     await tester.pump();

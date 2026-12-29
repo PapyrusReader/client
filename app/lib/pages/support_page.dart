@@ -196,6 +196,7 @@ class _SupportPageState extends State<SupportPage> {
                                   'Do not include passwords, private book content, or other personal information.',
                                 ),
                                 const SizedBox(height: Spacing.lg),
+                                FormError(_error),
                                 DropdownButtonFormField<String>(
                                   initialValue: _kind,
                                   isExpanded: true,
@@ -275,10 +276,6 @@ class _SupportPageState extends State<SupportPage> {
                                 if (_attachmentError != null) ...[
                                   const SizedBox(height: Spacing.sm),
                                   InlineError(_attachmentError!),
-                                ],
-                                if (_error != null) ...[
-                                  const SizedBox(height: Spacing.sm),
-                                  InlineError(_error!),
                                 ],
                                 const SizedBox(height: Spacing.lg),
                                 FilledButton(

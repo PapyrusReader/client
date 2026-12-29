@@ -188,6 +188,7 @@ class _AcquisitionEndpointEditorState extends State<AcquisitionEndpointEditor> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                FormError(_messageIsError ? _message : null),
                 _SectionHeading(label: 'Integration'),
                 const SizedBox(height: Spacing.formFieldSpacing),
                 ValidatedTextFormField(
@@ -324,9 +325,9 @@ class _AcquisitionEndpointEditorState extends State<AcquisitionEndpointEditor> {
                     label: const Text('Test connection'),
                   ),
                 ),
-                if (_message != null) ...[
+                if (_message != null && !_messageIsError) ...[
                   const SizedBox(height: Spacing.sm),
-                  if (_messageIsError) InlineError(_message!) else Semantics(liveRegion: true, child: Text(_message!)),
+                  Semantics(liveRegion: true, child: Text(_message!)),
                 ],
               ],
             ),

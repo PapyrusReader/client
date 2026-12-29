@@ -131,6 +131,7 @@ class _CatalogEditorState extends State<CatalogEditor> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            FormError(_error),
             ValidatedTextFormField(
               key: const Key('opds-name'),
               controller: _name,
@@ -196,11 +197,6 @@ class _CatalogEditorState extends State<CatalogEditor> {
                 ),
               ),
             ],
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: Spacing.md),
-                child: InlineError(_error!),
-              ),
           ],
         ),
       ),

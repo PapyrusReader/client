@@ -254,6 +254,7 @@ class _LoginForm extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
+            FormError(error),
             EmailInput(
               labelText: 'Email address',
               controller: emailController,
@@ -281,10 +282,6 @@ class _LoginForm extends StatelessWidget {
               ),
             ),
             const SizedBox(height: Spacing.sm),
-            if (error != null) ...[
-              InlineError(error!),
-              const SizedBox(height: Spacing.md),
-            ],
             AuthContinueButton(
               retryAt: context.watch<AuthProvider?>()?.retryAt,
               isLoading: isLoading,

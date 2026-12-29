@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
-import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/input/validated_text_form_field.dart';
 import 'package:papyrus/widgets/shared/error_feedback.dart';
 
@@ -75,6 +74,7 @@ class _CustomServerDialogState extends State<CustomServerDialog> {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          FormError(_error),
           ValidatedTextFormField(
             controller: _url,
             autofocus: true,
@@ -96,10 +96,6 @@ class _CustomServerDialogState extends State<CustomServerDialog> {
             },
             onFieldSubmitted: (_) => _save(),
           ),
-          if (_error != null) ...[
-            const SizedBox(height: Spacing.md),
-            InlineError(_error!),
-          ],
         ],
       ),
       actions: [

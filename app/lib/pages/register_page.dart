@@ -276,6 +276,7 @@ class _RegisterForm extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
+            FormError(error),
             NameInput(
               labelText: 'Display name',
               controller: displayNameController,
@@ -313,10 +314,6 @@ class _RegisterForm extends StatelessWidget {
               validationDependency: passwordController,
             ),
             const SizedBox(height: Spacing.lg),
-            if (error != null) ...[
-              InlineError(error!),
-              const SizedBox(height: Spacing.md),
-            ],
             AuthContinueButton(
               retryAt: context.watch<AuthProvider?>()?.retryAt,
               isLoading: isLoading,

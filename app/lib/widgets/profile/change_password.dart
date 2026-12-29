@@ -119,6 +119,7 @@ class _ChangePasswordState extends State<ChangePassword> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            FormError(_error),
             if (_forgot)
               Text(_sent ? 'Check your email for a reset link.' : 'Send a password reset link to $email?')
             else ...[
@@ -158,10 +159,6 @@ class _ChangePasswordState extends State<ChangePassword> {
                   onSubmit: _submit,
                 ),
               ],
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: Spacing.md),
-              InlineError(_error!),
             ],
             const SizedBox(height: Spacing.lg),
             Align(

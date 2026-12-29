@@ -188,6 +188,9 @@ class _VerificationPageState extends State<VerificationPage> {
     final theme = Theme.of(context);
     final needsEmail = _needsEmail;
     final requiresVerification = auth.errorCode == 'EMAIL_VERIFICATION_REQUIRED';
+    final deliveryError = _edited || _busy || requiresVerification || auth.errorCode == 'VERIFICATION_TOKEN_INVALID'
+        ? null
+        : auth.error;
     final blocked = _busy || remaining > 0 || retry > 0;
     final seconds = remaining > retry ? remaining : retry;
     final actionLabel = switch (seconds) {
@@ -220,6 +223,7 @@ class _VerificationPageState extends State<VerificationPage> {
             ),
           ),
           const SizedBox(height: Spacing.lg),
+          FormError(deliveryError),
           Form(
             key: _formKey,
             onChanged: () {
@@ -260,13 +264,9 @@ class _VerificationPageState extends State<VerificationPage> {
             ),
           ],
         ],
-        if (!_edited &&
-            !_busy &&
-            auth.error != null &&
-            auth.errorCode != 'VERIFICATION_TOKEN_INVALID' &&
-            auth.errorCode != 'EMAIL_VERIFICATION_REQUIRED') ...[
+        if (!needsEmail && deliveryError != null) ...[
           const SizedBox(height: Spacing.sm),
-          InlineError(auth.error!),
+          InlineError(deliveryError),
         ],
         const SizedBox(height: Spacing.md),
         FilledButton(

@@ -119,7 +119,6 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
           },
         ),
         const SizedBox(height: Spacing.lg),
-        if (_message != null) ...[InlineError(_message!), const SizedBox(height: Spacing.sm)],
         FilledButton(
           onPressed: auth.canEditProfile && !_saving && !_pickingPhoto && hasChanges ? _save : null,
           child: _saving
@@ -137,6 +136,7 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          FormError(_message),
           _buildAvatar(context),
           const SizedBox(height: Spacing.lg),
           fields,

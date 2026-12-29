@@ -1,6 +1,53 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 
+/// Keeps submission feedback above the inputs, even when the form is scrolled.
+class FormError extends StatefulWidget {
+  final String? message;
+
+  const FormError(this.message, {super.key});
+
+  @override
+  State<FormError> createState() => _FormErrorState();
+}
+
+class _FormErrorState extends State<FormError> {
+  @override
+  void initState() {
+    super.initState();
+    _reveal();
+  }
+
+  @override
+  void didUpdateWidget(FormError oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.message != oldWidget.message) {
+      _reveal();
+    }
+  }
+
+  void _reveal() {
+    if (widget.message == null) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.message != null) {
+        Scrollable.ensureVisible(context, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final message = widget.message;
+    if (message == null) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Spacing.md),
+      child: InlineError(message),
+    );
+  }
+}
+
 class InlineError extends StatelessWidget {
   final String message;
   final Widget? action;

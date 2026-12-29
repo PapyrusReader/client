@@ -169,6 +169,7 @@ class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
+              FormError(_error),
               if (recovering)
                 Text.rich(
                   TextSpan(
@@ -204,10 +205,6 @@ class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
                     }
                   },
                 ),
-              ],
-              if (_error != null) ...[
-                const SizedBox(height: Spacing.md),
-                InlineError(_error!),
               ],
             ],
           ),

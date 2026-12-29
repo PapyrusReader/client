@@ -93,6 +93,7 @@ class _FactorLoginPageState extends State<FactorLoginPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        FormError(_error),
         FactorCode(
           errorText: _codeError,
           onChanged: _clearFeedback,
@@ -101,7 +102,6 @@ class _FactorLoginPageState extends State<FactorLoginPage> {
           onSubmit: _submit,
           onModeChanged: (recovery) => setState(() => _recovery = recovery),
         ),
-        if (_error != null) ...[const SizedBox(height: Spacing.sm), InlineError(_error!)],
         const SizedBox(height: Spacing.md),
         AuthContinueButton(isLoading: _busy, onPressed: _submit, isDesktop: desktop, retryAt: _auth.retryAt),
       ],

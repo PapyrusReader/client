@@ -296,6 +296,7 @@ class _ForgotPasswordForm extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
+            FormError(error),
             EmailInput(
               labelText: 'Email address',
               controller: emailController,
@@ -304,10 +305,6 @@ class _ForgotPasswordForm extends StatelessWidget {
               onEditingComplete: onSubmit,
             ),
             const SizedBox(height: Spacing.lg),
-            if (error != null) ...[
-              InlineError(error!),
-              const SizedBox(height: Spacing.md),
-            ],
             AuthContinueButton(isLoading: isLoading, onPressed: onSubmit, isDesktop: isDesktop),
           ],
         ),
@@ -393,6 +390,7 @@ class _SetNewPasswordForm extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
+            FormError(error),
             PasswordInput(
               autofillHints: const [AutofillHints.newPassword],
               labelText: 'New password',
@@ -414,10 +412,6 @@ class _SetNewPasswordForm extends StatelessWidget {
               onFieldSubmitted: (_) => onSubmit(),
             ),
             const SizedBox(height: Spacing.lg),
-            if (error != null) ...[
-              InlineError(error!),
-              const SizedBox(height: Spacing.md),
-            ],
             AuthContinueButton(isLoading: isLoading, onPressed: onSubmit, isDesktop: isDesktop),
           ],
         ),

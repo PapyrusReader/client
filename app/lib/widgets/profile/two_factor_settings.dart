@@ -368,11 +368,8 @@ class _FactorDialogState extends State<_FactorDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SizedBox(height: Spacing.sm),
+              FormError(_error),
               ..._fields(),
-              if (_error != null) ...[
-                const SizedBox(height: Spacing.md),
-                InlineError(_error!),
-              ],
             ],
           ),
         ),
