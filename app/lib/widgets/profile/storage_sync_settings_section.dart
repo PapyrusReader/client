@@ -332,11 +332,13 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
                       settings.activeServerId == server.id ? Icons.radio_button_checked : Icons.radio_button_unchecked,
                     ),
                     title: Text(server.label),
-                    subtitle: Text(server.url),
-                    onTap: () {
-                      settings.selectServer(server.id);
-                      Navigator.pop(sheetContext);
-                    },
+                    subtitle: Text(server.canConnect ? server.url : 'Edit this server to use HTTPS'),
+                    onTap: server.canConnect
+                        ? () {
+                            settings.selectServer(server.id);
+                            Navigator.pop(sheetContext);
+                          }
+                        : null,
                     trailing: PopupMenuButton<String>(
                       popUpAnimationStyle: AppMotion.animationStyle(context),
                       onSelected: (value) {
@@ -371,7 +373,8 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
 
   Future<void> _showCustomServerDialog(BuildContext context, {CustomSyncServer? server}) async {
     final settings = context.read<SyncSettingsProvider>();
-    final urlController = TextEditingController(text: server?.url ?? '');
+    final upgrading = server != null && !server.canConnect;
+    final urlController = TextEditingController(text: upgrading ? server.secureUri.toString() : server?.url ?? '');
     final messenger = ScaffoldMessenger.of(context);
     final snackBarAnimationStyle = AppMotion.animationStyle(context);
 
@@ -383,7 +386,12 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
           title: Text(server == null ? 'Add custom server' : 'Edit custom server'),
           content: TextField(
             controller: urlController,
-            decoration: const InputDecoration(labelText: 'Server URL'),
+            readOnly: upgrading,
+            decoration: InputDecoration(
+              labelText: 'Server URL',
+              helperText: upgrading ? 'Sign in again to reconnect your library.' : null,
+              helperMaxLines: 2,
+            ),
             keyboardType: TextInputType.url,
             autofocus: true,
           ),

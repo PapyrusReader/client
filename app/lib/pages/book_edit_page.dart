@@ -955,9 +955,9 @@ class _BookEditPageState extends State<BookEditPage> {
           contentType: imageMimeType(coverBytes),
         );
       }
-    } catch (error) {
+    } catch (_) {
       if (mounted && context.mounted) {
-        _showSaveError(context, 'Failed to save cover: $error');
+        _showSaveError(context, 'Failed to save the cover. Please try again.');
       }
 
       return;

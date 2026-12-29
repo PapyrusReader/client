@@ -264,8 +264,8 @@ class GoalsProvider extends ChangeNotifier {
       if (records.isNotEmpty) {
         await store.commitTracking(periods: records, repository: target);
       }
-    } catch (error) {
-      saveError = 'Could not save goal history: $error';
+    } catch (_) {
+      saveError = 'Could not save goal history. Please try again.';
     }
 
     if (_pendingSave == request) {

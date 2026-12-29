@@ -77,7 +77,7 @@ void main() {
     await service.activateAuthenticated('other-account');
     await service.upsert(buildTestBook(id: 'book', title: 'Other account'));
     expect(await editor.save(), isFalse);
-    expect(editor.error, contains('Failed to save book'));
+    expect(editor.error, 'Failed to save book. Please try again.');
     expect((await service.getById('book'))?.title, 'Other account');
     await service.activateGuest();
     expect((await service.getById('book'))?.title, 'Original');

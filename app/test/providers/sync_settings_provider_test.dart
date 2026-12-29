@@ -1,4 +1,8 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:papyrus/widgets/profile/sync_server_recovery.dart';
 import 'package:papyrus/auth/papyrus_api_config.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -34,6 +38,80 @@ void main() {
     );
   }
 
+  test('requires secure custom server and discovery URLs', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final requests = <Uri>[];
+
+    final provider = SyncSettingsProvider(
+      prefs,
+      officialConfig: officialConfig(),
+      discoveryFetcher: (url) async {
+        requests.add(url);
+        return DataSyncDiscoverySettings(
+          dataSyncUri: Uri.parse(url.host == 'bad.test' ? 'http://sync.test' : 'https://sync.test'),
+          fileStorageQuotaBytes: null,
+        );
+      },
+    );
+
+    final saved = await provider.addCustomServer('reader.test');
+    expect(saved.url, 'https://reader.test');
+    await expectLater(provider.addCustomServer('http://other.test'), throwsA(isA<SyncSettingsException>()));
+    await expectLater(provider.addCustomServer('https://user@other.test'), throwsA(isA<SyncSettingsException>()));
+    expect(requests, [Uri.parse(saved.url)]);
+    await expectLater(provider.updateCustomServer(saved.id, 'bad.test'), throwsA(isA<SyncSettingsException>()));
+    expect(provider.activeCustomServer?.url, saved.url);
+    await prefs.setString(
+      'sync_custom_servers',
+      prefs.getString('sync_custom_servers')!.replaceAll('https://sync', 'http://sync'),
+    );
+    expect(provider.activeCustomServer?.canConnect, isFalse);
+    expect(() => provider.activeApiConfig, throwsA(isA<SyncSettingsException>()));
+  });
+
+  testWidgets('an HTTPS upgrade keeps the local library but requires a fresh sign-in', (tester) async {
+    const original = 'custom-d867d200d27af628';
+    SharedPreferences.setMockInitialValues({
+      'sync_active_server_id': original,
+      'sync_custom_servers': jsonEncode([
+        {'id': original, 'url': 'http://reader.test', 'label': 'Reader', 'data_sync_url': 'http://sync.test'},
+      ]),
+    });
+
+    final prefs = await SharedPreferences.getInstance();
+    final discovery = DataSyncDiscoverySettings(
+      dataSyncUri: Uri.parse('https://sync.test'),
+      fileStorageQuotaBytes: null,
+    );
+
+    final provider = providerWithFetcher(
+      prefs,
+      discovered: {'https://reader.test': discovery, 'https://other.test': discovery},
+    );
+
+    expect(provider.activeProfileKey, original);
+    expect(() => provider.activeApiConfig, throwsA(isA<SyncSettingsException>()));
+    await expectLater(provider.updateCustomServer(original, 'other.test'), throwsA(isA<SyncSettingsException>()));
+    await tester.pumpWidget(
+      SyncServerRecovery(
+        settings: provider,
+        server: provider.activeCustomServer!,
+        eink: false,
+        child: const SizedBox(key: Key('app')),
+      ),
+    );
+
+    expect(find.byKey(const Key('app')), findsNothing);
+    await tester.tap(find.text('Reconnect with HTTPS'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('app')), findsOneWidget);
+    final restored = providerWithFetcher(prefs);
+    expect(restored.activeProfileKey, original);
+    expect(restored.activeApiConfig.serverBaseUri, Uri.parse('https://reader.test'));
+    expect(restored.activeCustomServer?.canConnect, isTrue);
+    expect(SyncSettingsProvider.credentialNamespace(restored.activeApiConfig, original), isNot(original));
+  });
+
   test('defaults to the official data sync profile with 1 GB file storage', () async {
     final prefs = await SharedPreferences.getInstance();
     final provider = SyncSettingsProvider(prefs, officialConfig: officialConfig());
@@ -63,7 +141,7 @@ void main() {
       },
     );
 
-    final local = await provider.addCustomServer('localhost:8080');
+    final local = await provider.addCustomServer('http://localhost:8080');
     final remote = await provider.addCustomServer('https://reader.example');
     provider.selectServer(local.id);
     final restored = SyncSettingsProvider(prefs, officialConfig: officialConfig());
@@ -89,7 +167,7 @@ void main() {
       },
     );
 
-    await provider.addCustomServer('localhost:8080');
+    await provider.addCustomServer('http://localhost:8080');
 
     await expectLater(
       provider.addCustomServer('http://localhost:8080/'),
@@ -110,7 +188,7 @@ void main() {
       },
     );
 
-    final custom = await provider.addCustomServer('localhost:8080');
+    final custom = await provider.addCustomServer('http://localhost:8080');
     provider.removeCustomServer(custom.id);
     expect(provider.activeServerId, SyncSettingsProvider.officialServerId);
     expect(provider.customServers, isEmpty);

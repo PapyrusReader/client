@@ -465,17 +465,20 @@ class _GoalsPageState extends State<GoalsPage> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: const Text('Goal archived'),
-              action: SnackBarAction(label: 'Undo', onPressed: () => _restore(goal)),
+              action: SnackBarAction(label: 'Undo', onPressed: () => _goalAction(goal, 'restore')),
             ),
           );
         }
       }
-    } catch (error) {
+
+      if (action == 'restore') {
+        await _provider.restoreGoal(goal.id);
+      }
+    } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
+        const message = SnackBar(content: Text('Could not update this goal. Try again.'));
+        ScaffoldMessenger.of(context).showSnackBar(message);
       }
     }
   }
-
-  Future<void> _restore(ReadingGoal goal) => _provider.restoreGoal(goal.id);
 }

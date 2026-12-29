@@ -162,14 +162,24 @@ class _AddGoalSheetState extends State<AddGoalSheet> {
     }
   }
 
-  void _applyPreset(int index) {
-    _type = [GoalType.minutes, GoalType.days, GoalType.books, GoalType.pages, GoalType.books][index];
-    _period = [GoalPeriod.daily, GoalPeriod.weekly, GoalPeriod.yearly, GoalPeriod.weekly, GoalPeriod.custom][index];
-    _target.text = ['30', '5', '12', '100', '1'][index];
-    _scope = index == 4 ? GoalScope.book : GoalScope.library;
+  void _applyPreset(int preset) {
+    const presets = [
+      (GoalType.minutes, GoalPeriod.daily, '30'),
+      (GoalType.days, GoalPeriod.weekly, '5'),
+      (GoalType.books, GoalPeriod.yearly, '12'),
+      (GoalType.pages, GoalPeriod.weekly, '100'),
+      (GoalType.books, GoalPeriod.custom, '1'),
+    ];
+
+    final index = preset >= 0 && preset < presets.length ? preset : 0;
+    final (type, period, target) = presets[index];
+    _type = type;
+    _period = period;
+    _target.text = target;
+    _scope = period == GoalPeriod.custom ? GoalScope.book : GoalScope.library;
     _scopeId = null;
     _bookIds = [];
-    _recurring = index != 4;
+    _recurring = period != GoalPeriod.custom;
   }
 
   @override
@@ -511,11 +521,11 @@ class _AddGoalSheetState extends State<AddGoalSheet> {
       if (mounted) {
         Navigator.pop(context);
       }
-    } catch (error) {
+    } catch (_) {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = error.toString();
+          _error = 'Could not save this goal. Check your selections and try again.';
         });
       }
     }

@@ -249,6 +249,8 @@ async function processEpub({ requestId, bookId, fileData }) {
 // ZIP parsing — central directory only (no seeking from end of local headers)
 // ---------------------------------------------------------------------------
 
+const maxEntryBytes = 32 * 1024 * 1024;
+const maxExtractionBytes = 96 * 1024 * 1024;
 const invalidEpub = "This file doesn't appear to be a valid EPUB";
 
 function zipDirectory(view) {
@@ -295,11 +297,12 @@ function parseZip(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const {start, end, count} = zipDirectory(view);
   const entries = new Map();
+  const budget = {remaining: maxExtractionBytes};
   const decoder = new TextDecoder('utf-8');
   let offset = start;
   for (let i = 0; i < count; i++) {
     const {entry, next} = zipDirectoryEntry(view, offset, end, decoder);
-    entries.set(entry.fileName, entry);
+    entries.set(entry.fileName, {...entry, budget});
     offset = next;
   }
   return entries;
@@ -320,43 +323,56 @@ function getEntryData(bytes, entry) {
   return bytes.subarray(start, end);
 }
 
+function reserveEntry(entry) {
+  const {uncompressedSize: size, compressedSize, budget} = entry;
+  if (compressedSize > maxEntryBytes || size > Math.min(maxEntryBytes, budget.remaining)) {
+    throw new Error('Archive content exceeds the import limit.');
+  }
+  budget.remaining -= size;
+}
+
 /**
  * Inflates (decompresses) a ZIP entry and returns a Uint8Array of the raw bytes.
  * Supports compression methods 0 (stored) and 8 (deflate).
  */
 async function inflateEntry(bytes, entry) {
+  reserveEntry(entry);
+  const {uncompressedSize: size, compressionMethod} = entry;
   const raw = getEntryData(bytes, entry);
-  if (entry.compressionMethod === 0) {
-    // Stored — no compression
+  if (compressionMethod === 0) {
+    if (raw.length !== size) throw new Error(invalidEpub);
     return raw;
   }
-  if (entry.compressionMethod === 8) {
-    // Raw deflate
-    const ds = new DecompressionStream('deflate-raw');
-    const writer = ds.writable.getWriter();
-    const reader = ds.readable.getReader();
+  if (compressionMethod !== 8) throw new Error('Unsupported ZIP compression method.');
+  return inflateDeflate(raw, size);
+}
 
-    writer.write(raw);
-    writer.close();
-
-    const chunks = [];
-    let totalLength = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      totalLength += value.length;
+async function inflateDeflate(raw, size) {
+  // Feed small slices so the decoder cannot expand the entire input before the first read.
+  let position = 0;
+  const compressed = new ReadableStream({
+    pull(controller) {
+      if (position === raw.length) return controller.close();
+      const chunk = raw.subarray(position, position + 4096);
+      position += chunk.length;
+      controller.enqueue(chunk);
+    },
+  });
+  const reader = compressed.pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const result = new Uint8Array(size);
+  let offset = 0;
+  while (true) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    if (offset + value.length > size) {
+      await reader.cancel();
+      throw new Error(invalidEpub);
     }
-
-    const result = new Uint8Array(totalLength);
-    let offset = 0;
-    for (const chunk of chunks) {
-      result.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return result;
+    result.set(value, offset);
+    offset += value.length;
   }
-  throw new Error(`Unsupported ZIP compression method: ${entry.compressionMethod}`);
+  if (offset !== size) throw new Error(invalidEpub);
+  return result;
 }
 
 async function readEpubXml(bytes, zip, path) {

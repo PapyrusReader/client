@@ -5,6 +5,7 @@ import 'package:papyrus/folders/directory_access_factory.dart';
 import 'package:papyrus/folders/folder_import_target.dart';
 import 'package:papyrus/folders/watched_folders.dart';
 import 'package:papyrus/updates/update_controller.dart';
+import 'package:papyrus/widgets/profile/sync_server_recovery.dart';
 import 'package:papyrus/services/reading_device_identity.dart';
 import 'dart:async';
 import 'package:papyrus/powersync/tracking_schema_version.dart';
@@ -80,6 +81,22 @@ Future main() async {
 
   final prefs = await SharedPreferences.getInstance();
   await ReadingDeviceIdentity.initialize(prefs);
+  final settings = SyncSettingsProvider(prefs, officialConfig: PapyrusApiConfig.fromEnvironment());
+  final server = settings.activeCustomServer;
+
+  if (server != null && !server.canConnect) {
+    runApp(
+      SyncServerRecovery(
+        settings: settings,
+        server: server,
+        eink: PreferencesProvider(prefs).isEinkMode,
+        child: Papyrus(prefs: prefs),
+      ),
+    );
+    return;
+  }
+
+  settings.dispose();
   runApp(Papyrus(prefs: prefs));
 }
 
@@ -416,7 +433,8 @@ class _PapyrusState extends State<Papyrus> {
       return factory(config, profileKey);
     }
 
-    final tokenStore = TokenStore(SecureRefreshTokenStorage.scoped(profileKey));
+    final namespace = SyncSettingsProvider.credentialNamespace(config, profileKey);
+    final tokenStore = TokenStore(SecureRefreshTokenStorage.scoped(namespace));
 
     return AuthRepository(
       apiClient: AuthApiClient(config: config),

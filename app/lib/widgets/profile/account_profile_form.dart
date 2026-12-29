@@ -158,6 +158,7 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
     final theme = Theme.of(context);
     final auth = context.watch<AuthProvider>();
     final url = auth.user?.avatarUrl;
+    final avatar = url == null ? null : Uri.tryParse(url);
     final fallback = Icon(Icons.person_outline, size: 40, color: theme.colorScheme.onPrimaryContainer);
 
     Widget photo = fallback;
@@ -166,8 +167,8 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
 
     if (bytes != null) {
       photo = Image.memory(bytes, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback);
-    } else if (url != null && (url.startsWith('https://') || url.startsWith('http://'))) {
-      photo = Image.network(url, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback);
+    } else if (avatar != null && avatar.isScheme('https') && avatar.host.isNotEmpty && avatar.userInfo.isEmpty) {
+      photo = Image.network(avatar.toString(), fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback);
     }
 
     return Tooltip(

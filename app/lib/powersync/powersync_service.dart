@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
@@ -703,7 +706,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
     final fileName = mode == LibraryDatabaseMode.guest
         ? 'papyrus-guest.db'
-        : 'papyrus-account-${_safeFileComponent(_authenticatedProfileKey ?? 'official')}-${_safeFileComponent(_authenticatedUserId ?? 'anonymous')}.db';
+        : accountDatabaseName(_authenticatedProfileKey!, _authenticatedUserId!);
 
     if (kIsWeb) {
       return fileName;
@@ -713,8 +716,18 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     return path.join(directory.path, fileName);
   }
 
-  String _safeFileComponent(String value) {
-    return value.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_');
+  @visibleForTesting
+  static String accountDatabaseName(String profileKey, String userId) {
+    // Keep existing databases and pending writes for Papyrus server identities.
+    final knownProfile = profileKey == 'official' || RegExp(r'^custom-[0-9a-f]{16}$').hasMatch(profileKey);
+    final uuid = RegExp(r'^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$');
+
+    if (knownProfile && uuid.hasMatch(userId)) {
+      return 'papyrus-account-$profileKey-$userId.db';
+    }
+
+    final identity = sha256.convert(utf8.encode(jsonEncode([profileKey, userId])));
+    return 'papyrus-account-v2-$identity.db';
   }
 }
 
