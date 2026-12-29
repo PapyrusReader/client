@@ -10,15 +10,15 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Fetch Debian for both package checks
         run: |
-          image=debian:13-slim
+          image=$(cat ../tools/client/debian-image.txt)
           if ! docker pull "$image"; then
             # Hosted runners can hit Docker Hub login limits. Use the same Docker Official Image from ECR.
             mirror="public.ecr.aws/docker/library/$image"
             docker pull "$mirror"
-            docker tag "$mirror" "$image"
+            echo "PAPYRUS_DEBIAN_REGISTRY=public.ecr.aws/docker/library/" >> "$GITHUB_ENV"
           fi
       - name: Install Linux dependencies
         run: bash ../tools/client/install_linux_build_dependencies.sh
@@ -42,7 +42,7 @@ jobs:
         run: bash ../tools/client/check_packaged_reader.sh v0.0.0+2 v0.0.0+1
       - name: Save native package validation reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-package-validation
           path: app/build/package-smoke-results/
