@@ -148,6 +148,10 @@ class CdicTable {
 
   final List<CdicEntry> entries;
 
+  // A dictionary is shared by every record of a book. Charge both cached
+  // phrases and text copied into each record, including cache hits.
+  int _remainingBytes = 128 * 1024 * 1024;
+
   /// Code length in bits (typically 16 — i.e. up to 65 536 entries per
   /// CDIC record). Stored mostly for diagnostics.
   final int codeBits;
@@ -270,7 +274,17 @@ class _DecompressContext {
   /// loop forever.
   final Set<int> _expanding = <int>{};
 
+  static const _maxDepth = 32;
+  static const _maxRecordBytes = 1024 * 1024;
+  static const _maxPhraseBytes = 64 * 1024;
+
   Uint8List run(Uint8List input) {
+    final limit = _expanding.isEmpty ? _maxRecordBytes : _maxPhraseBytes;
+
+    if (input.length > _maxRecordBytes) {
+      throw HuffCdicException('CDIC payload exceeds decoding limits');
+    }
+
     // Pad with 8 zero bytes so the 64-bit-window reads at the tail are
     // safe. Real text records are 4 KiB so this is cheap.
     final padded = Uint8List(input.length + 8);
@@ -283,7 +297,7 @@ class _DecompressContext {
     var low = view.getUint32(4);
     var n = 32;
 
-    final out = BytesBuilder(copy: false);
+    final out = BytesBuilder();
 
     while (true) {
       if (n <= 0) {
@@ -321,28 +335,52 @@ class _DecompressContext {
       if (bitsLeft < 0) break;
 
       final r = (maxCode - code) >>> (32 - codeLen);
-      if (r < 0 || r >= cdic.entries.length) {
-        throw HuffCdicException(
-          'dictionary index $r out of range '
-          '(table size ${cdic.entries.length})',
-        );
-      }
-      final entry = cdic.entries[r];
-      if (entry.precoded) {
-        out.add(entry.bytes);
-      } else {
-        if (!_expanding.add(r)) {
-          throw HuffCdicException('cycle in CDIC entry $r');
-        }
-        final expanded = run(entry.bytes);
-        _expanding.remove(r);
-        // Cache for subsequent records of the same book.
-        entry.bytes = expanded;
-        entry.precoded = true;
-        out.add(expanded);
-      }
+      _appendPhrase(out, r, limit);
     }
 
     return out.toBytes();
+  }
+
+  void _appendPhrase(BytesBuilder out, int index, int limit) {
+    if (index < 0 || index >= cdic.entries.length) {
+      throw HuffCdicException(
+        'dictionary index $index out of range '
+        '(table size ${cdic.entries.length})',
+      );
+    }
+
+    final bytes = _phrase(index);
+
+    if (bytes.length > limit - out.length ||
+        bytes.length > cdic._remainingBytes) {
+      throw HuffCdicException('CDIC output exceeds decoding limits');
+    }
+
+    cdic._remainingBytes -= bytes.length;
+    out.add(bytes);
+  }
+
+  Uint8List _phrase(int index) {
+    final entry = cdic.entries[index];
+
+    if (entry.precoded) {
+      return entry.bytes;
+    }
+
+    if (_expanding.length >= _maxDepth) {
+      throw HuffCdicException('CDIC entry nesting exceeds decoding limits');
+    }
+
+    if (!_expanding.add(index)) {
+      throw HuffCdicException('cycle in CDIC entry $index');
+    }
+
+    try {
+      entry.bytes = run(entry.bytes);
+      entry.precoded = true;
+      return entry.bytes;
+    } finally {
+      _expanding.remove(index);
+    }
   }
 }

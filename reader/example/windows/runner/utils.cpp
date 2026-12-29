@@ -45,21 +45,23 @@ std::string Utf8FromUtf16(const wchar_t* utf16_string) {
   if (utf16_string == nullptr) {
     return std::string();
   }
-  unsigned int target_length = ::WideCharToMultiByte(
-      CP_UTF8, WC_ERR_INVALID_CHARS, utf16_string,
-      -1, nullptr, 0, nullptr, nullptr)
-    -1; // remove the trailing null character
-  int input_length = (int)wcslen(utf16_string);
-  std::string utf8_string;
-  if (target_length == 0 || target_length > utf8_string.max_size()) {
-    return utf8_string;
-  }
-  utf8_string.resize(target_length);
-  int converted_length = ::WideCharToMultiByte(
-      CP_UTF8, WC_ERR_INVALID_CHARS, utf16_string,
-      input_length, utf8_string.data(), target_length, nullptr, nullptr);
-  if (converted_length == 0) {
+  // The Windows command line holds at most 32767 UTF-16 code units.
+  constexpr int max_utf8_bytes = 32767 * 3;
+  const int required = ::WideCharToMultiByte(
+      CP_UTF8, WC_ERR_INVALID_CHARS, utf16_string, -1, nullptr, 0,
+      nullptr, nullptr);
+  if (required <= 1 || required > max_utf8_bytes) {
     return std::string();
   }
+
+  std::string utf8_string(static_cast<size_t>(required), '\0');
+  const int converted = ::WideCharToMultiByte(
+      CP_UTF8, WC_ERR_INVALID_CHARS, utf16_string, -1, utf8_string.data(),
+      required, nullptr, nullptr);
+  if (converted != required) {
+    return std::string();
+  }
+
+  utf8_string.pop_back();
   return utf8_string;
 }

@@ -1,7 +1,9 @@
 import 'dart:convert';
-import 'package:archive/archive.dart' show ZLibDecoder;
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart' show getAdler32;
+
+import '../../bounded_inflate.dart';
 import '../headers/header_exception.dart';
 
 /// Container format for a font file embedded in a KF8 record.
@@ -31,7 +33,7 @@ enum FontFormat {
 ///
 /// ```
 ///   "FONT"             4 bytes signature
-///   uint32 BE          uncompressed font size (informational)
+///   uint32 BE          uncompressed font size
 ///   uint32 BE          flags
 ///                        bit 0x0001: zlib-compressed payload
 ///                        bit 0x0002: XOR-obfuscated payload
@@ -59,8 +61,7 @@ class FontResource {
   static const int flagObfuscated = 0x0002;
   static const int _xorExtent = 1040;
 
-  /// Declared uncompressed font size from the FONT header. May not match
-  /// the actual decoded size on broken / hand-tampered files.
+  /// Validated uncompressed font size from the FONT header.
   final int uncompressedSize;
 
   /// Raw flags bitfield from the FONT header. Use [hasZlib] / [hasXor]
@@ -99,9 +100,17 @@ class FontResource {
     final xorLen = view.getUint32(16);
     final xorStart = view.getUint32(20);
 
-    if (dStart > record.length) {
+    const maxFontBytes = 16 * 1024 * 1024;
+
+    if (usize == 0 ||
+        usize > maxFontBytes ||
+        record.length - dStart > maxFontBytes + 65536) {
+      throw HeaderException('FONT exceeds the supported size');
+    }
+
+    if (dStart < 24 || dStart > record.length) {
       throw HeaderException(
-        'FONT data offset $dStart is past record end (${record.length})',
+        'Invalid FONT data offset $dStart in record (${record.length})',
       );
     }
     if (xorLen != 0 && xorStart + xorLen > record.length) {
@@ -123,9 +132,7 @@ class FontResource {
 
     if ((fflags & flagObfuscated) != 0) {
       if (xorKey.isEmpty) {
-        throw HeaderException(
-          'FONT marked obfuscated but no XOR key supplied',
-        );
+        throw HeaderException('FONT marked obfuscated but no XOR key supplied');
       }
       final extent = payload.length < _xorExtent ? payload.length : _xorExtent;
       for (var i = 0; i < extent; i++) {
@@ -134,7 +141,9 @@ class FontResource {
     }
 
     if ((fflags & flagZlib) != 0) {
-      payload = Uint8List.fromList(ZLibDecoder().decodeBytes(payload));
+      payload = _inflateFont(payload, usize);
+    } else if (payload.length != usize) {
+      throw HeaderException('FONT size does not match the declared size');
     }
 
     return FontResource._(
@@ -144,6 +153,34 @@ class FontResource {
       xorKey: xorKey,
       format: _sniffFormat(payload),
     );
+  }
+
+  static Uint8List _inflateFont(Uint8List payload, int size) {
+    try {
+      final view = ByteData.sublistView(payload);
+      final header = view.getUint16(0);
+
+      if (header % 31 != 0 ||
+          payload[0] & 15 != 8 ||
+          payload[0] > 0x78 ||
+          payload[1] & 32 != 0) {
+        throw const FormatException();
+      }
+
+      final checksumOffset = payload.length - 4;
+      final data = inflateBounded(
+        Uint8List.sublistView(payload, 2, checksumOffset),
+        size,
+      );
+
+      if (getAdler32(data) != view.getUint32(checksumOffset)) {
+        throw const FormatException();
+      }
+
+      return data;
+    } catch (_) {
+      throw HeaderException('Invalid compressed FONT payload');
+    }
   }
 
   static FontFormat _sniffFormat(Uint8List payload) {

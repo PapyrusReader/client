@@ -333,10 +333,12 @@ final class _DemoLibrary extends StatelessWidget {
           ),
         ),
       );
-    } catch (error) {
+    } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open the file: $error')),
+          const SnackBar(
+            content: Text('Could not open the file. Try another book.'),
+          ),
         );
       }
     }

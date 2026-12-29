@@ -6,8 +6,10 @@ license is retained in LICENSE and included in generated browser worker notices.
 
 Papyrus changes:
 
-- Use archive's pure Dart ZLibDecoder for embedded fonts instead of dart:io,
-  so the same parser runs in browser workers and native isolates.
+- Use archive's pure Dart Inflate with a fixed output buffer for embedded
+  fonts. Validate declared sizes and checksums on native and web.
+- Limit recursive HUFF/CDIC expansion and cumulative book output, and check
+  INDX record ranges and entry-local tag boundaries.
 
 - Resolve KF8 indices relative to the KF8 section in dual-format files, retain
   shared images from the MOBI section, and recognize both boundary conventions.
