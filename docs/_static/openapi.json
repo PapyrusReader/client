@@ -1643,6 +1643,20 @@
         "title": "Body_create_support_issue_v1_support_issues_post",
         "type": "object"
       },
+      "Body_restore_backup_v1_sync_backup__owner__post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_restore_backup_v1_sync_backup__owner__post",
+        "type": "object"
+      },
       "Body_upload_avatar_v1_users_me_avatar_post": {
         "properties": {
           "display_name": {
@@ -16889,6 +16903,175 @@
         "summary": "Create Support Issue",
         "tags": [
           "Support"
+        ]
+      }
+    },
+    "/v1/sync/backup/{owner}": {
+      "get": {
+        "operationId": "export_backup_v1_sync_backup__owner__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export a portable library backup",
+        "tags": [
+          "Sync"
+        ]
+      },
+      "post": {
+        "operationId": "restore_backup_v1_sync_backup__owner__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Attempt"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_restore_backup_v1_sync_backup__owner__post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Replace the signed-in library with a verified backup",
+        "tags": [
+          "Sync"
+        ]
+      }
+    },
+    "/v1/sync/backup/{owner}/resolve/{attempt}": {
+      "post": {
+        "operationId": "resolve_restore_v1_sync_backup__owner__resolve__attempt__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Attempt",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Resolve Restore V1 Sync Backup  Owner  Resolve  Attempt  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm a restore or cancel its pending upload",
+        "tags": [
+          "Sync"
         ]
       }
     },

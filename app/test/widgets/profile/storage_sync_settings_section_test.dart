@@ -119,7 +119,7 @@ void main() {
     testWidgets('desktop offers local backup and restore', (tester) async {
       await tester.pumpWidget(buildSection(isDesktop: true));
       await tester.pumpAndSettle();
-      expect(find.text('Library storage'), findsOneWidget);
+      expect(find.text('File storage'), findsOneWidget);
       expect(find.text('0 B on this device'), findsOneWidget);
       expect(find.byIcon(Icons.chevron_right), findsNWidgets(2));
       expect(find.byType(Icon), findsNWidgets(2));

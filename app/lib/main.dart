@@ -301,6 +301,15 @@ class _PapyrusState extends State<Papyrus> {
         widget._database ??
         PapyrusPowerSyncService(
           deleteCachedCover: _bookImportService.deleteCoverFile,
+          resolveRestore: _authProvider.resolveRestore,
+          clearReplacedDownloads: (scope, ids) async {
+            try {
+              await _bookImportService.clearCachedBookFiles(ids);
+              await _bookImportService.clearCachedCovers(scope);
+            } catch (_) {
+              throw const BackupFailure('Library restored. Some old downloads could not be removed from this device.');
+            }
+          },
           recoverLocalFiles: (library) => LibraryBackup.recover(library, _bookImportService),
           trackingCapability: () => fetchTrackingCapability(_syncSettingsProvider.activeApiConfig),
           connectorFactory: () => PapyrusPowerSyncConnector(

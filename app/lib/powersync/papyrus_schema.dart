@@ -155,6 +155,7 @@ const _timerColumns = [
   Column.text('base_version'),
 ];
 const papyrusAccountSchema = Schema([
+  Table.localOnly('account_restore', [Column.text('attempt'), Column.text('previous_rows'), Column.text('downloads')]),
   Table('reading_timers', _timerColumns),
   Table('reading_goals', _trackingColumns, trackPreviousValues: TrackPreviousValuesOptions(columnFilter: ['payload'])),
   // Requeue a deferred delete after the original local row has already gone.

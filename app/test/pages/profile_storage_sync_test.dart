@@ -338,6 +338,8 @@ void main() {
     expect(find.text('1.0 KB on this device'), findsOneWidget);
 
     Future<void> clear() async {
+      await tester.ensureVisible(find.text('Clear local data'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Clear local data'));
       await tester.pumpAndSettle();
       expect(find.text('Clear local data?'), findsOneWidget);
@@ -455,7 +457,7 @@ void main() {
     );
 
     await tester.pumpAndSettle();
-    expect(find.text('Library storage'), findsOneWidget);
+    expect(find.text('Library storage'), findsNothing);
     expect(find.text('File storage'), findsOneWidget);
     expect(find.text('12 MB on this device'), findsOneWidget);
     expect(find.textContaining('Nothing is sent to Papyrus servers'), findsNothing);
@@ -485,6 +487,8 @@ void main() {
       testBook(id: 'book-1', title: 'Small book', fileSize: 100 * 1024 * 1024),
       testBook(id: 'book-2', title: 'Large book', fileSize: 250 * 1024 * 1024),
     ]);
+    final uploads = MediaUploadQueue(await SharedPreferences.getInstance());
+    await uploads.activateScope(MediaStorageScope(profileKey: 'official', userId: auth.user!.userId));
     final gate = Completer<void>();
     final files = _Files()
       ..localSizes['book-1'] = 100 * 1024 * 1024
@@ -504,6 +508,7 @@ void main() {
         powerSyncService: service,
         screenSize: const Size(1200, 900),
         dataStore: dataStore,
+        mediaUploadQueue: uploads,
         files: files,
         pageBuilder: (_) => const ProfilePage(section: ProfileSection.appearance),
         acquisitionAvailabilityProvider: availability,
@@ -522,7 +527,7 @@ void main() {
     gate.complete();
     await tester.pumpAndSettle();
     expect(find.text('Calculating local usage…'), findsNothing);
-    expect(find.text('Data sync'), findsOneWidget);
+    expect(find.text('Data sync'), findsNothing);
     expect(find.text('Official server'), findsWidgets);
     expect(find.text('Last sync'), findsOneWidget);
     final timestamp = DateFormat.yMMMd().add_jms().format(service.currentSyncState.lastSyncedAt!.toLocal());
@@ -554,6 +559,9 @@ void main() {
     expect(find.widgetWithText(SettingsDestructiveAction, 'Clear local data'), findsOneWidget);
     expect(find.text('Reconnect'), findsOneWidget);
     expect(find.text('Manage servers'), findsNothing);
+    expect(find.text('Export backup'), findsOneWidget);
+    expect(find.text('Restore backup'), findsOneWidget);
+    expect(find.text('Replace your library with a Papyrus backup.'), findsOneWidget);
     expect(find.byKey(const Key('profile-data-sync-card')), findsOneWidget);
     expect(find.byKey(const Key('profile-acquisition-card')), findsNothing);
     expect(find.text('Acquisition'), findsNothing);
@@ -623,6 +631,8 @@ void main() {
 
     await tester.pumpAndSettle();
     expect(find.text('No completed sync yet'), findsOneWidget);
+    await tester.ensureVisible(find.text('Clear local data'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Clear local data'));
     await tester.pumpAndSettle();
     syncSettings.selectServer(custom.id);

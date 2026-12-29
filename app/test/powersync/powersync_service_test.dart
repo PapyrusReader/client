@@ -354,14 +354,16 @@ void main() {
     await first.close();
   });
 
-  test('clearAuthenticatedCache preserves unsynced changes and rejects the wrong profile', () async {
+  test('account backups and cache clearing protect unsynced changes and reject the wrong profile', () async {
     final first = service();
     await first.activateAuthenticated('user-one');
     await first.upsert(_book('account-book'));
     for (final profile in ['official', 'other']) {
+      final scope = MediaStorageScope(profileKey: profile, userId: 'user-one');
+      await expectLater(first.checkAccountBackup(scope), throwsStateError);
       await expectLater(
         first.clearAuthenticatedCache(
-          scope: MediaStorageScope(profileKey: profile, userId: 'user-one'),
+          scope: scope,
           deleteFiles: (_) async => fail('Unsafe cache clear'),
         ),
         throwsStateError,
@@ -409,6 +411,126 @@ void main() {
     expect(await first.getById('after-clear'), isNotNull);
   });
 
+  test('a server restore waits for every old ID while allowing unrelated new rows', () async {
+    final database = PowerSyncDatabase(schema: papyrusAccountSchema, path: path.join(directory.path, 'restore.db'));
+    await database.initialize();
+    addTearDown(database.close);
+    final library = LibraryDatabase(database, () async {}, profileId: 'owner');
+    await library.books.upsert(_book('old-one'));
+    await library.books.upsert(_book('old-two'));
+    await database.execute("INSERT INTO local_removed_books(id) VALUES ('old-history')");
+    final accepted = Completer<void>();
+    var cleared = false;
+    final restoring = library.replaceFromServer(
+      prepare: (_) async => {'old-one'},
+      replace: (_) async {
+        accepted.complete();
+        return true;
+      },
+      clearDownloads: (_) async => cleared = true,
+    );
+    await accepted.future;
+    await database.watch('SELECT * FROM account_restore WHERE attempt IS NULL').firstWhere((rows) => rows.isNotEmpty);
+    await database.execute("DELETE FROM books WHERE id = 'old-one'");
+    await database.execute("INSERT INTO shelves(id) VALUES ('new')");
+    await expectLater(library.books.upsert(_book('stale')), throwsStateError);
+    expect(cleared, isFalse);
+    await database.execute("DELETE FROM books WHERE id = 'old-two'");
+    await restoring.timeout(const Duration(seconds: 5));
+    expect(cleared, isTrue);
+    expect(await database.getAll('SELECT * FROM local_removed_books'), isEmpty);
+    await library.books.upsert(_book('new'));
+  });
+
+  test('reopening a pending restore keeps old rows read-only until replacement', () async {
+    final path = '${directory.path}/pending.db';
+    final database = PowerSyncDatabase(schema: papyrusAccountSchema, path: path);
+    await database.initialize();
+    final library = LibraryDatabase(database, () async {}, profileId: 'owner');
+    await library.books.upsert(_book('old'));
+    final pending = library.replaceFromServer(
+      prepare: (_) async => {'old'},
+      replace: (_) async => true,
+      clearDownloads: (_) async => fail('Downloads must survive an interrupted sync'),
+    );
+    final interrupted = expectLater(pending, throwsStateError);
+    await database.watch('SELECT * FROM account_restore WHERE attempt IS NULL').firstWhere((rows) => rows.isNotEmpty);
+    library.active = false;
+    await database.close();
+    await interrupted;
+
+    final reopened = PowerSyncDatabase(schema: papyrusAccountSchema, path: path);
+    await reopened.initialize();
+    addTearDown(reopened.close);
+    late final LibraryDatabase resumed;
+    resumed = LibraryDatabase(
+      reopened,
+      () async {},
+      profileId: 'owner',
+      onRestoreFinished: () => resumed.enableTracking(),
+    );
+    final cleared = Completer<Set<String>>();
+    await resumed.resumeAccountRestore((ids) async => cleared.complete(ids));
+    await expectLater(resumed.books.upsert(_book('stale')), throwsStateError);
+    await reopened.execute('DELETE FROM books');
+    expect(await cleared.future.timeout(const Duration(seconds: 5)), {'old'});
+    expect(resumed.trackingSupported, isTrue);
+    await resumed.books.upsert(_book('new'));
+  });
+
+  test('an interrupted request is resolved before releasing writes or removing downloads', () async {
+    final db = PowerSyncDatabase(schema: papyrusAccountSchema, path: path.join(directory.path, 'lost.db'));
+    await db.initialize();
+    addTearDown(db.close);
+    final answer = Completer<bool>();
+    final contacted = Completer<String>();
+    final library = LibraryDatabase(
+      db,
+      () async {},
+      profileId: 'owner',
+      resolveRestore: (id) {
+        contacted.complete(id);
+        return answer.future;
+      },
+    );
+    await library.books.upsert(_book('old'));
+    final pending = library.replaceFromServer(
+      prepare: (_) async => {'old'},
+      replace: (attempt) async {
+        expect((await db.get('SELECT attempt FROM account_restore'))['attempt'], attempt);
+        return false;
+      },
+      clearDownloads: (_) async => fail('A cancelled upload must keep downloads'),
+    );
+    final id = await contacted.future;
+    expect((await db.get('SELECT attempt FROM account_restore'))['attempt'], id);
+    await expectLater(library.books.upsert(_book('blocked')), throwsStateError);
+    answer.complete(false);
+    await expectLater(pending, throwsStateError);
+    expect(await db.getAll('SELECT * FROM account_restore'), isEmpty);
+    await library.books.upsert(_book('writable'));
+
+    await db.execute(
+      "INSERT INTO account_restore (id, attempt, previous_rows, downloads) VALUES ('pending', ?, '[]', '[]')",
+      [id],
+    );
+    final released = Completer<void>();
+    final reopened = LibraryDatabase(
+      db,
+      () async {},
+      profileId: 'owner',
+      resolveRestore: (attempt) async {
+        expect(attempt, id);
+        return false;
+      },
+      onRestoreFinished: () async => released.complete(),
+    );
+    await reopened.resumeAccountRestore((_) async => fail('A cancelled upload must keep downloads'));
+    await released.future.timeout(const Duration(seconds: 5));
+    expect(reopened.restoring, isFalse);
+    expect(await db.getAll('SELECT * FROM account_restore'), isEmpty);
+  });
+
   test('clearAuthenticatedCache keeps references until downloaded books are removed', () async {
     final scope = MediaStorageScope(profileKey: 'official', userId: 'user-one');
     final seed = service();
@@ -431,6 +553,14 @@ void main() {
 
     final first = service();
     await first.activateAuthenticated(scope.userId);
+    await first.checkAccountBackup(scope);
+    await expectLater(
+      first.restoreAccountBackup(
+        scope: scope,
+        replace: (_) async => fail('Cannot restore without a sync connection'),
+      ),
+      throwsStateError,
+    );
     await expectLater(
       first.clearAuthenticatedCache(scope: scope, deleteFiles: (_) async => throw StateError('Storage unavailable')),
       throwsStateError,
@@ -438,7 +568,7 @@ void main() {
     expect(await first.getById('account-book'), isNotNull);
     await first.clearAuthenticatedCache(
       scope: scope,
-      deleteFiles: (ids) async => expect(ids, {'account-book'}),
+      deleteFiles: (ids) async => expect(ids, {'account-book', 'physical'}),
     );
     expect(first.mode, LibraryDatabaseMode.authenticated);
     expect(await first.getById('account-book'), isNull);

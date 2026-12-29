@@ -642,7 +642,7 @@ void main() {
       // Navigate to Storage
       await tester.tap(find.widgetWithText(InkWell, 'Storage'));
       await tester.pumpAndSettle();
-      expect(find.text('Library storage'), findsOneWidget);
+      expect(find.text('File storage'), findsOneWidget);
 
       // Navigate to Accessibility
       await tester.tap(find.widgetWithText(InkWell, 'Accessibility'));

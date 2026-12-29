@@ -38,6 +38,11 @@ def _periods_to_preserve(goal: GoalDefinition) -> Iterator[tuple[datetime, datet
         start, end = calendar_period(goal, end)
 
 
+def goal_period_id(goal_id: UUID, start: datetime) -> UUID:
+    microseconds = (start - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
+    return uuid5(NAMESPACE_URL, f"papyrus:goal-period:{goal_id}:{microseconds}")
+
+
 async def preserve_goal_history(session: AsyncSession, user_id: UUID, row: SyncReadingGoal) -> None:
     goal = GoalDefinition.model_validate(row.payload)
 
@@ -45,15 +50,7 @@ async def preserve_goal_history(session: AsyncSession, user_id: UUID, row: SyncR
         at = stop - timedelta(microseconds=1)
         rule = rule_at(goal, at)
 
-        since_epoch = start - datetime(
-            1970,
-            1,
-            1,
-            tzinfo=UTC,
-        )
-
-        microseconds = (since_epoch.days * 86400 + since_epoch.seconds) * 1000000 + since_epoch.microseconds
-        identifier = uuid5(NAMESPACE_URL, f"papyrus:goal-period:{goal.id}:{microseconds}")
+        identifier = goal_period_id(goal.id, start)
         existing = await session.get(SyncGoalPeriod, identifier)
 
         if existing is None:

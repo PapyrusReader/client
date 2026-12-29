@@ -152,6 +152,22 @@ void main() {
     await expectRestoredLibrary();
   });
 
+  test('a book marked physical retains its attached file through repeated restores', () async {
+    final db = await open('mixed');
+    addTearDown(db.close);
+    await db.upsert(
+      Book(id: 'mixed', title: 'Both', author: 'Writer', addedAt: now, isPhysical: true, fileFormat: BookFormat.txt),
+    );
+    await files.storeBookFile('mixed', 'txt', text);
+    final service = LibraryBackup(db, files);
+    final backup = await VerifiedBackup.open(await service.export(), files);
+    await files.deleteBookFile('mixed');
+    await service.restore(backup);
+    await service.restore(backup);
+    expect((await db.getById('mixed'))!.isPhysical, isTrue);
+    expect(await files.getBookFile('mixed'), text);
+  });
+
   test('damaged ZIP and missing source files fail instead of producing partial libraries', () async {
     final bytes = await export();
     final offset = latin1.decode(bytes).indexOf(utf8.decode(text));

@@ -74,7 +74,17 @@ class RemovedBooks {
     final books = <String, Book>{};
 
     for (final table in [if (synced) _local, 'removed_books']) {
-      for (final row in await tx.getAll('SELECT * FROM $table')) {
+      // A local preview belongs only to a queued deletion or a retained server row.
+      // Once a restore replaces the history, old completed books must disappear.
+      final query = table == 'local_removed_books'
+          ? '''
+        SELECT * FROM local_removed_books
+        WHERE id IN (SELECT id FROM removed_books)
+           OR id IN (SELECT json_extract(data, '\$.id') FROM ps_crud
+                     WHERE json_extract(data, '\$.type') = 'books' AND json_extract(data, '\$.op') = 'DELETE')
+      '''
+          : 'SELECT * FROM removed_books';
+      for (final row in await tx.getAll(query)) {
         final id = row['id'] as String;
         if (!visible.contains(id) && _afterReset(row['completed_at'], cutoff) == null) {
           continue;

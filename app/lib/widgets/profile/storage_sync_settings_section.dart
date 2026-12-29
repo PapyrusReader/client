@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/services/library_backup.dart';
 import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/widgets/profile/custom_server_dialog.dart';
@@ -100,18 +101,21 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
 
     final rows = [
       SettingsRow(label: 'File storage', value: summary),
-      _backupRow(restore: false, ready: ready),
-      _backupRow(restore: true, ready: ready),
-      if (_backupError case final error?) InlineError(error),
+      ..._backupRows(ready),
 
       _clearLocalData(canClear && idle ? () => _confirmClearLocalLibrary(context) : null),
       if (_clearLibraryFailed) const InlineError('Could not clear local data. Try again.'),
     ];
 
-    return _storageSection('Library storage', rows);
+    return _storageSection(rows);
   }
 
-  Widget _backupRow({required bool restore, required bool ready}) {
+  List<Widget> _backupRows(bool ready, {MediaStorageScope? account}) => [
+    for (final restore in [false, true]) _backupRow(restore: restore, ready: ready, account: account),
+    if (_backupError case final error?) InlineError(error),
+  ];
+
+  Widget _backupRow({required bool restore, required bool ready, required MediaStorageScope? account}) {
     final status = switch ((restore, _backupStage)) {
       (false, _BackupStage.exporting) => 'Exporting backup…',
       (false, _BackupStage.saving) => 'Saving backup…',
@@ -123,11 +127,11 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     return SettingsRow(
       label: status ?? (restore ? 'Restore backup' : 'Export backup'),
       value: restore
-          ? 'Replace your local library with a Papyrus backup.'
+          ? 'Replace your library with a Papyrus backup.'
           : 'Save your books and reading data in an unencrypted ZIP file.',
       enabled: ready,
       dimWhenDisabled: status == null,
-      onTap: () => _runBackup(restore: restore),
+      onTap: () => _runBackup(restore: restore, account: account),
       trailing: status == null ? null : _backupIndicator(status),
     );
   }
@@ -150,9 +154,9 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     );
   }
 
-  Widget _storageSection(String title, List<Widget> rows, {Key? key}) {
+  Widget _storageSection(List<Widget> rows, {Key? key}) {
     if (widget.isDesktop) {
-      return SettingsCard(key: key, title: title, children: rows);
+      return SettingsCard(key: key, children: rows);
     }
 
     return Column(
@@ -169,6 +173,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
   Widget _buildDataSync(BuildContext context, StorageSyncController controller) {
     final notice = controller.syncNotice;
     final profile = controller.syncSettings.activeProfileKey;
+    final scope = context.watch<MediaUploadQueue>().activeScope;
 
     final rows = <Widget>[
       SettingsRow(label: 'Status', value: _requestingSyncProfile == profile ? 'Reconnecting…' : controller.statusLabel),
@@ -185,6 +190,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
       ),
       SettingsRow(
         label: 'Active server',
+        enabled: _backupStage == null,
         value: controller.dataSyncLabel,
         onTap: () => _showSyncServersSheet(context),
       ),
@@ -197,11 +203,13 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
       if (controller.canReconnect) _reconnectRow(controller),
       if (_failedSyncProfile == profile)
         const InlineError('Could not start sync. Check your connection and try again.'),
+      if (controller.isAuthenticated && scope != null && controller.matchesAccount(scope))
+        ..._backupRows(_backupStage == null && !_clearingCache, account: scope),
       if (controller.canClearAuthenticatedCache) _clearLocalData(_clearAction(controller)),
       ?_cacheFeedback(controller),
     ];
 
-    return _storageSection('Data sync', rows, key: const Key('profile-data-sync-card'));
+    return _storageSection(rows, key: const Key('profile-data-sync-card'));
   }
 
   StorageSyncController _storageSyncController(BuildContext context, List<Book> books) {
@@ -356,7 +364,48 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     );
   }
 
-  Future<void> _runBackup({required bool restore}) async {
+  Future<Uint8List?> _transferAccountBackup(
+    MediaStorageScope account,
+    Uint8List? archive,
+    bool Function() current,
+  ) async {
+    final auth = context.read<AuthProvider>();
+    final files = context.read<BookImportService>();
+    final uploads = context.read<MediaUploadQueue>();
+    final database = context.read<PapyrusPowerSyncService>();
+    void checkUploads() {
+      if (!current()) throw StateError('The active library changed.');
+      if (uploads.pendingTasks.isNotEmpty) {
+        throw const BackupFailure('Finish uploading your books and covers before backing up or restoring.');
+      }
+    }
+
+    if (archive == null) {
+      await database.checkAccountBackup(account);
+      checkUploads();
+      final bytes = await auth.exportBackup(account);
+      if (!current()) return null;
+      await VerifiedBackup.open(bytes, files);
+      return bytes;
+    }
+
+    await database.restoreAccountBackup(
+      scope: account,
+      replace: (attempt) {
+        checkUploads();
+        return auth.restoreBackup(account, archive, attempt);
+      },
+    );
+
+    if (current()) {
+      setState(() => _storageRevision++);
+      // Usage is informational and can refresh after the restore completes.
+      uploads.refreshUsage(auth.fetchMediaUsage).ignore();
+    }
+    return null;
+  }
+
+  Future<void> _runBackup({required bool restore, required MediaStorageScope? account}) async {
     if (_backupStage != null) {
       return;
     }
@@ -365,11 +414,22 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     final database = context.read<PapyrusPowerSyncService>();
     final folders = context.read<WatchedFolders?>();
     final repository = database.scopedBooks;
-    bool current() => mounted && auth.isOfflineMode && !auth.isDeletingGuestAccount && repository.isCurrent;
+    final uploads = context.read<MediaUploadQueue>();
+    final settings = context.read<SyncSettingsProvider>();
+    final files = context.read<BookImportService>();
+    bool current() =>
+        mounted &&
+        repository.isCurrent &&
+        (account == null
+            ? auth.isOfflineMode && !auth.isDeletingGuestAccount
+            : auth.isSignedIn &&
+                  auth.user?.userId == account.userId &&
+                  settings.activeProfileKey == account.profileKey &&
+                  uploads.activeScope == account);
 
     final service = LibraryBackup(
       database,
-      context.read<BookImportService>(),
+      files,
       onProgress: (progress) {
         if (mounted) {
           _backupProgress.value = progress;
@@ -384,7 +444,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     });
 
     try {
-      final backup = restore ? await _chooseBackup() : null;
+      final backup = restore ? await _chooseBackup(current) : null;
 
       if ((restore && backup == null) || !current()) {
         return;
@@ -403,8 +463,10 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
           return;
         }
 
-        if (backup != null) {
-          await service.restore(backup);
+        if (account != null) {
+          bytes = await _transferAccountBackup(account, backup?.bytes, current);
+        } else if (backup != null) {
+          await service.restore(backup.verified);
         } else {
           bytes = await service.export();
         }
@@ -437,9 +499,15 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     } catch (error) {
       if (current()) {
         setState(
-          () => _backupError = error is BackupFailure
-              ? error.message
-              : 'Couldn’t ${restore ? 'restore' : 'export'} the backup. Check available storage and try again.',
+          () => _backupError = switch (error) {
+            BackupFailure() => error.message,
+            AuthApiException(statusCode: 404 || 405) => 'This server doesn’t support library backups yet.',
+            AuthApiException(statusCode: 409 || 429) => error.message,
+            StateError() when account != null => error.message,
+            _ when account != null =>
+              'Couldn’t ${restore ? 'restore' : 'export'} the backup. Check your connection and available storage.',
+            _ => 'Couldn’t ${restore ? 'restore' : 'export'} the backup. Check available storage and try again.',
+          },
         );
       }
     } finally {
@@ -449,7 +517,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     }
   }
 
-  Future<VerifiedBackup?> _chooseBackup() async {
+  Future<({VerifiedBackup verified, Uint8List bytes})?> _chooseBackup(bool Function() current) async {
     final files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
 
     if (files.isEmpty || !mounted) {
@@ -464,9 +532,10 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     }
 
     final storage = context.read<BookImportService>();
-    final backup = await VerifiedBackup.open(await files.single.readAsBytes(), storage);
+    final bytes = await files.single.readAsBytes();
+    final backup = await VerifiedBackup.open(bytes, storage);
 
-    if (!mounted) {
+    if (!mounted || !current()) {
       return null;
     }
 
@@ -477,12 +546,12 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
       title: 'Restore backup?',
       message:
           'This backup contains $count ${maybePluralize(count, 'book')}. '
-          'Restoring it will replace all books and reading data in your local library. You can’t undo this.',
+          'Restoring it will replace all books and reading data in your library. You can’t undo this.',
       actionLabel: 'Restore',
       destructive: true,
     );
 
-    return confirmed ? backup : null;
+    return confirmed ? (verified: backup, bytes: bytes) : null;
   }
 
   Future<void> _confirmClearLocalLibrary(BuildContext context) async {
@@ -537,7 +606,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
   VoidCallback? _clearAction(StorageSyncController controller) {
     final uploads = context.watch<MediaUploadQueue>();
     final scope = uploads.activeScope;
-    if (_clearingCache || scope == null || !controller.matchesAccount(scope)) {
+    if (_clearingCache || _backupStage != null || scope == null || !controller.matchesAccount(scope)) {
       return null;
     }
 

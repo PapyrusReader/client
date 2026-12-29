@@ -20,7 +20,7 @@ class RestoreJournal {
     await tx.execute("INSERT INTO restore_files VALUES (?, 'pending', NULL, 0)", [_token]);
 
     final previous = {
-      for (final row in await tx.getAll('SELECT id, file_format, is_physical FROM books'))
+      for (final row in await tx.getAll('SELECT id, file_format, file_hash, is_physical FROM books'))
         row['id'] as String: PowerSyncBookMapper.fromRow(row),
     };
 

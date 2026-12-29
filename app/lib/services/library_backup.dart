@@ -18,6 +18,9 @@ const _manifest = 'papyrus.json';
 const _version = 1;
 
 String _bookPath(Book book) => 'books/${book.id}.${book.fileFormat?.name ?? 'bin'}';
+// A physical copy can also have an imported ebook attached.
+bool _hasAttachment(Book book) => !book.isPhysical || book.fileFormat != null || book.fileHash != null;
+
 String _coverPath(Book book) => 'covers/${book.id}';
 
 // Bound each transfer even when a single book occupies most of the archive.
@@ -81,7 +84,7 @@ class LibraryBackup {
     }
 
     for (final (index, book) in data.books.indexed) {
-      if (!book.isPhysical) {
+      if (_hasAttachment(book)) {
         final bytes = await _files.getBookFile(book.id);
 
         if (bytes == null || !await _validBook(_files, book, bytes)) {
@@ -154,7 +157,7 @@ class _RestoreFiles {
     }
 
     for (final book in previous.values) {
-      if (!book.isPhysical) {
+      if (_hasAttachment(book)) {
         await journal.record(book.id, book.fileFormat?.name ?? 'bin', null, obsolete: true);
       }
 
@@ -177,7 +180,7 @@ class _RestoreFiles {
 
   Future<void> _prepareBook(Book book, Book? old, RestoreJournalWriter journal) async {
     final id = book.id;
-    final owned = old != null && !old.isPhysical;
+    final owned = old != null && _hasAttachment(old);
 
     // Account files share the book directory. Only replace files owned by this library.
     if (!owned && await files.hasBookFile(id)) {
@@ -186,7 +189,7 @@ class _RestoreFiles {
 
     final extension = old?.fileFormat?.name ?? 'bin';
 
-    if (book.isPhysical) {
+    if (!backup._files.containsKey(_bookPath(book))) {
       if (owned) {
         await journal.record(id, extension, null, obsolete: true);
       }
@@ -309,7 +312,7 @@ class VerifiedBackup {
         throw const FormatException();
       }
 
-      if (!book.isPhysical) {
+      if (_hasAttachment(book)) {
         expected++;
 
         if (!await _validBook(storage, book, _files[_bookPath(book)]!)) {

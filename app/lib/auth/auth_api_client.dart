@@ -284,6 +284,50 @@ class AuthApiClient {
     return UserDirectory.fromJson(await _getJson(uri, accessToken: accessToken));
   }
 
+  Future<Uint8List> exportBackup(String token, String owner) async {
+    final response = await _httpClient.get(
+      config.endpoint('/sync/backup/$owner'),
+      headers: {..._authHeaders(token), 'Accept': 'application/zip'},
+    );
+
+    if (response.statusCode == 200) return response.bodyBytes;
+    _decodeResponse(response);
+    throw const AuthApiException(statusCode: 0, message: 'Backup download failed');
+  }
+
+  /// A missing acknowledgement must be resolved before allowing further edits.
+  Future<bool> restoreBackup(String token, String owner, Uint8List bytes, String attempt) async {
+    final request = http.MultipartRequest('POST', config.endpoint('/sync/backup/$owner', {'attempt': attempt}))
+      ..headers.addAll(_authHeaders(token))
+      ..files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: 'papyrus.zip',
+          contentType: MediaType('application', 'zip'),
+        ),
+      );
+    final http.Response response;
+    try {
+      response = await http.Response.fromStream(await _httpClient.send(request));
+    } catch (_) {
+      return false;
+    }
+    if (response.statusCode == 204) return true;
+    if (response.statusCode >= 400 && response.statusCode < 500 && response.statusCode != 408) {
+      _decodeResponse(response);
+    }
+    return false;
+  }
+
+  Future<bool> resolveRestore(String token, String owner, String attempt) async {
+    final response = await _httpClient.post(
+      config.endpoint('/sync/backup/$owner/resolve/$attempt'),
+      headers: _authHeaders(token),
+    );
+    return _decodeResponse(response)['committed'] as bool;
+  }
+
   Future<MediaStorageUsage> fetchMediaUsage(String accessToken) async {
     final json = await _getJson(config.endpoint('/media/usage'), accessToken: accessToken);
     return MediaStorageUsage.fromJson(json);

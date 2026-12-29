@@ -6,6 +6,8 @@ import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/auth/auth_models.dart';
 import 'package:papyrus/auth/auth_repository.dart';
+import 'package:papyrus/media/media_models.dart';
+import 'package:papyrus/media/media_storage_scope.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
 import 'package:papyrus/services/guest_profile_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -643,6 +645,30 @@ class AuthProvider extends ChangeNotifier {
       return delivery.message;
     });
   }
+
+  AuthApiClient _backupClient(MediaStorageScope scope) {
+    if (scope.profileKey != _profileKey || scope.userId != _signedInUser?.userId) {
+      throw StateError('The active account changed.');
+    }
+    return _repository.apiClient;
+  }
+
+  Future<Uint8List> exportBackup(MediaStorageScope scope) {
+    final api = _backupClient(scope);
+    return withFreshAccessToken((token) => api.exportBackup(token, scope.userId));
+  }
+
+  Future<bool> restoreBackup(MediaStorageScope scope, Uint8List bytes, String attempt) {
+    final api = _backupClient(scope);
+    return withFreshAccessToken((token) => api.restoreBackup(token, scope.userId, bytes, attempt));
+  }
+
+  Future<bool> resolveRestore(MediaStorageScope scope, String attempt) {
+    final api = _backupClient(scope);
+    return withFreshAccessToken((token) => api.resolveRestore(token, scope.userId, attempt));
+  }
+
+  Future<MediaStorageUsage> fetchMediaUsage() => _repository.fetchMediaUsage();
 
   Future<Uint8List> downloadMedia(String assetId) {
     if (hasOfflineAccount) {

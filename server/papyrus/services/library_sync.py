@@ -46,7 +46,10 @@ def validate_entity_fields(table: str, values: dict[str, Any]) -> None:
 
 async def validate_and_write_row(session: AsyncSession, target: MutationTarget, payload: dict[str, Any]) -> int:
     if target.table in TRACKING_SCHEMAS:
-        payload = await validate_tracking_mutation(session, target, payload)
+        validated = await validate_tracking_mutation(session, target, payload)
+        if validated is None:
+            return 0
+        payload = validated
 
     values = converted_values(target.table, payload)
 

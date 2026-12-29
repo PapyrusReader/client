@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show debugPrint;
@@ -19,6 +20,7 @@ import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/timer/reading_timer.dart';
 import 'package:powersync/powersync.dart';
 import 'package:sqlite_async/sqlite_async.dart';
+import 'package:uuid/uuid.dart';
 
 /// A handle bound to one opened library, invalidated before a profile switch.
 class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, ReadingTimerRepository {
@@ -27,7 +29,16 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
   final String? profileId;
   bool supportsStatisticsReset = false;
   bool supportsArchivedGoalDeletion = false;
-  bool active = true;
+  bool _active = true;
+  StreamIterator<bool>? _replacement;
+  bool get active => _active;
+
+  set active(bool value) {
+    _active = value;
+    if (!value) unawaited(_replacement?.cancel());
+  }
+
+  bool restoring = false;
   int trackingSchemaVersion = 0;
   bool get trackingSupported => trackingSchemaVersion == currentTrackingSchemaVersion;
   set trackingSupported(bool value) => trackingSchemaVersion = value ? currentTrackingSchemaVersion : 0;
@@ -35,7 +46,10 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
   @override
   bool get isCurrent => active;
 
-  LibraryDatabase(this.database, this.onWrite, {this.profileId});
+  final Future<bool> Function(String attempt)? resolveRestore;
+  final Future<void> Function()? onRestoreFinished;
+
+  LibraryDatabase(this.database, this.onWrite, {this.profileId, this.resolveRestore, this.onRestoreFinished});
 
   late final shelves = SqlEntityRepository(this, shelfRowMapper);
   late final tags = SqlEntityRepository(this, tagRowMapper);
@@ -66,6 +80,9 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
 
     await database.writeTransaction((tx) async {
       checkActive();
+      if (restoring) {
+        throw StateError('Wait for your restored library to finish syncing before making changes.');
+      }
       await action(tx);
     });
 
@@ -77,6 +94,125 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
         debugPrint('Could not refresh pending library writes: $error');
       }
     }
+  }
+
+  // The server assigns new IDs on restore. The statistics reset keeps its
+  // account ID, so use its server-assigned modification time instead.
+  static final _restoreKeys = {
+    for (final name in libraryTableNames)
+      if (name != 'tracking_staging') name: name == 'statistics_resets' ? 'updated_at' : 'id',
+  };
+  static final _previousRows = _restoreKeys.entries
+      .map((entry) => '(SELECT json_group_array(${entry.value}) FROM ${entry.key}) AS ${entry.key}')
+      .join(', ');
+  static final _remainingRows = _restoreKeys.entries
+      .map((entry) => 'SELECT 1 FROM ${entry.key} WHERE ${entry.value} IN (SELECT value FROM json_each(?))')
+      .join(' UNION ALL ');
+
+  Future<void> replaceFromServer({
+    required Future<Set<String>> Function(SqliteWriteContext) prepare,
+    required Future<bool> Function(String attempt) replace,
+    required Future<void> Function(Set<String>) clearDownloads,
+  }) async {
+    final attempt = const Uuid().v4();
+    final (previous, downloads) = await database.writeTransaction((tx) async {
+      checkActive();
+      if (restoring) throw StateError('A restore is already in progress.');
+      final ids = await prepare(tx);
+      final keys = await tx.get('SELECT $_previousRows');
+      final previous = [for (final name in _restoreKeys.keys) keys[name]];
+      await tx.execute(
+        "INSERT INTO account_restore (id, attempt, previous_rows, downloads) VALUES ('pending', ?, ?, ?)",
+        [attempt, jsonEncode(previous), jsonEncode(ids.toList())],
+      );
+      return (previous, ids);
+    });
+    restoring = true;
+    final bool acknowledged;
+    try {
+      acknowledged = await replace(attempt);
+    } catch (_) {
+      // Validation and explicit rejection leave the original library intact.
+      await _releaseRestore();
+      rethrow;
+    }
+
+    await _finishReplacement(previous, () => clearDownloads(downloads), acknowledged ? null : attempt).timeout(
+      const Duration(seconds: 30),
+      onTimeout: () {
+        throw StateError('Restore pending. Reconnect to finish syncing.');
+      },
+    );
+  }
+
+  Future<void> resumeAccountRestore(Future<void> Function(Set<String>) clearDownloads) async {
+    final row = await database.getOptional("SELECT * FROM account_restore WHERE id = 'pending'");
+    if (row == null) return;
+    final previous = jsonDecode(row['previous_rows'] as String) as List;
+    final downloads = (jsonDecode(row['downloads'] as String) as List).cast<String>().toSet();
+    restoring = true;
+    unawaited(
+      _finishReplacement(previous, () => clearDownloads(downloads), row['attempt'] as String?).catchError((
+        Object error,
+      ) {
+        if (active) debugPrint('Could not finish the pending restore: $error');
+      }),
+    );
+  }
+
+  Future<void> _releaseRestore() async {
+    await database.execute("DELETE FROM account_restore WHERE id = 'pending'");
+    restoring = false;
+    if (active) await onRestoreFinished?.call();
+  }
+
+  Future<bool> _resolveAttempt(String attempt) async {
+    final resolve = resolveRestore;
+    if (resolve == null) throw StateError('No account restore resolver.');
+    while (active) {
+      try {
+        return await resolve(attempt);
+      } catch (_) {
+        await Future<void>.delayed(const Duration(seconds: 10));
+      }
+    }
+    throw StateError('Library closed before restore completed.');
+  }
+
+  Future<void> _finishReplacement(
+    List<Object?> previous,
+    Future<void> Function() clearDownloads,
+    String? attempt,
+  ) async {
+    if (attempt != null && !await _resolveAttempt(attempt)) {
+      checkActive();
+      await _releaseRestore();
+      throw StateError('Restore was cancelled. Your library is unchanged.');
+    }
+    checkActive();
+    // A restart can also resolve the original attempt if this update fails.
+    try {
+      await database.execute("UPDATE account_restore SET attempt = NULL WHERE id = 'pending'");
+    } catch (error) {
+      debugPrint('Could not save restore acknowledgement: $error');
+    }
+    final pending = database.watch(
+      '$_remainingRows LIMIT 1',
+      parameters: previous,
+      triggerOnTables: _restoreKeys.keys.toList(),
+    );
+    checkActive();
+    final changes = _replacement = StreamIterator(pending.map((rows) => rows.isEmpty).where((applied) => applied));
+    try {
+      if (!await changes.moveNext()) throw StateError('Library closed before restore completed.');
+    } finally {
+      _replacement = null;
+      await changes.cancel();
+    }
+    checkActive();
+    await database.execute('DELETE FROM local_removed_books');
+    await _releaseRestore();
+    if (active) await clearDownloads();
   }
 
   Future<void> upsert(String table, Map<String, Object?> row, {Map<String, Object?>? previous}) =>

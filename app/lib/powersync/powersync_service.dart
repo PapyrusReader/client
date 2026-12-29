@@ -60,6 +60,8 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
   final bool connectAuthenticated;
   final Future<TrackingCapability> Function()? trackingCapability;
   final Future<void> Function(MediaStorageScope scope, String id)? deleteCachedCover;
+  final Future<void> Function(MediaStorageScope scope, Set<String> ids)? clearReplacedDownloads;
+  final Future<bool> Function(MediaStorageScope scope, String attempt)? resolveRestore;
 
   @override
   TrackingRepository get trackingRepository => _activeLibrary;
@@ -167,6 +169,8 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     this.connectAuthenticated = true,
     this.trackingCapability,
     this.deleteCachedCover,
+    this.clearReplacedDownloads,
+    this.resolveRestore,
   });
 
   LibraryDatabaseMode? get mode => _mode;
@@ -250,24 +254,61 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     });
   }
 
+  Future<void> checkAccountBackup(MediaStorageScope scope) => _runModeOperation(() async {
+    _checkAccount(scope);
+    await _requireDatabase().readTransaction(_checkBackupReady);
+  });
+
+  Future<void> _checkBackupReady(SqliteReadContext tx) async {
+    if (_activeLibrary.restoring) {
+      throw StateError('Wait for your restored library to finish syncing.');
+    }
+    if (await _hasPendingChanges(tx) ||
+        await tx.getOptional("SELECT id FROM reading_timers WHERE status = 'active' LIMIT 1") != null) {
+      throw StateError('Finish your reading timer and sync pending changes before backing up or restoring.');
+    }
+  }
+
+  Future<void> restoreAccountBackup({
+    required MediaStorageScope scope,
+    required Future<bool> Function(String attempt) replace,
+  }) => _runModeOperation(() async {
+    _checkAccount(scope);
+    final library = _activeLibrary;
+    final database = library.database;
+    await library.replaceFromServer(
+      prepare: (tx) async {
+        await _checkBackupReady(tx);
+        final status = database.currentStatus;
+        if (!status.connected || status.hasSynced != true || status.downloading || status.downloadError != null) {
+          throw StateError('Connect and finish syncing before restoring your library.');
+        }
+        return _downloadableBooks(tx);
+      },
+      replace: replace,
+      clearDownloads: (ids) async => clearReplacedDownloads?.call(scope, ids),
+    );
+  });
+
+  void _checkAccount(MediaStorageScope scope) {
+    if (_mode != LibraryDatabaseMode.authenticated ||
+        _authenticatedUserId != scope.userId ||
+        _authenticatedProfileKey != scope.profileKey) {
+      throw StateError('The active library changed. Reopen Storage and try again.');
+    }
+  }
+
   /// Keep the active account and its file references intact until cleanup succeeds.
   Future<void> clearAuthenticatedCache({
     required MediaStorageScope scope,
     required Future<void> Function(Set<String> bookIds) deleteFiles,
   }) {
     return _runModeOperation(() async {
-      if (_mode != LibraryDatabaseMode.authenticated ||
-          _authenticatedUserId != scope.userId ||
-          _authenticatedProfileKey != scope.profileKey) {
-        throw StateError('The active library changed. Reopen Storage and try again.');
-      }
+      _checkAccount(scope);
 
       final database = _requireDatabase();
       await database.readTransaction(_checkCacheCanBeCleared);
-      final rows = await database.getAll(
-        "SELECT id FROM books WHERE COALESCE(is_physical, 0) = 0 AND trim(file_media_id) <> ''",
-      );
-      await deleteFiles({for (final row in rows) row['id'] as String});
+      await deleteFiles(await database.readTransaction(_downloadableBooks));
 
       // Drain in-flight writes and stop new ones before releasing the writer lock.
       final library = _activeLibrary;
@@ -290,11 +331,21 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     });
   }
 
-  Future<void> _checkCacheCanBeCleared(SqliteReadContext tx) async {
-    final pending = await tx.getOptional(
-      'SELECT 1 FROM ps_crud UNION ALL SELECT 1 FROM tracking_staging LIMIT 1',
+  Future<Set<String>> _downloadableBooks(SqliteReadContext tx) async {
+    final rows = await tx.getAll(
+      "SELECT id FROM books WHERE trim(file_media_id) <> ''",
     );
-    if (pending != null) {
+    return {for (final row in rows) row['id'] as String};
+  }
+
+  Future<bool> _hasPendingChanges(SqliteReadContext tx) async =>
+      await tx.getOptional('SELECT 1 FROM ps_crud UNION ALL SELECT 1 FROM tracking_staging LIMIT 1') != null;
+
+  Future<void> _checkCacheCanBeCleared(SqliteReadContext tx) async {
+    if (_activeLibrary.restoring) {
+      throw StateError('Wait for your restored library to finish syncing.');
+    }
+    if (await _hasPendingChanges(tx)) {
       throw StateError('Sync pending changes before clearing local data.');
     }
   }
@@ -379,7 +430,16 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     );
 
     await database.initialize();
-    final library = LibraryDatabase(database, _refreshPendingWrites, profileId: authenticatedUserId);
+    final scope = mode == LibraryDatabaseMode.authenticated
+        ? MediaStorageScope(profileKey: authenticatedProfileKey!, userId: authenticatedUserId!)
+        : null;
+    final library = LibraryDatabase(
+      database,
+      _refreshPendingWrites,
+      profileId: authenticatedUserId,
+      resolveRestore: scope == null || resolveRestore == null ? null : (attempt) => resolveRestore!(scope, attempt),
+      onRestoreFinished: connectAuthenticated ? _prepareTracking : null,
+    );
 
     if (mode == LibraryDatabaseMode.guest) {
       try {
@@ -396,6 +456,9 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     _library!.supportsArchivedGoalDeletion = mode == LibraryDatabaseMode.guest;
     _library!.trackingSupported = mode == LibraryDatabaseMode.guest;
     await _library!.migrateTimer();
+    if (scope != null) {
+      await library.resumeAccountRestore((ids) async => clearReplacedDownloads?.call(scope, ids));
+    }
     _watchBooks(database);
 
     if (mode == LibraryDatabaseMode.authenticated && connectAuthenticated) {
@@ -415,6 +478,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
   Future<void> _prepareTracking() {
     final library = _activeLibrary;
+    if (library.restoring) return Future.value();
     final pending = _trackingPreparation;
 
     if (pending != null && identical(_trackingLibrary, library)) {
