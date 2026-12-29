@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/utils/responsive.dart';
@@ -35,6 +36,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
   final _confirmPasswordFocusNode = FocusNode();
 
   bool _isLoading = false;
+  String? _error;
   bool _emailSent = false;
   bool _passwordReset = false;
 
@@ -60,7 +62,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
 
     FocusScope.of(context).unfocus();
     setState(() => _isLoading = true);
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    _clearError();
 
     try {
       final message = await context.read<AuthProvider>().forgotPassword(_emailController.text.trim());
@@ -71,7 +73,10 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
 
       setState(() {
         _isLoading = false;
-        _emailSent = true;
+        _emailSent = message != null;
+        if (!_emailSent) {
+          _error = context.read<AuthProvider>().error ?? 'Couldn’t send the reset link. Try again.';
+        }
       });
 
       if (message != null) {
@@ -83,7 +88,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       }
 
       setState(() => _isLoading = false);
-      _showErrorSnackBar('An error occurred. Please try again.');
+      _showError('Couldn’t reset your password. Try again.');
     }
   }
 
@@ -95,7 +100,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     final resetToken = widget.resetToken;
 
     if (resetToken == null || resetToken.isEmpty) {
-      _showErrorSnackBar('Password reset link is invalid.');
+      _showError('Password reset link is invalid.');
       return;
     }
 
@@ -105,7 +110,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
 
     FocusScope.of(context).unfocus();
     setState(() => _isLoading = true);
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    _clearError();
 
     try {
       final message = await context.read<AuthProvider>().resetPassword(
@@ -118,7 +123,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       }
 
       if (message == null) {
-        _showErrorSnackBar(context.read<AuthProvider>().error ?? 'Failed to reset password.');
+        _showError(context.read<AuthProvider>().error ?? 'Failed to reset password.');
         setState(() => _isLoading = false);
         return;
       }
@@ -135,7 +140,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       }
 
       setState(() => _isLoading = false);
-      _showErrorSnackBar('An error occurred. Please try again.');
+      _showError('Couldn’t reset your password. Try again.');
     }
   }
 
@@ -166,15 +171,14 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     );
   }
 
-  void _showErrorSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      snackBarAnimationStyle: AppMotion.animationStyle(context),
-      SnackBar(
-        duration: const Duration(seconds: 5),
-        content: Text(message, style: TextStyle(color: Theme.of(context).colorScheme.onError)),
-        backgroundColor: Theme.of(context).colorScheme.error,
-      ),
-    );
+  void _showError(String message) {
+    setState(() => _error = message);
+  }
+
+  void _clearError() {
+    if (_error != null) {
+      setState(() => _error = null);
+    }
   }
 
   void _navigateToLogin() {
@@ -197,6 +201,8 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         confirmPasswordController: _confirmPasswordController,
         passwordFocusNode: _passwordFocusNode,
         confirmPasswordFocusNode: _confirmPasswordFocusNode,
+        error: _error,
+        onChanged: _clearError,
         isLoading: _isLoading,
         isDesktop: isDesktop,
         onSubmit: _handleSetNewPassword,
@@ -213,6 +219,8 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       formKey: _formKey,
       emailController: _emailController,
       emailFocusNode: _emailFocusNode,
+      error: _error,
+      onChanged: _clearError,
       isLoading: _isLoading,
       onSubmit: _handleResetPassword,
       isDesktop: isDesktop,
@@ -261,6 +269,8 @@ class _ForgotPasswordForm extends StatelessWidget {
   final GlobalKey<FormState> formKey;
   final TextEditingController emailController;
   final FocusNode emailFocusNode;
+  final String? error;
+  final VoidCallback onChanged;
   final bool isLoading;
   final VoidCallback onSubmit;
   final bool isDesktop;
@@ -269,6 +279,8 @@ class _ForgotPasswordForm extends StatelessWidget {
     required this.formKey,
     required this.emailController,
     required this.emailFocusNode,
+    required this.error,
+    required this.onChanged,
     required this.isLoading,
     required this.onSubmit,
     required this.isDesktop,
@@ -279,6 +291,7 @@ class _ForgotPasswordForm extends StatelessWidget {
     return AutofillGroup(
       child: Form(
         key: formKey,
+        onChanged: onChanged,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -291,6 +304,10 @@ class _ForgotPasswordForm extends StatelessWidget {
               onEditingComplete: onSubmit,
             ),
             const SizedBox(height: Spacing.lg),
+            if (error != null) ...[
+              InlineError(error!),
+              const SizedBox(height: Spacing.md),
+            ],
             AuthContinueButton(isLoading: isLoading, onPressed: onSubmit, isDesktop: isDesktop),
           ],
         ),
@@ -343,6 +360,8 @@ class _SetNewPasswordForm extends StatelessWidget {
   final TextEditingController confirmPasswordController;
   final FocusNode passwordFocusNode;
   final FocusNode confirmPasswordFocusNode;
+  final String? error;
+  final VoidCallback onChanged;
   final bool isLoading;
   final bool isDesktop;
   final VoidCallback onSubmit;
@@ -355,6 +374,8 @@ class _SetNewPasswordForm extends StatelessWidget {
     required this.confirmPasswordController,
     required this.passwordFocusNode,
     required this.confirmPasswordFocusNode,
+    required this.error,
+    required this.onChanged,
     required this.isLoading,
     required this.isDesktop,
     required this.onSubmit,
@@ -367,6 +388,7 @@ class _SetNewPasswordForm extends StatelessWidget {
     return AutofillGroup(
       child: Form(
         key: formKey,
+        onChanged: onChanged,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -392,6 +414,10 @@ class _SetNewPasswordForm extends StatelessWidget {
               onFieldSubmitted: (_) => onSubmit(),
             ),
             const SizedBox(height: Spacing.lg),
+            if (error != null) ...[
+              InlineError(error!),
+              const SizedBox(height: Spacing.md),
+            ],
             AuthContinueButton(isLoading: isLoading, onPressed: onSubmit, isDesktop: isDesktop),
           ],
         ),

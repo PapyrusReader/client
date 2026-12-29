@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/auth/papyrus_api_config.dart';
 import 'package:papyrus/pages/auth/actions.dart';
 import 'package:papyrus/platform/web_redirect.dart';
@@ -39,6 +40,7 @@ class _VerificationPageState extends State<VerificationPage> {
   bool _verificationFailed = false;
   bool _invalidLink = false;
   bool _serverChanged = false;
+  bool _edited = false;
 
   @override
   void initState() {
@@ -152,6 +154,7 @@ class _VerificationPageState extends State<VerificationPage> {
 
     FocusScope.of(context).unfocus();
     setState(() => _busy = true);
+    _edited = false;
     final recipient = _email.text.trim();
     final message = await _auth!.resendVerification(recipient);
 
@@ -219,6 +222,11 @@ class _VerificationPageState extends State<VerificationPage> {
           const SizedBox(height: Spacing.lg),
           Form(
             key: _formKey,
+            onChanged: () {
+              if (!_edited) {
+                setState(() => _edited = true);
+              }
+            },
             child: EmailInput(
               labelText: 'Email address',
               controller: _email,
@@ -252,14 +260,13 @@ class _VerificationPageState extends State<VerificationPage> {
             ),
           ],
         ],
-        if (auth.error != null &&
+        if (!_edited &&
+            !_busy &&
+            auth.error != null &&
             auth.errorCode != 'VERIFICATION_TOKEN_INVALID' &&
             auth.errorCode != 'EMAIL_VERIFICATION_REQUIRED') ...[
           const SizedBox(height: Spacing.sm),
-          Semantics(
-            liveRegion: true,
-            child: Text(auth.error!, style: TextStyle(color: theme.colorScheme.error)),
-          ),
+          InlineError(auth.error!),
         ],
         const SizedBox(height: Spacing.md),
         FilledButton(
@@ -340,10 +347,7 @@ class _VerificationPageState extends State<VerificationPage> {
                   !_verified &&
                   !_wrongServer &&
                   auth.errorCode != 'VERIFICATION_TOKEN_INVALID') ...[
-                Semantics(
-                  liveRegion: true,
-                  child: Text(auth.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-                ),
+                InlineError(auth.error!),
                 const SizedBox(height: Spacing.md),
               ],
               if (retry > 0 && !_invalidLink) ...[

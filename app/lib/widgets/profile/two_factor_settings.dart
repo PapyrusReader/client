@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
+import 'package:papyrus/widgets/input/validated_text_form_field.dart';
 import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/platform/web_redirect.dart';
@@ -122,7 +124,7 @@ class _TwoFactorSettingsState extends State<TwoFactorSettings> {
               ),
             ),
           ),
-          if (_error != null) Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+          if (_error != null) InlineError(_error!),
         ] else ...[
           const SettingsRow(label: 'Authenticator app', value: 'On', showChevron: false),
           SettingsRow(label: 'Change authenticator app', onTap: () => _open(_Step.replace)),
@@ -159,7 +161,8 @@ class _FactorDialog extends StatefulWidget {
 class _FactorDialogState extends State<_FactorDialog> {
   final _password = TextEditingController();
   final _code = TextEditingController();
-  final _codeFocus = FocusNode();
+  final _form = GlobalKey<FormState>();
+  String? _passwordError;
   String? _codeError;
   late _Step _step = widget.step;
   late AuthenticatorSetup? _setup = widget.setup;
@@ -177,7 +180,6 @@ class _FactorDialogState extends State<_FactorDialog> {
   void dispose() {
     _password.dispose();
     _code.dispose();
-    _codeFocus.dispose();
     super.dispose();
   }
 
@@ -198,45 +200,60 @@ class _FactorDialogState extends State<_FactorDialog> {
     Navigator.pop(context, message);
   }
 
-  void _showCodeError(String message) {
+  void _clearFeedback() {
+    if (_codeError != null || _error != null || _passwordError != null) {
+      setState(() {
+        _codeError = null;
+        _passwordError = null;
+        _error = null;
+      });
+    }
+  }
+
+  void _showFailure(Object error) {
+    final code = error is AuthApiException ? error.code : null;
+
     setState(() {
-      _error = null;
-      _codeError = message;
+      if (FactorCode.rejected(code)) {
+        _codeError = securityError(error);
+      } else if (code == 'INCORRECT_PASSWORD') {
+        _passwordError = securityError(error);
+      } else {
+        _error = securityError(error);
+      }
     });
-    _codeFocus.requestFocus();
   }
 
   Future<void> _submit() async {
-    if (_busy) return;
-
-    final submitted = _code.text;
-    if (_step == _Step.pair && submitted.length != FactorCode.digits) {
-      _showCodeError('Enter all ${FactorCode.digits} digits.');
+    if (_busy) {
       return;
     }
 
-    setState(() {
-      _busy = true;
-      _error = null;
-      _codeError = null;
-    });
+    final submitted = _code.text;
+    final password = _password.text;
+    _clearFeedback();
+
+    if (_step == _Step.pair && submitted.length != FactorCode.digits) {
+      setState(() => _codeError = 'Enter all ${FactorCode.digits} digits.');
+      return;
+    }
+
+    if (_step == _Step.password && !validateAndFocusForm(_form.currentState!)) {
+      return;
+    }
+
+    setState(() => _busy = true);
 
     try {
       await _advance();
     } catch (error) {
-      if (!mounted) return;
-      if (_step == _Step.pair && error is AuthApiException && error.code == 'INVALID_AUTHENTICATOR_CODE') {
-        if (_code.text == submitted) {
-          _code.clear();
-          _showCodeError(error.message);
-        }
-        return;
+      if (mounted && submitted == _code.text && password == _password.text) {
+        _showFailure(error);
       }
-
-      if (_step != _Step.pair) _code.clear();
-      setState(() => _error = securityError(error));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+      }
     }
   }
 
@@ -288,7 +305,16 @@ class _FactorDialogState extends State<_FactorDialog> {
     switch (_step) {
       case _Step.password:
         return [
-          PasswordInput(controller: _password, labelText: 'Current password', onFieldSubmitted: (_) => _submit()),
+          Form(
+            key: _form,
+            onChanged: _clearFeedback,
+            child: PasswordInput(
+              controller: _password,
+              errorText: _passwordError,
+              labelText: 'Current password',
+              onFieldSubmitted: (_) => _submit(),
+            ),
+          ),
         ];
       case _Step.save:
         return [SaveRecoveryCodes(codes: _codes!.codes)];
@@ -297,12 +323,9 @@ class _FactorDialogState extends State<_FactorDialog> {
           AuthenticatorPairing(setup: _setup!),
           FactorCode(
             controller: _code,
-            focusNode: _codeFocus,
             allowRecovery: false,
             errorText: _codeError,
-            onChanged: (_) {
-              if (_codeError != null) setState(() => _codeError = null);
-            },
+            onChanged: (_) => _clearFeedback(),
             onSubmit: _submit,
           ),
         ];
@@ -316,7 +339,7 @@ class _FactorDialogState extends State<_FactorDialog> {
             _ => 'Enter a code from your current authenticator app.',
           }),
           const SizedBox(height: Spacing.lg),
-          FactorCode(controller: _code, onSubmit: _submit),
+          FactorCode(controller: _code, errorText: _codeError, onChanged: (_) => _clearFeedback(), onSubmit: _submit),
         ];
     }
   }
@@ -348,7 +371,7 @@ class _FactorDialogState extends State<_FactorDialog> {
               ..._fields(),
               if (_error != null) ...[
                 const SizedBox(height: Spacing.md),
-                Text(_error!, style: TextStyle(color: colors.error)),
+                InlineError(_error!),
               ],
             ],
           ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:papyrus/widgets/add_book/book_import_batch_item.dart';
@@ -59,8 +60,6 @@ class BookImportSelectingSection extends StatelessWidget {
   }
 
   Widget _buildBrowseOnly(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return Padding(
       padding: const EdgeInsets.all(Spacing.lg),
       child: Column(
@@ -72,10 +71,7 @@ class BookImportSelectingSection extends StatelessWidget {
           ),
           if (pickerError case final message?) ...[
             const SizedBox(height: Spacing.sm),
-            Semantics(
-              liveRegion: true,
-              child: Text(message, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.error)),
-            ),
+            InlineError(message),
           ],
         ],
       ),
@@ -83,8 +79,6 @@ class BookImportSelectingSection extends StatelessWidget {
   }
 
   Widget _buildFileList(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return ListView.builder(
       shrinkWrap: true,
       controller: scrollController,
@@ -100,10 +94,7 @@ class BookImportSelectingSection extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (pickerError case final message?) ...[
-              Semantics(
-                liveRegion: true,
-                child: Text(message, style: TextStyle(color: colorScheme.error, fontSize: 13)),
-              ),
+              InlineError(message),
               const SizedBox(height: Spacing.sm),
             ],
             Wrap(
@@ -137,6 +128,7 @@ class BookImportProcessingSection extends StatelessWidget {
     super.key,
     required this.items,
     required this.isClosing,
+    this.cleanupError,
     required this.anyProcessing,
     required this.onRetry,
     required this.onRemove,
@@ -146,6 +138,7 @@ class BookImportProcessingSection extends StatelessWidget {
 
   final List<BookImportBatchItem> items;
   final bool isClosing;
+  final String? cleanupError;
   final bool anyProcessing;
   final ScrollController? scrollController;
   final ValueChanged<String> onRetry;
@@ -181,6 +174,7 @@ class BookImportProcessingSection extends StatelessWidget {
         },
       ),
       footer: BookImportSheetActions(
+        error: cleanupError,
         primary: OutlinedButton(onPressed: isClosing || anyProcessing ? null : onClose, child: const Text('Close')),
       ),
     );
@@ -193,6 +187,7 @@ class BookImportSummarySection extends StatelessWidget {
     required this.items,
     required this.failureCount,
     required this.isClosing,
+    this.cleanupError,
     required this.onRetry,
     required this.onRetryFailed,
     required this.onDone,
@@ -202,6 +197,7 @@ class BookImportSummarySection extends StatelessWidget {
   final List<BookImportBatchItem> items;
   final int failureCount;
   final bool isClosing;
+  final String? cleanupError;
   final ScrollController? scrollController;
   final ValueChanged<String> onRetry;
   final VoidCallback onRetryFailed;
@@ -237,6 +233,7 @@ class BookImportSummarySection extends StatelessWidget {
         },
       ),
       footer: BookImportSheetActions(
+        error: cleanupError,
         primary: FilledButton(onPressed: isClosing ? null : onDone, child: const Text('Done')),
         secondary: hasFailures
             ? OutlinedButton(onPressed: isClosing ? null : onRetryFailed, child: Text('Retry $failureCount failed'))

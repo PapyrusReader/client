@@ -119,5 +119,11 @@ void main() {
     await tester.tap(find.text('Continue'));
     await tester.pump();
     expect(repository.loginPassword, 'short');
+    await tester.pump(const Duration(seconds: 8));
+    expect(find.text('Incorrect email or password.'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.enterText(find.widgetWithText(TextFormField, 'Password'), 'corrected');
+    await tester.pump();
+    expect(find.text('Incorrect email or password.'), findsNothing);
   });
 }

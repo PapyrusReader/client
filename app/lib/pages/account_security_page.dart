@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/pages/profile_page.dart';
 import 'package:papyrus/providers/auth_provider.dart';
@@ -68,35 +69,39 @@ class _SecurityContentState extends State<_SecurityContent> {
       future: _status,
       initialData: _security.latestStatus,
       builder: (context, snapshot) {
-        if (!snapshot.hasData && snapshot.connectionState != ConnectionState.done) {
+        final status = snapshot.data ?? _security.latestStatus;
+        if (status == null && snapshot.connectionState != ConnectionState.done) {
           return const SecurityProgress();
         }
 
-        final status = snapshot.data;
+        final failed = snapshot.hasError && snapshot.connectionState == ConnectionState.done;
+        final retry = TextButton(onPressed: _reload, child: const Text('Try again'));
 
         if (status == null) {
-          return Column(
-            children: [
-              Text(securityError(snapshot.error!)),
-              TextButton(
-                onPressed: _reload,
-                child: const Text('Try again'),
-              ),
-            ],
+          return ErrorState(securityError(snapshot.error!), action: retry);
+        }
+
+        if (widget.page == SecurityPage.sessions) {
+          return ActiveSessions(
+            security: _security,
+            sessions: status.sessions,
+            onChanged: _reload,
+            refreshFailed: failed,
           );
         }
 
-        return switch (widget.page) {
-          SecurityPage.password when !status.hasPassword => const Text('Password managed by Google'),
-          SecurityPage.password => ChangePassword(security: _security, twoFactor: status.twoFactor),
-          SecurityPage.factor => TwoFactorSettings(
-            security: _security,
-            status: status,
-            uri: widget.uri,
-            onChanged: _reload,
-          ),
-          SecurityPage.sessions => ActiveSessions(security: _security, sessions: status.sessions, onChanged: _reload),
-        };
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.page == SecurityPage.factor)
+              TwoFactorSettings(security: _security, status: status, uri: widget.uri, onChanged: _reload)
+            else if (status.hasPassword)
+              ChangePassword(security: _security, twoFactor: status.twoFactor)
+            else
+              const Text('Password managed by Google'),
+            if (failed) InlineError(securityError(snapshot.error!), action: retry),
+          ],
+        );
       },
     );
   }

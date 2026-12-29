@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/config/page_history.dart';
 import 'package:papyrus/providers/auth_provider.dart';
-import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/utils/responsive.dart';
 import 'package:papyrus/widgets/auth/auth_continue_button.dart';
@@ -19,11 +19,20 @@ class FactorLoginPage extends StatefulWidget {
 
 class _FactorLoginPageState extends State<FactorLoginPage> {
   final _code = TextEditingController();
-  final _fieldKey = GlobalKey();
   late final _auth = context.read<AuthProvider>();
   bool _busy = false;
   bool _recovery = false;
   String? _error;
+  String? _codeError;
+
+  void _clearFeedback(String value) {
+    if (_error != null || _codeError != null) {
+      setState(() {
+        _error = null;
+        _codeError = null;
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -35,11 +44,19 @@ class _FactorLoginPageState extends State<FactorLoginPage> {
   Future<void> _submit() async {
     if (_busy || !_auth.needsFactor) return;
 
+    final submitted = _code.text.trim();
+    final recovery = _recovery;
+    if (submitted.isEmpty) {
+      setState(() => _codeError = recovery ? 'Enter a recovery code.' : 'Enter your authenticator code.');
+      return;
+    }
+
     setState(() {
+      _codeError = null;
       _busy = true;
       _error = null;
     });
-    final success = await _auth.verifyLogin(_code.text.trim());
+    final success = await _auth.verifyLogin(submitted);
     if (!mounted) return;
 
     if (success) {
@@ -48,40 +65,43 @@ class _FactorLoginPageState extends State<FactorLoginPage> {
     }
 
     if (!_auth.needsFactor) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        snackBarAnimationStyle: AppMotion.animationStyle(context),
-        const SnackBar(content: Text('Sign-in expired. Start again.')),
-      );
+      // The router returns to sign-in when the challenge expires.
       return;
     }
 
-    _code.clear();
     setState(() {
       _busy = false;
-      _error = _auth.error;
+      if (_code.text.trim() != submitted || _recovery != recovery) {
+        return;
+      }
+
+      if (FactorCode.rejected(_auth.errorCode)) {
+        _codeError = _auth.error;
+      } else {
+        _error = _auth.error ?? 'Couldn’t verify the code. Try again.';
+      }
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final desktop = Responsive.isDesktop(context);
-    const heading = 'Two-factor authentication';
+    final compact = MediaQuery.sizeOf(context).width < MediaQuery.textScalerOf(context).scale(240);
+    final heading = compact ? 'Verify sign-in' : 'Two-factor authentication';
     final subtitle = _recovery ? 'Enter an unused recovery code.' : 'Enter the code from your authenticator app.';
     final form = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
         FactorCode(
-          key: _fieldKey,
+          errorText: _codeError,
+          onChanged: _clearFeedback,
           controller: _code,
           autofocus: true,
           onSubmit: _submit,
-          onModeChanged: (recovery) => setState(() {
-            _recovery = recovery;
-            _error = null;
-          }),
+          onModeChanged: (recovery) => setState(() => _recovery = recovery),
         ),
-        if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        if (_error != null) ...[const SizedBox(height: Spacing.sm), InlineError(_error!)],
         const SizedBox(height: Spacing.md),
         AuthContinueButton(isLoading: _busy, onPressed: _submit, isDesktop: desktop, retryAt: _auth.retryAt),
       ],

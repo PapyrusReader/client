@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
 import 'package:papyrus/themes/app_theme.dart';
 
@@ -26,7 +27,10 @@ class _SyncServerRecoveryState extends State<SyncServerRecovery> {
   bool _failed = false;
 
   Future<void> _upgrade() async {
-    setState(() => _checking = true);
+    setState(() {
+      _failed = false;
+      _checking = true;
+    });
 
     try {
       await widget.settings.updateCustomServer(widget.server.id, widget.server.secureUri.toString());
@@ -51,11 +55,13 @@ class _SyncServerRecoveryState extends State<SyncServerRecovery> {
           child: AlertDialog(
             scrollable: true,
             title: const Text('Reconnect your server'),
-            content: Text(
-              _failed
-                  ? 'Could not connect securely. Check that the server supports HTTPS. Your saved library stays on this device.'
-                  : 'Papyrus now requires HTTPS for ${widget.server.secureUri.host}. Sign in again to sync your library and pending changes.',
-            ),
+            content: _failed
+                ? const InlineError(
+                    'Could not connect securely. Check that the server supports HTTPS. Your saved library stays on this device.',
+                  )
+                : Text(
+                    'Papyrus now requires HTTPS for ${widget.server.secureUri.host}. Sign in again to sync your library and pending changes.',
+                  ),
             actions: [
               TextButton(
                 onPressed: _checking ? null : widget.onContinueOffline,

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
+import 'package:papyrus/widgets/profile/custom_server_dialog.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/folders/watched_folders.dart';
 import 'package:papyrus/media/media_upload_queue.dart';
@@ -42,6 +44,15 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
   static const _desktopRowHeight = Spacing.xl;
 
   bool _requestingSync = false;
+  String? _failedSyncProfile;
+  bool _clearLibraryFailed = false;
+  ({MediaStorageScope scope, String message})? _cacheError;
+
+  Widget? _cacheFeedback(StorageSyncController controller) {
+    final error = _cacheError;
+    return error != null && controller.matchesAccount(error.scope) ? InlineError(error.message) : null;
+  }
+
   bool _clearingCache = false;
   int _storageRevision = 0;
 
@@ -104,6 +115,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
           onTap: canClear ? () => _confirmClearLocalLibrary(context) : null,
         ),
       ),
+      if (_clearLibraryFailed) const InlineError('Could not clear local library. Try again.'),
     ];
 
     if (widget.isDesktop) {
@@ -149,6 +161,8 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
           value: controller.lastSyncLabel,
           trailing: _syncButton(controller),
         ),
+        if (_failedSyncProfile == controller.syncSettings.activeProfileKey)
+          const InlineError('Could not start sync. Check your connection and try again.'),
         _fileStorageUsage(controller),
         if (controller.hasFailedMediaUploads)
           SettingsRow(
@@ -165,6 +179,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
             enabled: clearAction != null,
             onTap: clearAction,
           ),
+        ?_cacheFeedback(controller),
       ],
     );
   }
@@ -234,6 +249,8 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
               ),
             ),
 
+            if (_failedSyncProfile == controller.syncSettings.activeProfileKey)
+              const InlineError('Could not start sync. Check your connection and try again.'),
             _fileStorageUsage(controller),
             Padding(
               padding: const EdgeInsets.fromLTRB(Spacing.sm, Spacing.xs, Spacing.sm, 0),
@@ -276,6 +293,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
                 ),
               ),
             ),
+            ?_cacheFeedback(controller),
           ],
         ),
       ],
@@ -373,57 +391,11 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
 
   Future<void> _showCustomServerDialog(BuildContext context, {CustomSyncServer? server}) async {
     final settings = context.read<SyncSettingsProvider>();
-    final upgrading = server != null && !server.canConnect;
-    final urlController = TextEditingController(text: upgrading ? server.secureUri.toString() : server?.url ?? '');
-    final messenger = ScaffoldMessenger.of(context);
-    final snackBarAnimationStyle = AppMotion.animationStyle(context);
-
-    try {
-      await showDialog<void>(
-        animationStyle: AppMotion.animationStyle(context),
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(server == null ? 'Add custom server' : 'Edit custom server'),
-          content: TextField(
-            controller: urlController,
-            readOnly: upgrading,
-            decoration: InputDecoration(
-              labelText: 'Server URL',
-              helperText: upgrading ? 'Sign in again to reconnect your library.' : null,
-              helperMaxLines: 2,
-            ),
-            keyboardType: TextInputType.url,
-            autofocus: true,
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () async {
-                try {
-                  if (server == null) {
-                    await settings.addCustomServer(urlController.text);
-                  } else {
-                    await settings.updateCustomServer(server.id, urlController.text);
-                  }
-
-                  if (dialogContext.mounted) {
-                    Navigator.pop(dialogContext);
-                  }
-                } catch (error) {
-                  messenger.showSnackBar(
-                    snackBarAnimationStyle: snackBarAnimationStyle,
-                    SnackBar(content: Text('Could not save server: $error')),
-                  );
-                }
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      urlController.dispose();
-    }
+    await showDialog<void>(
+      animationStyle: AppMotion.animationStyle(context),
+      context: context,
+      builder: (_) => CustomServerDialog(settings: settings, server: server),
+    );
   }
 
   bool _syncBusy(StorageSyncController controller) {
@@ -460,16 +432,17 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
       return;
     }
 
-    setState(() => _requestingSync = true);
+    final profile = controller.syncSettings.activeProfileKey;
+    setState(() {
+      _requestingSync = true;
+      _failedSyncProfile = null;
+    });
 
     try {
       await controller.reconnect();
-    } catch (error) {
+    } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          snackBarAnimationStyle: AppMotion.animationStyle(context),
-          SnackBar(content: Text('Could not start sync: $error')),
-        );
+        setState(() => _failedSyncProfile = profile);
       }
     } finally {
       if (mounted) {
@@ -505,6 +478,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     final messenger = ScaffoldMessenger.of(context);
     final snackBarAnimationStyle = AppMotion.animationStyle(context);
 
+    setState(() => _clearLibraryFailed = false);
     try {
       final files = context.read<BookImportService>();
       final folders = context.read<WatchedFolders?>();
@@ -530,11 +504,10 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
         snackBarAnimationStyle: snackBarAnimationStyle,
         const SnackBar(content: Text('Local library cleared.')),
       );
-    } catch (error) {
-      messenger.showSnackBar(
-        snackBarAnimationStyle: snackBarAnimationStyle,
-        SnackBar(content: Text('Could not clear local library: $error')),
-      );
+    } catch (_) {
+      if (mounted) {
+        setState(() => _clearLibraryFailed = true);
+      }
     }
   }
 
@@ -577,7 +550,10 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     final snackBarAnimationStyle = AppMotion.animationStyle(context);
     final statuses = context.read<BookStorageStatusController?>();
     Set<String>? affectedBooks;
-    setState(() => _clearingCache = true);
+    setState(() {
+      _clearingCache = true;
+      _cacheError = null;
+    });
 
     try {
       checkAccount();
@@ -602,10 +578,21 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
         folders?.resume();
       }
     } catch (error) {
-      messenger.showSnackBar(
-        snackBarAnimationStyle: snackBarAnimationStyle,
-        SnackBar(content: Text('Could not clear local data: ${error is StateError ? error.message : error}')),
-      );
+      if (!mounted) {
+        return;
+      }
+
+      if (controller.matchesAccount(scope) && uploads.activeScope == scope) {
+        _cacheError = (
+          scope: scope,
+          message: error is StateError ? error.message : 'Could not clear local data. Try again.',
+        );
+      } else {
+        messenger.showSnackBar(
+          snackBarAnimationStyle: snackBarAnimationStyle,
+          const SnackBar(content: Text('The active library changed. Reopen Storage and try again.')),
+        );
+      }
     } finally {
       if (affectedBooks case final ids?) {
         statuses?.invalidateBooks(ids);

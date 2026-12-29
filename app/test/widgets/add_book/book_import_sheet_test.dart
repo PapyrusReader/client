@@ -16,6 +16,7 @@ import 'package:papyrus/widgets/shared/expandable_bottom_sheet.dart';
 import 'package:papyrus/widgets/shared/bottom_sheet_handle.dart';
 
 import '../../helpers/support_file_picker.dart';
+import '../../helpers/test_helpers.dart';
 
 void main() {
   test('default picker reads each selected book and preserves selection order', () async {
@@ -441,7 +442,7 @@ void main() {
     expect(await droppedFiles.future, isEmpty);
   });
 
-  testWidgets('import rows keep the same height and title position across states', (tester) async {
+  testWidgets('import rows stay aligned and failures can expand to show their full message', (tester) async {
     final file = SelectedBookFile(name: 'A very long book filename.epub', bytes: Uint8List(20));
     final queued = BookImportBatchItem.queued(id: 'book', file: file);
     final reading = queued.startProcessing();
@@ -497,6 +498,13 @@ void main() {
       for (final row in rows) {
         final card = find.byWidget(row);
         final title = find.descendant(of: card, matching: find.text(row.item?.result?.title ?? file.name));
+        if (row.item?.canRetry == true) {
+          final message = find.descendant(of: card, matching: find.text(row.item!.errorMessage!));
+          expect(tester.widget<Text>(message).maxLines, isNull);
+          expect(tester.getBottomLeft(message).dy, lessThan(tester.getBottomLeft(card).dy));
+          continue;
+        }
+
         heights.add(tester.getSize(card).height);
         titleOffsets.add(tester.getTopLeft(title) - tester.getTopLeft(card));
       }
@@ -505,6 +513,49 @@ void main() {
       expect(titleOffsets, hasLength(1));
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('an import failure stays with the file until retry succeeds', (tester) async {
+    var attempts = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.eink,
+        home: Scaffold(
+          body: BookImportSheet(
+            onClose: () {},
+            pickFiles: () async => [SelectedBookFile(name: 'retry.epub', bytes: Uint8List(20))],
+            processor: (_, _) async {
+              if (++attempts == 1) {
+                throw Exception('Could not read the file. Try again.');
+              }
+
+              return const BookImportResult(
+                bookId: 'retry',
+                title: 'Book',
+                author: 'Author',
+                fileSize: 20,
+                fileHash: 'hash',
+                fileExtension: 'epub',
+              );
+            },
+            committer: (_, _) async => buildTestBook(id: 'retry'),
+            deleteBookFile: (_) async {},
+          ),
+        ),
+      ),
+    );
+    for (final action in ['Browse files', 'Import']) {
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Could not read the file. Try again.'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(find.text('Could not read the file. Try again.'), findsNothing);
+    expect(find.text('Imported'), findsOneWidget);
   });
 
   testWidgets('failed import card prioritizes retry over remove', (tester) async {

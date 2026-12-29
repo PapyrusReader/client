@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -198,11 +199,7 @@ class _SaveRecoveryCodesState extends State<SaveRecoveryCodes> {
             ),
           ],
         ),
-        if (_failed)
-          Text(
-            'Couldn’t save the file. Try copying the codes.',
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
+        if (_failed) const InlineError('Couldn’t save the file. Try copying the codes.'),
       ],
     );
   }

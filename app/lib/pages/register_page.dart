@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/pages/auth/actions.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
@@ -12,9 +13,7 @@ import 'package:papyrus/widgets/input/email_input.dart';
 import 'package:papyrus/widgets/input/name_input.dart';
 import 'package:papyrus/widgets/input/password_input.dart';
 import 'package:papyrus/widgets/input/validated_text_form_field.dart';
-import 'package:papyrus/widgets/titled_divider.dart';
 import 'package:provider/provider.dart';
-import 'package:papyrus/themes/app_motion.dart';
 
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
@@ -35,6 +34,9 @@ class _RegisterPageState extends State<RegisterPage> {
   final _confirmPasswordFocusNode = FocusNode();
 
   bool _isLoading = false;
+  String? _error;
+  String? _googleError;
+  bool _edited = false;
   AuthProvider? _auth;
 
   @override
@@ -70,8 +72,12 @@ class _RegisterPageState extends State<RegisterPage> {
     }
 
     FocusScope.of(context).unfocus();
-    setState(() => _isLoading = true);
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    setState(() {
+      _isLoading = true;
+      _error = null;
+      _googleError = null;
+      _edited = false;
+    });
 
     try {
       final success = await context.read<AuthProvider>().register(
@@ -85,7 +91,7 @@ class _RegisterPageState extends State<RegisterPage> {
       }
 
       if (!success) {
-        _showErrorSnackBar(context.read<AuthProvider>().error ?? 'Registration failed. Please try again.');
+        _showError(context.read<AuthProvider>().error ?? 'Registration failed. Please try again.');
         return;
       }
 
@@ -98,7 +104,7 @@ class _RegisterPageState extends State<RegisterPage> {
         return;
       }
 
-      _showErrorSnackBar('An error occurred. Please try again.');
+      _showError('Couldn’t create your account. Try again.');
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -106,15 +112,20 @@ class _RegisterPageState extends State<RegisterPage> {
     }
   }
 
-  void _showErrorSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      snackBarAnimationStyle: AppMotion.animationStyle(context),
-      SnackBar(
-        duration: const Duration(seconds: 5),
-        content: Text(message, style: TextStyle(color: Theme.of(context).colorScheme.onError)),
-        backgroundColor: Theme.of(context).colorScheme.error,
-      ),
-    );
+  void _showError(String message) {
+    if (!_edited) {
+      setState(() => _error = message);
+    }
+  }
+
+  void _clearError() {
+    _edited = true;
+    if (_error != null || _googleError != null) {
+      setState(() {
+        _error = null;
+        _googleError = null;
+      });
+    }
   }
 
   String? _validateConfirmPassword(String? value) {
@@ -135,8 +146,15 @@ class _RegisterPageState extends State<RegisterPage> {
 
   List<Widget> _buildFooter({bool isDesktop = false}) {
     return [
-      TitledDivider(title: 'Or continue with', verticalPadding: isDesktop ? Spacing.lg : Spacing.md),
-      const GoogleSignInButton(title: 'Sign up with Google'),
+      GoogleSignInButton(
+        dividerPadding: isDesktop ? Spacing.lg : Spacing.md,
+        error: _googleError,
+        title: 'Sign up with Google',
+        onFeedback: (message) => setState(() {
+          _error = null;
+          _googleError = message;
+        }),
+      ),
       SizedBox(height: isDesktop ? Spacing.md : Spacing.xs),
       if (isDesktop) ..._buildBottomActions(),
     ];
@@ -173,6 +191,8 @@ class _RegisterPageState extends State<RegisterPage> {
           emailFocusNode: _emailFocusNode,
           passwordFocusNode: _passwordFocusNode,
           confirmPasswordFocusNode: _confirmPasswordFocusNode,
+          error: _error,
+          onChanged: _clearError,
           isLoading: _isLoading,
           onRegister: _handleRegister,
           isDesktop: false,
@@ -195,6 +215,8 @@ class _RegisterPageState extends State<RegisterPage> {
           emailFocusNode: _emailFocusNode,
           passwordFocusNode: _passwordFocusNode,
           confirmPasswordFocusNode: _confirmPasswordFocusNode,
+          error: _error,
+          onChanged: _clearError,
           isLoading: _isLoading,
           onRegister: _handleRegister,
           isDesktop: true,
@@ -217,6 +239,8 @@ class _RegisterForm extends StatelessWidget {
   final FocusNode emailFocusNode;
   final FocusNode passwordFocusNode;
   final FocusNode confirmPasswordFocusNode;
+  final String? error;
+  final VoidCallback onChanged;
   final bool isLoading;
   final VoidCallback onRegister;
   final bool isDesktop;
@@ -233,6 +257,8 @@ class _RegisterForm extends StatelessWidget {
     required this.emailFocusNode,
     required this.passwordFocusNode,
     required this.confirmPasswordFocusNode,
+    required this.error,
+    required this.onChanged,
     required this.isLoading,
     required this.onRegister,
     required this.isDesktop,
@@ -245,6 +271,7 @@ class _RegisterForm extends StatelessWidget {
     return AutofillGroup(
       child: Form(
         key: formKey,
+        onChanged: onChanged,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -286,6 +313,10 @@ class _RegisterForm extends StatelessWidget {
               validationDependency: passwordController,
             ),
             const SizedBox(height: Spacing.lg),
+            if (error != null) ...[
+              InlineError(error!),
+              const SizedBox(height: Spacing.md),
+            ],
             AuthContinueButton(
               retryAt: context.watch<AuthProvider?>()?.retryAt,
               isLoading: isLoading,

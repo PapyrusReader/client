@@ -1,3 +1,5 @@
+import 'package:papyrus/widgets/shared/error_feedback.dart';
+import 'package:papyrus/widgets/input/validated_text_form_field.dart';
 import 'package:papyrus/config/page_history.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -82,7 +84,12 @@ class _SupportPageState extends State<SupportPage> {
       final attachments = await SupportAttachment.pick(SupportAttachment.maxCount - _attachments.length);
 
       if (mounted) {
-        setState(() => _attachments.addAll(attachments));
+        setState(() {
+          _attachments.addAll(attachments);
+          if (attachments.isNotEmpty) {
+            _error = null;
+          }
+        });
       }
     } catch (error) {
       if (mounted) {
@@ -98,7 +105,7 @@ class _SupportPageState extends State<SupportPage> {
   }
 
   Future<void> _submit() async {
-    if (_sending || _picking || !_formKey.currentState!.validate()) {
+    if (_sending || _picking || !validateAndFocusForm(_formKey.currentState!)) {
       return;
     }
 
@@ -174,6 +181,11 @@ class _SupportPageState extends State<SupportPage> {
                         ? SupportConfirmation(issue: issue)
                         : Form(
                             key: _formKey,
+                            onChanged: () {
+                              if (_error != null) {
+                                setState(() => _error = null);
+                              }
+                            },
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -195,7 +207,7 @@ class _SupportPageState extends State<SupportPage> {
                                   onChanged: _sending ? null : (value) => setState(() => _kind = value!),
                                 ),
                                 const SizedBox(height: Spacing.md),
-                                TextFormField(
+                                ValidatedTextFormField(
                                   controller: _title,
                                   enabled: !_sending,
                                   maxLength: 150,
@@ -203,7 +215,7 @@ class _SupportPageState extends State<SupportPage> {
                                   validator: (value) => value == null || value.trim().isEmpty ? 'Enter a title.' : null,
                                 ),
                                 const SizedBox(height: Spacing.md),
-                                TextFormField(
+                                ValidatedTextFormField(
                                   controller: _description,
                                   enabled: !_sending,
                                   minLines: 6,
@@ -250,7 +262,11 @@ class _SupportPageState extends State<SupportPage> {
                                           tooltip: 'Remove ${attachment.name}',
                                           onPressed: _sending || _picking
                                               ? null
-                                              : () => setState(() => _attachments.remove(attachment)),
+                                              : () => setState(() {
+                                                  _attachments.remove(attachment);
+                                                  _attachmentError = null;
+                                                  _error = null;
+                                                }),
                                           icon: const Icon(Icons.close),
                                         ),
                                       ],
@@ -258,23 +274,11 @@ class _SupportPageState extends State<SupportPage> {
                                   ),
                                 if (_attachmentError != null) ...[
                                   const SizedBox(height: Spacing.sm),
-                                  Semantics(
-                                    liveRegion: true,
-                                    child: Text(
-                                      _attachmentError!,
-                                      style: TextStyle(color: Theme.of(context).colorScheme.error),
-                                    ),
-                                  ),
+                                  InlineError(_attachmentError!),
                                 ],
                                 if (_error != null) ...[
                                   const SizedBox(height: Spacing.sm),
-                                  Semantics(
-                                    liveRegion: true,
-                                    child: Text(
-                                      _error!,
-                                      style: TextStyle(color: Theme.of(context).colorScheme.error),
-                                    ),
-                                  ),
+                                  InlineError(_error!),
                                 ],
                                 const SizedBox(height: Spacing.lg),
                                 FilledButton(

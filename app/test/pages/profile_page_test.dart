@@ -48,11 +48,16 @@ class _MemoryStorage implements RefreshTokenStorage {
 class _SecurityApi extends AuthApiClient {
   _SecurityApi() : super(config: PapyrusApiConfig(serverBaseUri: Uri.parse('https://api.test')));
   bool other = true;
+  int revocations = 0;
+  bool failRefresh = false;
   Completer<void>? gate;
 
   @override
   Future<Map<String, dynamic>> securityStatus(String token) async {
     await gate?.future;
+    if (failRefresh) {
+      throw const AuthApiException(statusCode: 0, message: 'Unavailable');
+    }
     return {
       'has_password': true,
       'two_factor': false,
@@ -73,6 +78,7 @@ class _SecurityApi extends AuthApiClient {
   Future<Map<String, dynamic>> securityAction(String token, String path, Map<String, Object?> body) async {
     expect(path, '/auth/sessions/revoke');
     expect(body, {'target': 'other'});
+    revocations++;
     other = false;
     return {};
   }
@@ -317,8 +323,21 @@ void main() {
         find.descendant(of: find.byType(AlertDialog), matching: find.textContaining(RegExp('^Signed in '))),
         findsOneWidget,
       );
+      api.failRefresh = true;
       await tester.tap(find.widgetWithText(FilledButton, 'Log out'));
       await tester.pumpAndSettle();
+      expect(find.text('Mobile'), findsOneWidget);
+      expect(find.text('Couldn’t update sessions.'), findsOneWidget);
+      expect(api.revocations, 1);
+      api.failRefresh = false;
+      final refresh = api.gate = Completer<void>();
+      await tester.tap(find.text('Refresh'));
+      await tester.pump();
+      expect(find.text('Mobile'), findsOneWidget);
+      refresh.complete();
+      await tester.pumpAndSettle();
+      expect(api.revocations, 1);
+      expect(find.text('Couldn’t update sessions.'), findsNothing);
       expect(find.text('Mobile'), findsNothing);
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
