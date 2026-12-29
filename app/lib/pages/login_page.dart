@@ -76,6 +76,13 @@ class _LoginPageState extends State<LoginPage> {
       }
 
       if (!success) {
+        if (context.read<AuthProvider>().needsFactor) {
+          _passwordController.clear();
+          _isLoading = false;
+          context.push('/login/two-factor');
+          return;
+        }
+
         if (context.read<AuthProvider>().pendingVerification != null) {
           _passwordController.clear();
           _isLoading = false;

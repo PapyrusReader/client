@@ -95,6 +95,13 @@ void main() {
     final api = AuthApiClient(
       config: PapyrusApiConfig(serverBaseUri: Uri.parse('https://server.test')),
       httpClient: MockClient((request) async {
+        if (request.url.path.endsWith('/auth/security')) {
+          return http.Response(
+            jsonEncode({'has_password': false, 'two_factor': false, 'recovery_codes_left': 0, 'sessions': []}),
+            200,
+          );
+        }
+
         requests.add(request);
 
         final authorization = {
@@ -266,7 +273,7 @@ void main() {
       final deletion = _GuestDeletion(auth);
       await showPage(tester, desktop: desktop, guestDeletion: deletion);
       await openDialog(tester);
-      expect(find.textContaining('This cannot be undone.'), findsOneWidget);
+      expect(find.text('This permanently deletes your library and reading data from this device.'), findsOneWidget);
       expect(find.textContaining('30 days'), findsNothing);
       await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
       await tester.pumpAndSettle();
@@ -281,6 +288,7 @@ void main() {
       await confirm(tester);
       expect(auth.isOfflineMode, isFalse);
       expect(find.byType(LoginPage), findsOneWidget);
+      expect(find.widgetWithText(SnackBar, 'Account deleted.'), findsOneWidget);
       expect(requests, isEmpty);
     });
 
@@ -292,13 +300,15 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       addTearDown(tester.view.resetPhysicalSize);
       await showPage(tester, desktop: desktop);
-      expect(find.text('Connected'), findsOneWidget);
+      expect(find.text('Connected accounts'), findsNothing);
+      expect(find.widgetWithText(SettingsRow, 'Google'), findsNothing);
+      expect(find.text('Managed by Google'), findsOneWidget);
 
-      for (final label in ['Change password', 'Two-factor authentication', 'Active sessions']) {
+      for (final label in ['Two-factor authentication', 'Active sessions']) {
         final row = find.widgetWithText(SettingsRow, label);
         final ink = tester.widget<InkWell>(find.descendant(of: row, matching: find.byType(InkWell)));
-        expect(ink.onTap, isNull);
-        expect(ink.canRequestFocus, isFalse);
+        expect(ink.onTap, isNotNull);
+        expect(ink.canRequestFocus, isTrue);
       }
 
       await openDialog(tester);

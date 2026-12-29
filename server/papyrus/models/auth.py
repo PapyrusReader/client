@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, Uuid, func, text
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, Uuid, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from papyrus.core.database import Base
@@ -94,3 +94,14 @@ class VerificationDelivery(Base):
     token: Mapped[str] = mapped_column(Text, nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class TwoFactorCredential(Base):
+    """Confirmed authenticator and the remaining single-use recovery code digests."""
+
+    __tablename__ = "two_factor_credentials"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True)
+    encrypted_secret: Mapped[str] = mapped_column(Text, nullable=False)
+    recovery_hashes: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    last_step: Mapped[int] = mapped_column(Integer, nullable=False)

@@ -4,6 +4,7 @@ from papyrus.models.auth import (
     AccountNotification,
     AuthExchangeCode,
     EmailActionToken,
+    TwoFactorCredential,
     VerificationDelivery,
     VerificationRecipient,
 )
@@ -44,6 +45,7 @@ __all__ = [
     "AccountNotification",
     "AuthExchangeCode",
     "AuthSession",
+    "TwoFactorCredential",
     "Base",
     "EmailActionToken",
     "MediaAsset",

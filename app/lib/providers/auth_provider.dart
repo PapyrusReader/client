@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/admin/user_directory.dart';
+import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/auth/auth_models.dart';
 import 'package:papyrus/auth/auth_repository.dart';
@@ -22,6 +23,33 @@ class AuthProvider extends ChangeNotifier {
   // Starting or cancelling authentication invalidates earlier work. Replacing
   // the repository always cancels authentication before changing profiles.
   int _operation = 0;
+  AuthApiException? _factorChallenge;
+  bool get needsFactor => _factorChallenge != null;
+
+  AccountSecurity? _security;
+
+  AccountSecurity get security => _security ??= _accountSecurity();
+
+  AccountSecurity _accountSecurity() {
+    final repository = _repository;
+    final userId = _signedInUser?.userId;
+    late final AccountSecurity security;
+    bool active() => identical(security, _security) && userId != null && userId == _signedInUser?.userId;
+
+    security = AccountSecurity(repository, withFreshAccessToken, active);
+    return security;
+  }
+
+  Future<bool> verifyLogin(String code) async {
+    final challenge = _factorChallenge?.factorChallenge;
+    if (challenge == null) return false;
+
+    return _runTokenAction(
+      () => _repository.verifyLogin(challenge, code, _clientType, _deviceLabel),
+      challenge: _factorChallenge,
+    );
+  }
+
   PendingVerification? _pendingVerification;
   PendingVerification? get pendingVerification => _pendingVerification;
   DateTime? _resendAt;
@@ -35,6 +63,13 @@ class AuthProvider extends ChangeNotifier {
 
   void _bindRepository() {
     final repository = _repository;
+
+    repository.onSessionEnded = () {
+      if (identical(repository, _connectedRepository) && isSignedIn) {
+        _user = null;
+        _setStatus(AuthStatus.signedOut);
+      }
+    };
 
     repository.onVerificationRequired = (error) {
       if (identical(repository, _repository)) {
@@ -54,6 +89,8 @@ class AuthProvider extends ChangeNotifier {
   void cancelAuthentication({bool notify = true}) {
     _operation += 1;
     _connectedRepository?.cancelPendingAuthentication();
+    _factorChallenge = null;
+    _security = null;
     _pendingRecovery = null;
     _pendingVerification = null;
     _resendAt = null;
@@ -69,9 +106,11 @@ class AuthProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _security = null;
     _operation += 1;
     _connectedRepository?.cancelPendingAuthentication();
     _connectedRepository?.onVerificationRequired = null;
+    _connectedRepository?.onSessionEnded = null;
     super.dispose();
   }
 
@@ -179,6 +218,7 @@ class AuthProvider extends ChangeNotifier {
   }) async {
     cancelAuthentication();
     _connectedRepository?.onVerificationRequired = null;
+    _connectedRepository?.onSessionEnded = null;
     _profileKey = profileKey;
     _connectedRepository = repository;
     _bindRepository();
@@ -503,7 +543,7 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> recoverAccount(AccountDeletionAuthorization authorization) async {
+  Future<bool> recoverAccount(AccountDeletionAuthorization authorization, {String? code}) async {
     final operation = ++_operation;
 
     if (_user != null && _user!.userId != authorization.userId) {
@@ -515,6 +555,7 @@ class AuthProvider extends ChangeNotifier {
     try {
       tokens = await _repository.recoverAccount(
         authorization,
+        code: code,
         clientType: _clientType,
         deviceLabel: _deviceLabel,
       );
@@ -546,6 +587,7 @@ class AuthProvider extends ChangeNotifier {
     }
 
     _user = tokens.user;
+    _factorChallenge = null;
     _isOfflineMode = false;
     _error = null;
     _pendingRecovery = null;
@@ -558,8 +600,20 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<String?> resetPassword({required String token, required String password}) {
-    return _runMessageAction(() {
-      return _repository.resetPassword(token: token, password: password);
+    final operation = _operation;
+
+    return _runMessageAction(() async {
+      final result = await _repository.resetPassword(token: token, password: password);
+
+      if (operation == _operation && isSignedIn) {
+        try {
+          await withFreshAccessToken(_repository.apiClient.currentUser);
+        } catch (_) {
+          // A reset can revoke this session. Keep the successful reset result.
+        }
+      }
+
+      return result;
     });
   }
 
@@ -614,6 +668,8 @@ class AuthProvider extends ChangeNotifier {
   }
 
   bool _sessionEnded(AuthApiException error) {
+    if (_user == null) return false;
+
     if (error.statusCode == 401) {
       return true;
     }
@@ -641,7 +697,9 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> _runTokenAction(Future<AuthTokens?> Function() action) async {
+  Future<bool> _runTokenAction(Future<AuthTokens?> Function() action, {AuthApiException? challenge}) async {
+    _factorChallenge = challenge;
+
     if (_retryAt?.isAfter(DateTime.now()) == true) {
       return false;
     }
@@ -666,17 +724,25 @@ class AuthProvider extends ChangeNotifier {
         return false;
       }
 
-      _pendingRecovery = error is AuthApiException ? error.recoveryAuthorization : null;
-
-      if (error is AuthApiException && error.code == 'EMAIL_VERIFICATION_REQUIRED') {
-        _acceptVerification(error);
-      } else {
-        _recordError(error);
-        _setStatus(AuthStatus.authError);
-      }
-
+      _handleSignInFailure(error, challenge);
       return false;
     }
+  }
+
+  void _handleSignInFailure(Object error, AuthApiException? challenge) {
+    final failure = error is AuthApiException ? error : null;
+    _pendingRecovery = failure?.recoveryAuthorization;
+    _factorChallenge = failure?.factorChallenge != null ? failure : challenge;
+
+    if (failure?.statusCode == 401) _factorChallenge = null;
+
+    if (failure != null && failure.code == 'EMAIL_VERIFICATION_REQUIRED') {
+      _acceptVerification(failure);
+      return;
+    }
+
+    _recordError(error);
+    _setStatus(AuthStatus.authError);
   }
 
   Future<String?> _runMessageAction(Future<String> Function() action) async {
@@ -745,6 +811,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   void _setStatus(AuthStatus status) {
+    if (!isSignedIn || status != AuthStatus.signedIn) _security = null;
     _status = status;
     notifyListeners();
   }

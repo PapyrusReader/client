@@ -36,6 +36,7 @@ import 'package:papyrus/widgets/shared/app_motion_control.dart';
 class SettingsRow extends StatelessWidget {
   /// Primary label text.
   final String label;
+  final TextStyle? labelStyle;
 
   /// Optional value text displayed below or to the right of label.
   final String? value;
@@ -52,23 +53,27 @@ class SettingsRow extends StatelessWidget {
   /// Whether to show the trailing chevron.
   final bool showChevron;
   final bool enabled;
+  final EdgeInsetsGeometry padding;
 
   /// Creates a settings row widget.
   const SettingsRow({
     super.key,
     required this.label,
+    this.labelStyle,
     this.value,
     this.leading,
     this.trailing,
     this.onTap,
     this.showChevron = true,
     this.enabled = true,
+    this.padding = const EdgeInsets.all(Spacing.sm),
   });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final title = Text(label, style: labelStyle ?? textTheme.bodyLarge);
     final showsValueAsTrailing = value != null && !showChevron && trailing == null;
 
     return Semantics(
@@ -84,22 +89,22 @@ class SettingsRow extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: TouchTargets.mobileRecommended),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: Spacing.sm, vertical: Spacing.sm),
+                padding: padding,
                 child: Row(
                   children: [
                     if (leading != null) ...[leading!, const SizedBox(width: Spacing.md)],
                     Expanded(
                       child: switch (showsValueAsTrailing) {
-                        true => Text(label, style: textTheme.bodyLarge),
+                        true => title,
                         false when value != null => Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(label, style: textTheme.bodyLarge),
+                            title,
                             const SizedBox(height: 2),
                             Text(value!, style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant)),
                           ],
                         ),
-                        false => Text(label, style: textTheme.bodyLarge),
+                        false => title,
                       },
                     ),
                     if (trailing != null)

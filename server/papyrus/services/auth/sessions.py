@@ -17,7 +17,6 @@ from papyrus.core.security import (
     generate_opaque_token,
     hash_opaque_token,
     hash_password,
-    verify_password,
 )
 from papyrus.models import AuthSession, PasswordCredential, User
 from papyrus.schemas.auth import (
@@ -37,8 +36,10 @@ from papyrus.services.auth._core import (
     _normalize_email,
     _now,
     _revoke_user_sessions,
+    authenticate_credentials,
 )
-from papyrus.services.auth.types import AuthResult
+from papyrus.services.auth.two_factor import challenge_login
+from papyrus.services.auth.types import AuthResult, SessionClient
 from papyrus.services.auth.verification import (
     queue_verification,
     require_delivery_configuration,
@@ -94,21 +95,7 @@ async def login_user(
     request: LoginRequest,
     user_agent: str | None,
 ) -> AuthResult:
-    result = await session.execute(
-        select(User)
-        .options(selectinload(User.password_credential))
-        .where(User.primary_email == _normalize_email(request.email))
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-
-    user = result.scalar_one_or_none()
-
-    if user is None or user.password_credential is None:
-        raise UnauthorizedError("Invalid email or password")
-
-    if not verify_password(request.password, user.password_credential.password_hash):
-        raise UnauthorizedError("Invalid email or password")
+    user = await authenticate_credentials(session, request.email, request.password)
 
     if user.deletion_due_at is not None:
         from papyrus.services.account_deletion import require_account_recovery
@@ -118,12 +105,12 @@ async def login_user(
     if user.disabled_at is not None or user.deletion_due_at is not None:
         raise ForbiddenError("User account is disabled")
 
+    await challenge_login(session, user.user_id)
+
     auth_result = await _create_session_for_user(
         session,
         user,
-        client_type=request.client_type,
-        device_label=request.device_label,
-        user_agent=user_agent,
+        SessionClient(request.client_type, request.device_label, user_agent),
     )
 
     await session.commit()
@@ -213,12 +200,12 @@ async def exchange_login_code(
         await session.commit()
         raise error
 
+    await challenge_login(session, user.user_id)
+
     auth_result = await _create_session_for_user(
         session,
         user,
-        client_type=request.client_type,
-        device_label=request.device_label,
-        user_agent=user_agent,
+        SessionClient(request.client_type, request.device_label, user_agent),
     )
 
     await session.commit()

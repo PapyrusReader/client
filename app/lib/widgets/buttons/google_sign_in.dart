@@ -58,6 +58,11 @@ class _GoogleSignInButtonState extends State<GoogleSignInButton> {
         widget.onSuccess?.call();
         context.goNamed('LIBRARY');
       } else {
+        if (provider.needsFactor) {
+          context.push('/login/two-factor');
+          return;
+        }
+
         if (provider.pendingVerification != null) {
           context.go('/verification');
           return;

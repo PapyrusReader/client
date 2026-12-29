@@ -20,6 +20,7 @@ class AccountGoogleExchangeRequest(BaseModel):
 
 
 class AccountActionRequest(BaseModel):
+    code: str | None = Field(default=None, max_length=64)
     authorization_token: str = Field(min_length=1, max_length=512)
 
 
@@ -32,6 +33,7 @@ class AccountDeletionAuthorization(BaseModel):
     authorization_token: str
     user_id: UUID
     email: str | None
+    two_factor: bool = False
     deletion_pending: bool
     deletion_due_at: datetime
     expires_at: datetime

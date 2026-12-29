@@ -15,6 +15,7 @@ class AuthApiException implements Exception {
   final String? code;
   final Duration? retryAfter;
   final AccountDeletionAuthorization? recoveryAuthorization;
+  final String? factorChallenge;
   final PendingVerification? pendingVerification;
 
   const AuthApiException({
@@ -23,6 +24,7 @@ class AuthApiException implements Exception {
     this.code,
     this.retryAfter,
     this.recoveryAuthorization,
+    this.factorChallenge,
     this.pendingVerification,
   });
 
@@ -193,8 +195,31 @@ class AuthApiClient {
     throw const AuthApiException(statusCode: 0, message: 'Photo download failed');
   }
 
+  Future<Map<String, dynamic>> securityStatus(String token) {
+    return _getJson(config.endpoint('/auth/security'), accessToken: token);
+  }
+
+  Future<Map<String, dynamic>> securityAction(String token, String path, Map<String, Object?> body) {
+    return _postJson(config.endpoint(path), accessToken: token, body: body);
+  }
+
+  Future<AuthTokens> verifyLogin(String challenge, String code, String clientType, String? deviceLabel) async {
+    final json = await _postJson(
+      config.endpoint('/auth/two-factor/login'),
+      body: {
+        'challenge': challenge,
+        'code': code,
+        'client_type': clientType,
+        'device_label': deviceLabel,
+      },
+    );
+
+    return AuthTokens.fromJson(json);
+  }
+
   Future<AuthTokens> recoverAccount(
     AccountDeletionAuthorization authorization, {
+    String? code,
     required String clientType,
     String? deviceLabel,
   }) async {
@@ -202,6 +227,7 @@ class AuthApiClient {
       config.endpoint('/account-deletion/cancel'),
       body: {
         'authorization_token': authorization.token,
+        'code': ?code,
         'client_type': clientType,
         'device_label': deviceLabel,
       },
@@ -390,6 +416,7 @@ class AuthApiClient {
         statusCode: response.statusCode,
         code: error['code'] as String?,
         retryAfter: response.headers.containsKey('retry-after') ? _retryAfter(response.headers['retry-after']) : null,
+        factorChallenge: error['code'] == 'TWO_FACTOR_REQUIRED' ? error['details']['challenge'] as String : null,
         pendingVerification: error['code'] == 'EMAIL_VERIFICATION_REQUIRED'
             ? PendingVerification.fromJson(error['details'] as Map<String, dynamic>)
             : null,

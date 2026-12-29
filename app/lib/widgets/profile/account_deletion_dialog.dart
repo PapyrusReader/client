@@ -74,18 +74,19 @@ class AccountDeletionDialog extends StatefulWidget {
 class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
   String? _error;
   bool _busy = false;
+  String? _factorCode;
 
   Future<void> _submit() async {
     final authorization = widget.authorization;
     String? message;
 
     if (authorization != null) {
-      if (await widget.auth.recoverAccount(authorization)) {
+      if (await widget.auth.recoverAccount(authorization, code: _factorCode)) {
         message = 'Account kept.';
       }
     } else if (widget.deleteGuest != null) {
       await widget.deleteGuest!();
-      message = 'Anonymous account and local data deleted.';
+      message = 'Account deleted.';
     } else {
       final deadline = await widget.auth.deleteAccount();
 
@@ -166,17 +167,22 @@ class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
                   ),
                 )
               else if (widget.deleteGuest != null)
-                const Text(
-                  'This permanently deletes your anonymous account’s local library, imported files, '
-                  'covers, reading data and saved catalogs from this device. '
-                  'You’ll return to the login page. This cannot be undone.',
-                )
+                const Text('This permanently deletes your library and reading data from this device.')
               else
                 const Text(
                   'Your account, synced library and reading data will be permanently deleted after 30 days. '
                   'You’ll be signed out immediately. You can cancel deletion by signing in before then.',
                 ),
 
+              if (authorization?.twoFactor == true) ...[
+                const SizedBox(height: Spacing.md),
+                TextField(
+                  decoration: const InputDecoration(labelText: 'Authenticator or recovery code'),
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  onChanged: (value) => _factorCode = value,
+                ),
+              ],
               if (_error != null) ...[
                 const SizedBox(height: Spacing.md),
                 Semantics(

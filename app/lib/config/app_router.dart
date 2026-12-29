@@ -4,6 +4,7 @@ import 'package:papyrus/pages/watched_folders_page.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/pages/auth/factor_login_page.dart';
 import 'package:papyrus/pages/auth/oauth_callback_page.dart';
 import 'package:papyrus/pages/auth/verification_page.dart';
 import 'package:papyrus/platform/web_redirect.dart';
@@ -23,6 +24,8 @@ import 'package:papyrus/pages/login_page.dart';
 import 'package:papyrus/admin/admin_navigation.dart';
 import 'package:papyrus/pages/admin_users_page.dart';
 import 'package:papyrus/pages/profile_page.dart';
+import 'package:papyrus/pages/account_security_page.dart';
+import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/pages/licenses_page.dart';
 import 'package:papyrus/pages/support_page.dart';
 import 'package:papyrus/services/support_api_client.dart';
@@ -41,7 +44,7 @@ import 'package:papyrus/providers/acquisition_availability_provider.dart';
 import 'package:papyrus/widgets/shell/adaptive_app_shell.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
-import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
+import 'package:papyrus/widgets/auth/app_loading_screen.dart';
 import 'package:papyrus/updates/update_controller.dart';
 import 'package:papyrus/updates/update_settings.dart';
 
@@ -90,12 +93,7 @@ class AppRouter {
       ),
       GoRoute(
         path: '/startup',
-        pageBuilder: (context, state) => NoTransitionPage(
-          key: state.pageKey,
-          child: const Scaffold(
-            body: Center(child: AppCircularProgressIndicator(semanticsLabel: 'Loading Papyrus')),
-          ),
-        ),
+        pageBuilder: (context, state) => NoTransitionPage(key: state.pageKey, child: const AppLoadingScreen()),
       ),
       GoRoute(
         path: '/',
@@ -105,6 +103,12 @@ class AppRouter {
             name: 'LOGIN',
             path: 'login',
             pageBuilder: (context, state) => NoTransitionPage(key: state.pageKey, child: const LoginPage()),
+            routes: [
+              GoRoute(
+                path: 'two-factor',
+                pageBuilder: (context, state) => NoTransitionPage(key: state.pageKey, child: const FactorLoginPage()),
+              ),
+            ],
           ),
           GoRoute(
             name: 'REGISTER',
@@ -318,6 +322,15 @@ class AppRouter {
                     child: ProfilePage(section: section),
                   ),
                   routes: [
+                    if (section == ProfileSection.account)
+                      for (final page in SecurityPage.values)
+                        GoRoute(
+                          path: page.path,
+                          pageBuilder: (context, state) => NoTransitionPage(
+                            key: state.pageKey,
+                            child: AccountSecurityPage(page: page, uri: state.uri),
+                          ),
+                        ),
                     if (section == ProfileSection.reading)
                       GoRoute(
                         path: 'dictionaries',
@@ -388,6 +401,7 @@ class AppRouter {
     '/verify-email',
     '/verification',
     '/auth/callback',
+    '/login/two-factor',
     '/forgot-password',
   }.contains(path);
 
@@ -426,6 +440,11 @@ class AppRouter {
     }
 
     final restoredDestination = uri.toString() == destination ? null : uri.toString();
+    if (location == '/login/two-factor') {
+      if (authProvider.isSignedIn) return '/library/books';
+      return authProvider.needsFactor ? restoredDestination : '/login';
+    }
+
     final isAuthRoute =
         location == '/' ||
         location == '/login' ||
@@ -443,7 +462,10 @@ class AppRouter {
     }
 
     if (!authProvider.hasOfflineAccount &&
-        (location == '/' || location == '/login' || location == '/register' || location == '/reset-password')) {
+        (location == '/' ||
+            location == '/login' ||
+            location == '/register' ||
+            (location == '/reset-password' && (uri.queryParameters['token'] ?? '').isEmpty))) {
       return '/library/books';
     }
 

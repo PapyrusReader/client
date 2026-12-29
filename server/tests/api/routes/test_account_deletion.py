@@ -324,6 +324,27 @@ async def test_google_cannot_authorize_a_different_account_or_flow(
     assert await db_session.scalar(select(func.count()).select_from(User)) == 1
 
 
+async def test_public_keep_does_not_create_a_session(
+    client: AsyncClient, auth_user: dict[str, str], auth_headers: dict[str, str], db_session: AsyncSession
+) -> None:
+    scheduled = await client.post("/v1/account-deletion/current", headers=auth_headers)
+    assert scheduled.status_code == 200
+    preview = await authorize(client, auth_user)
+    proof = {"authorization_token": preview["authorization_token"]}
+    kept = await client.post("/v1/account-deletion/keep", json=proof)
+    assert kept.status_code == 200
+    assert "access_token" not in kept.json()
+    assert (
+        await db_session.scalar(
+            select(AuthSession).where(
+                AuthSession.user_id == UUID(auth_user["user_id"]), AuthSession.revoked_at.is_(None)
+            )
+        )
+        is None
+    )
+    assert not (await authorize(client, auth_user))["deletion_pending"]
+
+
 async def test_public_resource_and_policy(client: AsyncClient) -> None:
     response = await client.get("/v1/account-deletion")
     assert response.status_code == 200
