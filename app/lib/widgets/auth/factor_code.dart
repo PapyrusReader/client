@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:papyrus/widgets/input/validated_text_form_field.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 
 class FactorCode extends StatefulWidget {
   static const digits = 6;
 
+  static bool rejected(String? code) => code == 'INVALID_AUTHENTICATOR_CODE' || code == 'INVALID_RECOVERY_CODE';
+
   final TextEditingController controller;
-  final FocusNode? focusNode;
   final String? errorText;
   final ValueChanged<String>? onChanged;
   final bool allowRecovery;
@@ -17,7 +19,6 @@ class FactorCode extends StatefulWidget {
   const FactorCode({
     super.key,
     required this.controller,
-    this.focusNode,
     this.errorText,
     this.onChanged,
     this.allowRecovery = true,
@@ -32,6 +33,22 @@ class FactorCode extends StatefulWidget {
 
 class _FactorCodeState extends State<FactorCode> {
   bool _recovery = false;
+  final _focus = FocusNode();
+
+  @override
+  void didUpdateWidget(covariant FactorCode oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (widget.errorText != null && widget.errorText != oldWidget.errorText) {
+      focusInvalidField(_focus, context);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -43,7 +60,7 @@ class _FactorCodeState extends State<FactorCode> {
         TextField(
           key: ValueKey(_recovery),
           controller: widget.controller,
-          focusNode: widget.focusNode,
+          focusNode: _focus,
           onChanged: widget.onChanged,
           inputFormatters: widget.allowRecovery ? null : [FilteringTextInputFormatter.digitsOnly],
           maxLength: widget.allowRecovery ? null : FactorCode.digits,
@@ -69,7 +86,9 @@ class _FactorCodeState extends State<FactorCode> {
             onPressed: () {
               widget.controller.clear();
               setState(() => _recovery = !_recovery);
+              widget.onChanged?.call('');
               widget.onModeChanged?.call(_recovery);
+              _focus.requestFocus();
             },
             child: Text(_recovery ? 'Use an authenticator code' : 'Use a recovery code'),
           ),

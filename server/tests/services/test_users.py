@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from papyrus.core.exceptions import ValidationError
+from papyrus.core.exceptions import AppError
 from papyrus.core.security import hash_opaque_token, hash_password
 from papyrus.models import AuthSession, PasswordCredential, User
 from papyrus.schemas.auth import ChangePasswordRequest
@@ -74,10 +74,13 @@ async def test_change_user_password_rejects_invalid_current_password(
     async with test_session_maker() as session:
         user, current = await _seed_user_with_session(session)
 
-        with pytest.raises(ValidationError):
+        with pytest.raises(AppError) as rejected:
             await user_service.change_user_password(
                 session,
                 user.user_id,
                 current.session_id,
                 ChangePasswordRequest(current_password="WrongPassword123", new_password="NewSecureP@ss123"),
             )
+
+        assert rejected.value.status_code == 400
+        assert rejected.value.code == "INCORRECT_PASSWORD"

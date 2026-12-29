@@ -8,7 +8,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from papyrus.core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from papyrus.core.exceptions import AppError, ForbiddenError, NotFoundError, ValidationError
 from papyrus.core.security import hash_password, verify_password
 from papyrus.models import PasswordCredential, User, UserIdentity
 from papyrus.schemas.auth import ChangePasswordRequest
@@ -78,7 +78,7 @@ async def change_user_password(
         raise ValidationError("Password authentication is not enabled for this user")
 
     if not verify_password(request.current_password, credential.password_hash):
-        raise ValidationError("Incorrect password. Try again.")
+        raise AppError("Incorrect password. Try again.", code="INCORRECT_PASSWORD", status_code=400)
 
     recovered = await require_factor(session, user_id, request.code)
     credential.password_hash = hash_password(request.new_password)

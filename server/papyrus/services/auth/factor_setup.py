@@ -60,7 +60,7 @@ async def _verify_identity(db: AsyncSession, auth: AuthSession, proof: StartSetu
 
     if credential is not None:
         if not proof.password or not verify_password(proof.password, credential.password_hash):
-            raise ValidationError("Incorrect password. Try again.")
+            raise AppError("Incorrect password. Try again.", code="INCORRECT_PASSWORD", status_code=400)
 
         return
 
@@ -109,10 +109,7 @@ async def _new_codes(db: AsyncSession, auth: AuthSession, **data: str) -> Recove
 async def verify_setup(db: AsyncSession, auth: AuthSession, proof: VerifySetup) -> RecoverySet | None:
     data = await _open(db, auth, proof.ticket, "pair_authenticator")
 
-    try:
-        step = verified_step(data["key"], proof.code.strip().replace(" ", ""))
-    except ValidationError as error:
-        raise AppError("Invalid code. Try again.", code="INVALID_AUTHENTICATOR_CODE", status_code=400) from error
+    step = verified_step(data["key"], proof.code.strip().replace(" ", ""))
 
     credential = await db.get(TwoFactorCredential, auth.user_id)
 

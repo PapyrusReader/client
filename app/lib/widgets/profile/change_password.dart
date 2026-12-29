@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/auth/auth_api_client.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/config/page_history.dart';
 import 'package:papyrus/widgets/input/validated_text_form_field.dart';
@@ -29,6 +31,18 @@ class _ChangePasswordState extends State<ChangePassword> {
   bool _forgot = false;
   bool _sent = false;
   String? _error;
+  String? _codeError;
+  String? _passwordError;
+
+  void _clearFeedback() {
+    if (_error != null || _codeError != null || _passwordError != null) {
+      setState(() {
+        _error = null;
+        _codeError = null;
+        _passwordError = null;
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -40,12 +54,13 @@ class _ChangePasswordState extends State<ChangePassword> {
   }
 
   Future<void> _submit() async {
-    if (_busy || !_forgot && !validateAndFocusForm(_form.currentState!)) return;
+    if (_busy || !_forgot && !validateAndFocusForm(_form.currentState!)) {
+      return;
+    }
 
-    setState(() {
-      _error = null;
-      _busy = true;
-    });
+    final submitted = (_current.text, _new.text, _confirm.text, _code.text);
+    _clearFeedback();
+    setState(() => _busy = true);
 
     try {
       if (_forgot) {
@@ -75,7 +90,18 @@ class _ChangePasswordState extends State<ChangePassword> {
         popAppPage(context);
       }
     } catch (error) {
-      if (mounted) setState(() => _error = securityError(error));
+      if (!mounted || submitted != (_current.text, _new.text, _confirm.text, _code.text)) {
+        return;
+      }
+
+      final code = error is AuthApiException ? error.code : null;
+      if (FactorCode.rejected(code)) {
+        _codeError = securityError(error);
+      } else if (code == 'INCORRECT_PASSWORD') {
+        _passwordError = securityError(error);
+      } else {
+        _error = securityError(error);
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -88,14 +114,16 @@ class _ChangePasswordState extends State<ChangePassword> {
 
     return Form(
       key: _form,
+      onChanged: _clearFeedback,
       child: AutofillGroup(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            FormError(_error),
             if (_forgot)
               Text(_sent ? 'Check your email for a reset link.' : 'Send a password reset link to $email?')
             else ...[
-              PasswordInput(controller: _current, labelText: 'Current password'),
+              PasswordInput(controller: _current, errorText: _passwordError, labelText: 'Current password'),
               if (email != null)
                 TextButton(
                   onPressed: _busy
@@ -124,12 +152,13 @@ class _ChangePasswordState extends State<ChangePassword> {
               ),
               if (widget.twoFactor) ...[
                 const SizedBox(height: Spacing.lg),
-                FactorCode(controller: _code, onSubmit: _submit),
+                FactorCode(
+                  controller: _code,
+                  errorText: _codeError,
+                  onChanged: (_) => _clearFeedback(),
+                  onSubmit: _submit,
+                ),
               ],
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: Spacing.md),
-              Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ],
             const SizedBox(height: Spacing.lg),
             Align(

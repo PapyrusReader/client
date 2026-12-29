@@ -48,6 +48,11 @@ async def test_enrollment_and_login(
     assert login.status_code == 403
     assert "access_token" not in login.json()
     challenge = login.json()["error"]["details"]["challenge"]
+    for invalid, reason in [(code, "INVALID_AUTHENTICATOR_CODE"), ("unused", "INVALID_RECOVERY_CODE")]:
+        rejected = await client.post(f"{base}/login", json={"challenge": challenge, "code": invalid})
+        assert rejected.status_code == 400
+        assert rejected.json()["error"]["code"] == reason
+
     response = await client.post(f"{base}/login", json={"challenge": challenge, "code": codes[0]})
     assert response.status_code == 200
     recovered = {"Authorization": f"Bearer {response.json()['access_token']}"}

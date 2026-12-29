@@ -12,9 +12,7 @@ import 'package:papyrus/widgets/buttons/google_sign_in.dart';
 import 'package:papyrus/widgets/input/email_input.dart';
 import 'package:papyrus/widgets/input/password_input.dart';
 import 'package:papyrus/widgets/input/validated_text_form_field.dart';
-import 'package:papyrus/widgets/titled_divider.dart';
 import 'package:provider/provider.dart';
-import 'package:papyrus/themes/app_motion.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -31,6 +29,9 @@ class _LoginPageState extends State<LoginPage> {
   final _passwordFocusNode = FocusNode();
 
   bool _isLoading = false;
+  String? _error;
+  String? _googleError;
+  bool _edited = false;
   AuthProvider? _auth;
 
   @override
@@ -62,8 +63,12 @@ class _LoginPageState extends State<LoginPage> {
     }
 
     FocusScope.of(context).unfocus();
-    setState(() => _isLoading = true);
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    setState(() {
+      _isLoading = true;
+      _error = null;
+      _googleError = null;
+      _edited = false;
+    });
 
     try {
       final success = await context.read<AuthProvider>().login(
@@ -99,7 +104,7 @@ class _LoginPageState extends State<LoginPage> {
           return;
         }
 
-        _showErrorSnackBar(context.read<AuthProvider>().error ?? 'Incorrect email or password.');
+        _showError(context.read<AuthProvider>().error ?? 'Incorrect email or password.');
         return;
       }
 
@@ -110,7 +115,7 @@ class _LoginPageState extends State<LoginPage> {
         return;
       }
 
-      _showErrorSnackBar('An error occurred. Please try again.');
+      _showError('Couldn’t sign in. Try again.');
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -118,21 +123,37 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
-  void _showErrorSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      snackBarAnimationStyle: AppMotion.animationStyle(context),
-      SnackBar(
-        duration: const Duration(seconds: 5),
-        content: Text(message, style: TextStyle(color: Theme.of(context).colorScheme.onError)),
-        backgroundColor: Theme.of(context).colorScheme.error,
-      ),
-    );
+  void _showError(String message) {
+    if (!_edited) {
+      setState(() => _error = message);
+    }
+  }
+
+  void _clearError() {
+    _edited = true;
+    if (_auth?.factorExpired == true) {
+      _auth!.clearError();
+    }
+
+    if (_error != null || _googleError != null) {
+      setState(() {
+        _error = null;
+        _googleError = null;
+      });
+    }
   }
 
   List<Widget> _buildFooter({bool isDesktop = false}) {
     return [
-      TitledDivider(title: 'Or continue with', verticalPadding: isDesktop ? Spacing.lg : Spacing.md),
-      const GoogleSignInButton(title: 'Sign in with Google'),
+      GoogleSignInButton(
+        dividerPadding: isDesktop ? Spacing.lg : Spacing.md,
+        error: _googleError,
+        title: 'Sign in with Google',
+        onFeedback: (message) => setState(() {
+          _error = null;
+          _googleError = message;
+        }),
+      ),
       SizedBox(height: isDesktop ? Spacing.md : Spacing.xs),
       if (isDesktop) ..._buildBottomActions(),
     ];
@@ -155,16 +176,20 @@ class _LoginPageState extends State<LoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider?>();
+    final error = auth?.factorExpired == true ? auth?.error : _error;
     return ResponsiveBuilder(
       mobile: (context) => MobileAuthLayout(
         heading: 'Welcome back',
         subtitle: 'Sign in to your account to continue',
+        formError: error,
         form: _LoginForm(
           formKey: _formKey,
           emailController: _emailController,
           passwordController: _passwordController,
           emailFocusNode: _emailFocusNode,
           passwordFocusNode: _passwordFocusNode,
+          onChanged: _clearError,
           isLoading: _isLoading,
           onLogin: _handleLogin,
           isDesktop: false,
@@ -175,12 +200,14 @@ class _LoginPageState extends State<LoginPage> {
       desktop: (context) => DesktopAuthLayout(
         heading: 'Welcome back',
         subtitle: 'Sign in to your account to continue',
+        formError: error,
         form: _LoginForm(
           formKey: _formKey,
           emailController: _emailController,
           passwordController: _passwordController,
           emailFocusNode: _emailFocusNode,
           passwordFocusNode: _passwordFocusNode,
+          onChanged: _clearError,
           isLoading: _isLoading,
           onLogin: _handleLogin,
           isDesktop: true,
@@ -197,6 +224,7 @@ class _LoginForm extends StatelessWidget {
   final TextEditingController passwordController;
   final FocusNode emailFocusNode;
   final FocusNode passwordFocusNode;
+  final VoidCallback onChanged;
   final bool isLoading;
   final VoidCallback onLogin;
   final bool isDesktop;
@@ -207,6 +235,7 @@ class _LoginForm extends StatelessWidget {
     required this.passwordController,
     required this.emailFocusNode,
     required this.passwordFocusNode,
+    required this.onChanged,
     required this.isLoading,
     required this.onLogin,
     required this.isDesktop,
@@ -217,6 +246,7 @@ class _LoginForm extends StatelessWidget {
     return AutofillGroup(
       child: Form(
         key: formKey,
+        onChanged: onChanged,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,

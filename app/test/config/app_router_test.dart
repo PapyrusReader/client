@@ -86,9 +86,20 @@ void main() {
       if (request.url.path.endsWith('/two-factor/login')) {
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         expect(body['challenge'], 'challenge');
+        if (body['code'] == 'recovery') {
+          return verification.response({
+            'error': {'code': 'INVALID_RECOVERY_CODE', 'message': 'Use an unused code.'},
+          }, 400);
+        }
+
+        if (body['code'] == '654321') {
+          return verification.response({
+            'error': {'code': 'UNAVAILABLE', 'message': 'Try a new code.'},
+          }, 503);
+        }
         expect(body['code'], '123456');
         return verification.response({
-          'error': {'code': 'VALIDATION_ERROR', 'message': 'Try a new code.'},
+          'error': {'code': 'INVALID_AUTHENTICATOR_CODE', 'message': 'Try a new code.'},
         }, 400);
       }
       expect(request.url.path, endsWith('/auth/login'));
@@ -132,11 +143,29 @@ void main() {
     await tester.enterText(find.byType(TextField), '123456');
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
+    TextField field() => tester.widget<TextField>(find.byType(TextField));
+    expect(field().decoration!.errorText, 'Try a new code.');
+    expect(field().focusNode!.hasFocus, isTrue);
+    expect(find.text('Try a new code.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '654321');
+    await tester.pumpAndSettle();
+    expect(field().decoration!.errorText, isNull);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(field().controller!.text, '654321');
+    expect(field().decoration!.errorText, isNull);
     expect(find.text('Try a new code.'), findsOneWidget);
     await tester.tap(find.text('Use a recovery code'));
     await tester.pumpAndSettle();
     expect(find.text('Recovery code'), findsOneWidget);
     expect(find.text('Try a new code.'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'recovery');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(field().decoration!.errorText, 'Use an unused code.');
+    await tester.tap(find.text('Use an authenticator code'));
+    await tester.pumpAndSettle();
+    expect(find.text('Use an unused code.'), findsNothing);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(auth.needsFactor, isFalse);

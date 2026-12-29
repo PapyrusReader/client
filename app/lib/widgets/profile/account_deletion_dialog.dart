@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
+import 'package:papyrus/widgets/auth/factor_code.dart';
 import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/auth/auth_models.dart';
 import 'package:papyrus/providers/auth_provider.dart';
@@ -74,14 +76,24 @@ class AccountDeletionDialog extends StatefulWidget {
 class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
   String? _error;
   bool _busy = false;
-  String? _factorCode;
+  String? _codeError;
+  final _factorCode = TextEditingController();
+
+  @override
+  void dispose() {
+    _factorCode.dispose();
+    super.dispose();
+  }
 
   Future<void> _submit() async {
     final authorization = widget.authorization;
     String? message;
 
     if (authorization != null) {
-      if (await widget.auth.recoverAccount(authorization, code: _factorCode)) {
+      if (await widget.auth.recoverAccount(
+        authorization,
+        code: authorization.twoFactor ? _factorCode.text.trim() : null,
+      )) {
         message = 'Account kept.';
       }
     } else if (widget.deleteGuest != null) {
@@ -110,13 +122,17 @@ class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
     setState(() {
       _busy = true;
       _error = null;
+      _codeError = null;
     });
 
+    final submitted = _factorCode.text;
     try {
       await action();
     } catch (error) {
-      if (mounted) {
-        if (error is AuthApiException) {
+      if (mounted && submitted == _factorCode.text) {
+        if (error is AuthApiException && FactorCode.rejected(error.code)) {
+          _codeError = error.message;
+        } else if (error is AuthApiException) {
           _error = error.message;
         } else if (widget.deleteGuest != null) {
           _error = 'Could not delete all local data. Please try again.';
@@ -153,6 +169,7 @@ class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
+              FormError(_error),
               if (recovering)
                 Text.rich(
                   TextSpan(
@@ -176,18 +193,17 @@ class _AccountDeletionDialogState extends State<AccountDeletionDialog> {
 
               if (authorization?.twoFactor == true) ...[
                 const SizedBox(height: Spacing.md),
-                TextField(
-                  decoration: const InputDecoration(labelText: 'Authenticator or recovery code'),
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  onChanged: (value) => _factorCode = value,
-                ),
-              ],
-              if (_error != null) ...[
-                const SizedBox(height: Spacing.md),
-                Semantics(
-                  liveRegion: true,
-                  child: Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+                FactorCode(
+                  controller: _factorCode,
+                  errorText: _codeError,
+                  onChanged: (_) {
+                    if (_error != null || _codeError != null) {
+                      setState(() {
+                        _error = null;
+                        _codeError = null;
+                      });
+                    }
+                  },
                 ),
               ],
             ],

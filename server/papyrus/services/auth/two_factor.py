@@ -43,7 +43,7 @@ def verified_step(key: str, code: str, last_step: int = -1) -> int:
 
         return step
 
-    raise ValidationError("Enter a new code from your authenticator app.")
+    raise AppError("Enter a new code from your authenticator app.", code="INVALID_AUTHENTICATOR_CODE", status_code=400)
 
 
 def is_recovery_code(code: str) -> bool:
@@ -68,7 +68,9 @@ async def verify_factor(db: AsyncSession, user_id: UUID, code: str | None) -> Tw
     digest = hash_opaque_token(value.lower().replace("-", ""))
 
     if digest not in credential.recovery_hashes:
-        raise ValidationError("Enter a valid authenticator or unused recovery code.")
+        raise AppError(
+            "Enter a valid authenticator or unused recovery code.", code="INVALID_RECOVERY_CODE", status_code=400
+        )
 
     credential.recovery_hashes = [item for item in credential.recovery_hashes if item != digest]
     return credential

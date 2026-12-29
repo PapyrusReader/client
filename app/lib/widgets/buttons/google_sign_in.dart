@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/widgets/titled_divider.dart';
+import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/widgets/buttons/google_auth_button.dart';
 import 'package:papyrus/widgets/profile/account_deletion_dialog.dart';
 import 'package:provider/provider.dart';
-import 'package:papyrus/themes/app_motion.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 
 /// A Google Sign-in button with loading state and error handling.
 class GoogleSignInButton extends StatefulWidget {
@@ -17,7 +19,19 @@ class GoogleSignInButton extends StatefulWidget {
   /// Optional callback when sign-in fails
   final VoidCallback? onError;
 
-  const GoogleSignInButton({super.key, required this.title, this.onSuccess, this.onError});
+  final ValueChanged<String?>? onFeedback;
+  final String? error;
+  final double? dividerPadding;
+
+  const GoogleSignInButton({
+    super.key,
+    required this.title,
+    this.onSuccess,
+    this.onError,
+    this.onFeedback,
+    this.error,
+    this.dividerPadding,
+  });
 
   @override
   State<GoogleSignInButton> createState() => _GoogleSignInButtonState();
@@ -25,6 +39,7 @@ class GoogleSignInButton extends StatefulWidget {
 
 class _GoogleSignInButtonState extends State<GoogleSignInButton> {
   bool _isSigningIn = false;
+  String? _error;
   AuthProvider? _auth;
 
   @override
@@ -41,7 +56,11 @@ class _GoogleSignInButtonState extends State<GoogleSignInButton> {
       return;
     }
 
-    setState(() => _isSigningIn = true);
+    widget.onFeedback?.call(null);
+    setState(() {
+      _isSigningIn = true;
+      _error = null;
+    });
 
     try {
       final provider = Provider.of<AuthProvider>(context, listen: false);
@@ -82,14 +101,7 @@ class _GoogleSignInButtonState extends State<GoogleSignInButton> {
 
         widget.onError?.call();
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          snackBarAnimationStyle: AppMotion.animationStyle(context),
-          SnackBar(
-            duration: const Duration(seconds: 5),
-            content: Text(provider.error!),
-            backgroundColor: Theme.of(context).colorScheme.error,
-          ),
-        );
+        _error = provider.error;
       }
     } catch (error) {
       if (!mounted) {
@@ -98,16 +110,10 @@ class _GoogleSignInButtonState extends State<GoogleSignInButton> {
 
       widget.onError?.call();
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        snackBarAnimationStyle: AppMotion.animationStyle(context),
-        SnackBar(
-          duration: const Duration(seconds: 5),
-          content: const Text('Failed to sign in with Google account.'),
-          backgroundColor: Theme.of(context).colorScheme.error,
-        ),
-      );
+      _error = 'Couldn’t sign in with Google. Try again.';
     } finally {
       if (mounted) {
+        widget.onFeedback?.call(_error);
         setState(() => _isSigningIn = false);
       }
     }
@@ -115,10 +121,24 @@ class _GoogleSignInButtonState extends State<GoogleSignInButton> {
 
   @override
   Widget build(BuildContext context) {
-    return GoogleAuthButton(
-      title: widget.title,
-      isLoading: _isSigningIn,
-      onPressed: _isSigningIn ? null : _handleSignIn,
+    final error = widget.onFeedback == null ? _error : widget.error;
+    final padding = widget.dividerPadding;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (error != null)
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: padding ?? Spacing.sm),
+            child: InlineError(error),
+          )
+        else if (padding != null)
+          TitledDivider(title: 'Or continue with', verticalPadding: padding),
+        GoogleAuthButton(
+          title: widget.title,
+          isLoading: _isSigningIn,
+          onPressed: _isSigningIn ? null : _handleSignIn,
+        ),
+      ],
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/input/validated_text_form_field.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/acquisition/acquisition_models.dart';
 import 'package:papyrus/auth/auth_api_client.dart';
@@ -258,7 +259,7 @@ void main() {
     await tester.pump();
     expect(tester.widget<OutlinedButton>(testButton).onPressed, isNull);
     expect(tester.widget<FilledButton>(find.byKey(const Key('acquisition-save'))).onPressed, isNull);
-    expect(tester.widget<TextFormField>(find.byKey(const Key('acquisition-name'))).enabled, isFalse);
+    expect(tester.widget<ValidatedTextFormField>(find.byKey(const Key('acquisition-name'))).enabled, isFalse);
 
     expect(
       tester

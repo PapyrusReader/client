@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/add_book/book_import_batch_item.dart';
@@ -38,7 +39,7 @@ class BookImportItemCard extends StatelessWidget {
   }
 
   String? get _error => switch (item?.status) {
-    null when file.bytes == null => 'Unreadable',
+    null when file.bytes == null => 'Could not read this file.',
     BookImportBatchStatus.processingFailed => item?.errorMessage ?? 'Could not read this file.',
     BookImportBatchStatus.commitFailed => item?.errorMessage ?? 'Could not save to library.',
     _ => null,
@@ -54,10 +55,6 @@ class BookImportItemCard extends StatelessWidget {
   };
 
   String _detail(bool compact) {
-    if (_error case final message?) {
-      return message;
-    }
-
     final author = item?.result?.author.trim();
     final stage = _stage;
 
@@ -86,6 +83,7 @@ class BookImportItemCard extends StatelessWidget {
       builder: (context, constraints) {
         final compact = constraints.maxWidth < _inlineStatusWidth * MediaQuery.textScalerOf(context).scale(1);
         final detail = _detail(compact);
+        final error = _error;
 
         return DecoratedBox(
           decoration: BoxDecoration(
@@ -93,44 +91,55 @@ class BookImportItemCard extends StatelessWidget {
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
-            child: Row(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                _ImportCover(file: file, item: item),
-                const SizedBox(width: Spacing.md),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: Spacing.xs,
-                    children: [
-                      Tooltip(
-                        message: _title,
-                        excludeFromSemantics: true,
-                        child: Text(
-                          _title,
-                          style: theme.textTheme.titleSmall,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      Tooltip(
-                        message: detail,
-                        triggerMode: _error == null ? null : TooltipTriggerMode.tap,
-                        excludeFromSemantics: true,
-                        child: Text(
-                          detail,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: _error == null ? colors.onSurfaceVariant : colors.error,
+                Row(
+                  children: [
+                    _ImportCover(file: file, item: item),
+                    const SizedBox(width: Spacing.md),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: Spacing.xs,
+                        children: [
+                          Tooltip(
+                            message: _title,
+                            excludeFromSemantics: true,
+                            child: Text(
+                              _title,
+                              style: theme.textTheme.titleSmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                          if (error != null && !compact)
+                            InlineError(error)
+                          else if (error == null || file.bytes != null)
+                            Tooltip(
+                              message: detail,
+                              excludeFromSemantics: true,
+                              child: Text(
+                                detail,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: Spacing.sm),
+                    _trailing(context, compact),
+                  ],
                 ),
-                const SizedBox(width: Spacing.sm),
-                _trailing(context, compact),
+                if (error != null && compact) ...[
+                  const SizedBox(height: Spacing.xs),
+                  InlineError(error),
+                ],
               ],
             ),
           ),

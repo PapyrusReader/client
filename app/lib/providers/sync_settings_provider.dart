@@ -17,6 +17,10 @@ class SyncSettingsException implements Exception {
   String toString() => message;
 }
 
+class ServerAddressException extends SyncSettingsException {
+  const ServerAddressException(super.message);
+}
+
 class DataSyncDiscoverySettings {
   const DataSyncDiscoverySettings({required this.dataSyncUri, required this.fileStorageQuotaBytes});
 
@@ -205,7 +209,7 @@ class SyncSettingsProvider extends ChangeNotifier {
     final servers = customServers;
 
     if (servers.any((server) => server.url == normalizedUrl)) {
-      throw const SyncSettingsException('This custom server already exists');
+      throw const ServerAddressException('This custom server already exists');
     }
 
     final settings = await _discoveryFetcher(serverUri);
@@ -228,7 +232,7 @@ class SyncSettingsProvider extends ChangeNotifier {
     final normalizedUrl = serverUri.toString();
 
     if (servers.any((server) => server.id != id && server.url == normalizedUrl)) {
-      throw const SyncSettingsException('This custom server already exists');
+      throw const ServerAddressException('This custom server already exists');
     }
 
     final existingId = servers[index]._retainedIdFor(serverUri);
@@ -331,7 +335,7 @@ class SyncSettingsProvider extends ChangeNotifier {
     final uri = Uri.tryParse(withScheme);
 
     if (uri == null || !_allowedServerUri(uri)) {
-      throw const SyncSettingsException('Enter a valid HTTPS server address');
+      throw const ServerAddressException('Enter a valid HTTPS server address');
     }
 
     final path = uri.path == '/' ? '' : uri.path.replaceFirst(RegExp(r'/+$'), '');

@@ -157,6 +157,7 @@ class _BookImportSheetState extends State<BookImportSheet> {
           BookImportPhase.processing => BookImportProcessingSection(
             items: _controller.items,
             isClosing: _controller.isClosing,
+            cleanupError: _cleanupError,
             anyProcessing: _controller.anyProcessing,
             scrollController: widget.scrollController,
             onRetry: (id) => unawaited(_controller.retryItem(id)),
@@ -167,6 +168,7 @@ class _BookImportSheetState extends State<BookImportSheet> {
             items: _controller.items,
             failureCount: _controller.failureCount,
             isClosing: _controller.isClosing,
+            cleanupError: _cleanupError,
             scrollController: widget.scrollController,
             onRetry: (id) => unawaited(_controller.retryItem(id)),
             onRetryFailed: _retryFailedItems,
@@ -185,17 +187,17 @@ class _BookImportSheetState extends State<BookImportSheet> {
     }
   }
 
+  String? _cleanupError;
+
   Future<void> _removeItem(String id) async {
+    setState(() => _cleanupError = null);
     final result = await _controller.removeItem(id);
 
     if (!mounted || result != BookImportRemoveResult.cleanupFailed) {
       return;
     }
 
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      snackBarAnimationStyle: AppMotion.animationStyle(context),
-      const SnackBar(content: Text('Could not remove the imported file.')),
-    );
+    setState(() => _cleanupError = 'Could not remove the imported file.');
   }
 
   Future<void> _requestClose() {
@@ -220,6 +222,7 @@ class _BookImportSheetState extends State<BookImportSheet> {
   }
 
   Future<void> _performClose() async {
+    setState(() => _cleanupError = null);
     final result = await _controller.requestClose();
 
     if (!mounted) {
@@ -231,10 +234,7 @@ class _BookImportSheetState extends State<BookImportSheet> {
         widget.onClose();
       case BookImportCloseResult.cleanupFailed:
       case BookImportCloseResult.processingCleanupFailed:
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          snackBarAnimationStyle: AppMotion.animationStyle(context),
-          const SnackBar(content: Text('Could not remove temporary files. Please try again.')),
-        );
+        setState(() => _cleanupError = 'Could not remove temporary files. Please try again.');
     }
   }
 }

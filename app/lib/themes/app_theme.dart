@@ -284,6 +284,7 @@ class AppTheme {
 
   static InputDecorationTheme _inputDecorationTheme(ColorScheme colors) {
     return InputDecorationTheme(
+      errorMaxLines: 8,
       filled: false,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(AppRadius.input),
@@ -426,6 +427,7 @@ class AppTheme {
 
   static InputDecorationTheme _einkInputDecorationTheme() {
     return const InputDecorationTheme(
+      errorMaxLines: 8,
       floatingLabelBehavior: FloatingLabelBehavior.always,
       floatingLabelStyle: TextStyle(color: EinkColors.black, fontSize: 16, fontWeight: FontWeight.w700),
       hintFadeDuration: Duration.zero,

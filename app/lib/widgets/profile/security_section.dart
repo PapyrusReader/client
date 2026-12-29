@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
@@ -81,7 +82,7 @@ class _SecurityRowsState extends State<_SecurityRows> {
       future: _status,
       builder: (context, snapshot) {
         final loading = snapshot.connectionState != ConnectionState.done;
-        final status = loading ? context.read<AuthProvider>().security.latestStatus : snapshot.data;
+        final status = snapshot.data ?? context.read<AuthProvider>().security.latestStatus;
         final count = status?.sessions.length;
         final available = status != null;
 
@@ -109,8 +110,10 @@ class _SecurityRowsState extends State<_SecurityRows> {
               onTap: () => _open(SecurityPage.sessions),
             ),
             if (snapshot.hasError && !loading) ...[
-              Text(securityError(snapshot.error!)),
-              TextButton(onPressed: _reload, child: const Text('Try again')),
+              InlineError(
+                securityError(snapshot.error!),
+                action: TextButton(onPressed: _reload, child: const Text('Try again')),
+              ),
             ],
           ],
         );

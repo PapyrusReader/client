@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
@@ -173,13 +174,23 @@ class _DictionariesRowState extends State<_DictionariesRow> {
   );
 }
 
-class _ResetStatisticsRow extends StatelessWidget {
+class _ResetStatisticsRow extends StatefulWidget {
   const _ResetStatisticsRow();
 
   @override
-  Widget build(BuildContext context) => SettingsRow(
-    label: 'Reset statistics',
-    onTap: () => _confirm(context),
+  State<_ResetStatisticsRow> createState() => _ResetStatisticsRowState();
+}
+
+class _ResetStatisticsRowState extends State<_ResetStatisticsRow> {
+  bool _failed = false;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SettingsRow(label: 'Reset statistics', onTap: () => _confirm(context)),
+      if (_failed) const InlineError('Could not reset reading statistics. Try again.'),
+    ],
   );
 
   Future<void> _confirm(BuildContext context) async {
@@ -211,6 +222,7 @@ class _ResetStatisticsRow extends StatelessWidget {
         return;
       }
 
+      setState(() => _failed = false);
       await store.commitTracking(statisticsResetAt: DateTime.now().toUtc());
 
       if (context.mounted && store.isBookRepositoryCurrent(scope)) {
@@ -218,7 +230,7 @@ class _ResetStatisticsRow extends StatelessWidget {
       }
     } catch (_) {
       if (context.mounted) {
-        messenger.showSnackBar(const SnackBar(content: Text('Could not reset reading statistics. Try again.')));
+        setState(() => _failed = true);
       }
     }
   }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/settings/settings_row.dart';
@@ -8,9 +9,16 @@ import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 class ActiveSessions extends StatefulWidget {
   final AccountSecurity security;
   final List<AccountSession> sessions;
+  final bool refreshFailed;
   final Future<SecurityStatus> Function() onChanged;
 
-  const ActiveSessions({super.key, required this.security, required this.sessions, required this.onChanged});
+  const ActiveSessions({
+    super.key,
+    required this.security,
+    required this.sessions,
+    this.refreshFailed = false,
+    required this.onChanged,
+  });
 
   @override
   State<ActiveSessions> createState() => _ActiveSessionsState();
@@ -19,6 +27,8 @@ class ActiveSessions extends StatefulWidget {
 class _ActiveSessionsState extends State<ActiveSessions> {
   bool _busy = false;
   bool _failed = false;
+
+  bool get _needsRefresh => widget.refreshFailed || _failed;
 
   (String, IconData) _platform(AccountSession session) => switch (session.deviceLabel) {
     'flutter-android' => ('Android', Icons.android),
@@ -70,23 +80,37 @@ class _ActiveSessionsState extends State<ActiveSessions> {
       actionLabel: 'Log out',
     );
 
-    if (mounted && confirmed) await _update(revoke: true, session: session);
+    if (mounted && confirmed) {
+      await _update(revoke: true, session: session);
+    }
   }
 
   Future<void> _update({bool revoke = false, AccountSession? session}) async {
-    if (_busy) return;
+    if (_busy) {
+      return;
+    }
 
     setState(() => _busy = true);
 
     try {
-      if (revoke) await widget.security.revoke(session);
-      if (!mounted) return;
+      if (revoke) {
+        await widget.security.revoke(session);
+      }
+
+      if (!mounted) {
+        return;
+      }
+
       await widget.onChanged();
       _failed = false;
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) {
+        setState(() => _failed = true);
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+      }
     }
   }
 
@@ -123,7 +147,7 @@ class _ActiveSessionsState extends State<ActiveSessions> {
 
   Widget _button(String title, VoidCallback action) => TextButton(
     style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-    onPressed: _busy || _failed ? null : action,
+    onPressed: _busy || _needsRefresh ? null : action,
     child: Text(title, textAlign: TextAlign.end),
   );
 
@@ -143,13 +167,11 @@ class _ActiveSessionsState extends State<ActiveSessions> {
             child: _button('Log out all other sessions', _confirm),
           ),
         ],
-        if (_failed) ...[
-          const Text('Couldn’t update sessions.'),
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: TextButton(onPressed: _busy ? null : _update, child: const Text('Refresh')),
+        if (_needsRefresh)
+          InlineError(
+            'Couldn’t update sessions.',
+            action: TextButton(onPressed: _busy ? null : () => _update(), child: const Text('Refresh')),
           ),
-        ],
       ],
     );
   }

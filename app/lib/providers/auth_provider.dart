@@ -25,6 +25,7 @@ class AuthProvider extends ChangeNotifier {
   int _operation = 0;
   AuthApiException? _factorChallenge;
   bool get needsFactor => _factorChallenge != null;
+  bool get factorExpired => _errorCode == 'FACTOR_CHALLENGE_EXPIRED';
 
   AccountSecurity? _security;
 
@@ -694,6 +695,7 @@ class AuthProvider extends ChangeNotifier {
 
   void clearError() {
     _error = null;
+    _errorCode = null;
     notifyListeners();
   }
 
@@ -742,6 +744,11 @@ class AuthProvider extends ChangeNotifier {
     }
 
     _recordError(error);
+    if (challenge != null && failure?.statusCode == 401) {
+      _errorCode = 'FACTOR_CHALLENGE_EXPIRED';
+      _error = 'Sign-in expired. Start again.';
+    }
+
     _setStatus(AuthStatus.authError);
   }
 

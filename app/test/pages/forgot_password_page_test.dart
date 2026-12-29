@@ -34,12 +34,16 @@ class FakeAuthRepository extends AuthRepository {
       );
 
   String? forgotPasswordEmail;
+  bool failRequest = false;
   String? resetToken;
   String? resetPasswordValue;
 
   @override
   Future<String> forgotPassword(String email) async {
     forgotPasswordEmail = email;
+    if (failRequest) {
+      throw const AuthApiException(statusCode: 0, message: 'Couldn’t send the email.');
+    }
     return 'If the email is registered, a reset link has been sent';
   }
 
@@ -83,6 +87,13 @@ void main() {
   testWidgets('forgot password request shows check email state without token field', (tester) async {
     setViewport(tester, const Size(390, 844));
     final repository = await pumpPage(tester);
+    repository.failRequest = true;
+    await tester.enterText(find.byType(TextFormField), 'reader@example.com');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check your email'), findsNothing);
+    expect(find.text('Couldn’t send the email.'), findsOneWidget);
+    repository.failRequest = false;
     await tester.enterText(find.byType(TextFormField), 'reader@example.com');
     await tester.tap(find.text('Continue'));
     await tester.pump();

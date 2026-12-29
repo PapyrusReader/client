@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/themes/card_shadow.dart';
 import 'package:papyrus/utils/image_utils.dart';
 import 'package:papyrus/themes/design_tokens.dart';
@@ -169,11 +170,7 @@ class _CoverImagePickerState extends State<CoverImagePicker> {
         // Error message
         if (_error != null) ...[
           const SizedBox(height: Spacing.sm),
-          Text(
-            _error!,
-            style: TextStyle(color: colorScheme.error, fontSize: 12),
-            textAlign: TextAlign.center,
-          ),
+          InlineError(_error!),
         ],
       ],
     );
@@ -373,6 +370,7 @@ class _CoverImagePickerState extends State<CoverImagePicker> {
     final url = value.trim();
 
     setState(() {
+      _error = null;
       _imageUrl = url.isEmpty ? null : url;
 
       if (url.isNotEmpty) {

@@ -3,7 +3,15 @@ import 'package:flutter/material.dart';
 /// Defers new errors until blur or submit, but clears resolved errors while editing.
 class ValidatedTextFormField extends StatefulWidget {
   final InputDecoration decoration;
-  final FormFieldValidator<String> validator;
+  final FormFieldValidator<String>? validator;
+  final ValueChanged<String>? onChanged;
+  final bool enabled;
+  final bool autofocus;
+  final bool readOnly;
+  final int maxLines;
+  final int? minLines;
+  final int? maxLength;
+  final String? forceErrorText;
   final TextEditingController? controller;
   final FocusNode? focusNode;
   final TextInputType? keyboardType;
@@ -20,7 +28,15 @@ class ValidatedTextFormField extends StatefulWidget {
   const ValidatedTextFormField({
     super.key,
     required this.decoration,
-    required this.validator,
+    this.validator,
+    this.onChanged,
+    this.enabled = true,
+    this.autofocus = false,
+    this.readOnly = false,
+    this.maxLines = 1,
+    this.minLines,
+    this.maxLength,
+    this.forceErrorText,
     this.controller,
     this.focusNode,
     this.keyboardType,
@@ -78,6 +94,10 @@ class _ValidatedTextFormFieldState extends State<ValidatedTextFormField> {
       }
 
       _focusNode = widget.focusNode ?? FocusNode();
+    }
+
+    if (widget.forceErrorText != null && widget.forceErrorText != oldWidget.forceErrorText) {
+      focusInvalidField(_focusNode, context);
     }
 
     if (oldWidget.validationDependency != widget.validationDependency) {
@@ -138,6 +158,14 @@ class _ValidatedTextFormFieldState extends State<ValidatedTextFormField> {
         focusNode: _focusNode,
         decoration: widget.decoration,
         validator: widget.validator,
+        enabled: widget.enabled,
+        autofocus: widget.autofocus,
+        readOnly: widget.readOnly,
+        onChanged: widget.onChanged,
+        maxLines: widget.maxLines,
+        minLines: widget.minLines,
+        maxLength: widget.maxLength,
+        forceErrorText: widget.forceErrorText,
         autovalidateMode: AutovalidateMode.disabled,
         keyboardType: widget.keyboardType,
         textInputAction: widget.textInputAction,
@@ -161,13 +189,17 @@ bool validateAndFocusForm(FormState form) {
   }
 
   final firstField = invalidFields.first;
-  firstField.context.findAncestorStateOfType<_ValidatedTextFormFieldState>()?._focusNode.requestFocus();
+  final field = firstField.context.findAncestorStateOfType<_ValidatedTextFormFieldState>();
+  focusInvalidField(field?._focusNode, firstField.context);
+  return false;
+}
+
+void focusInvalidField(FocusNode? node, BuildContext context) {
+  node?.requestFocus();
 
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (firstField.mounted) {
-      Scrollable.ensureVisible(firstField.context, alignment: 0.1);
+    if (context.mounted) {
+      Scrollable.ensureVisible(context, alignment: 0.1);
     }
   });
-
-  return false;
 }
