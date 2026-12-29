@@ -546,16 +546,20 @@ void main() {
     final router = await _buildRouter(authProvider: auth, prefs: prefs);
     await auth.bootstrap();
     expect(router.redirectForPath('/admin/users'), '/');
+    expect(router.redirectForPath('/admin/storage'), '/');
 
     repository.bootstrapResult = _tokens();
     await auth.bootstrap();
     expect(router.redirectForPath('/admin/users'), '/profile');
+    expect(router.redirectForPath('/admin/storage'), '/profile');
 
     repository.bootstrapResult = _tokens(isAdmin: true);
     await auth.bootstrap();
     expect(router.redirectForPath('/admin/users'), isNull);
+    expect(router.redirectForPath('/admin/storage'), isNull);
     auth.setOfflineMode(true);
     expect(router.redirectForPath('/admin/users'), '/profile');
+    expect(router.redirectForPath('/admin/storage'), '/profile');
   });
 
   test('acquisition route requires explicit opt-in', () async {

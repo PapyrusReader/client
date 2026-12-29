@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:papyrus/admin/server_storage.dart';
 import 'package:papyrus/admin/user_directory.dart';
 import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/auth/auth_api_client.dart';
@@ -147,18 +148,24 @@ class AuthProvider extends ChangeNotifier {
 
   bool _isCurrentAdmin(int operation) => operation == _operation && _user?.isAdmin == true;
 
-  Future<UserDirectory> adminUsers(int page, DirectoryColumn column, bool descending) async {
+  Future<ServerStorage> adminStorage() => _adminRequest(_repository.apiClient.adminStorage);
+
+  Future<UserDirectory> adminUsers(int page, DirectoryColumn column, bool descending) {
     final api = _repository.apiClient;
+    return _adminRequest((token) => api.adminUsers(token, page, column, descending));
+  }
+
+  Future<T> _adminRequest<T>(Future<T> Function(String) request) async {
     final operation = _operation;
 
     try {
-      final directory = await withFreshAccessToken((token) => api.adminUsers(token, page, column, descending));
+      final result = await withFreshAccessToken(request);
 
       if (!isSignedIn || !_isCurrentAdmin(operation)) {
         throw StateError('The active account changed.');
       }
 
-      return directory;
+      return result;
     } on AuthApiException catch (error) {
       if (error.statusCode == 403 && _isCurrentAdmin(operation)) {
         _user = _user!.withoutAdminAccess();

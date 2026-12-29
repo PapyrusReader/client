@@ -36,3 +36,31 @@ class UserDirectory(BaseModel):
     users: list[DirectoryUser]
     quota_bytes: int
     pagination: Pagination
+
+
+class MediaVolume(BaseModel):
+    total_bytes: int
+    used_bytes: int
+    available_bytes: int
+
+
+class BookFileTotals(BaseModel):
+    count: int
+    size_bytes: int
+
+
+class BookFormat(BookFileTotals):
+    extension: str
+
+
+class BookSizeRange(BookFileTotals):
+    """The lower bound is inclusive and the upper bound is exclusive."""
+
+    min_bytes: int
+    max_bytes: int | None
+
+
+class ServerStorage(BaseModel):
+    volume: MediaVolume | None
+    by_format: list[BookFormat]
+    by_size: list[BookSizeRange]

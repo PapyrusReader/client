@@ -121,18 +121,18 @@ class LibraryDrawer extends StatelessWidget {
                       context.go('/library/timer');
                     },
                   ),
-                  if (canShowAdministration(context)) ...[
+                  if (administrationNavItem(context) case final administration?) ...[
                     const Divider(),
                     ExpansionTile(
                       key: const PageStorageKey('drawer-administration'),
                       expansionAnimationStyle: AppMotion.animationStyle(context),
                       shape: const Border(),
                       collapsedShape: const Border(),
-                      leading: Icon(administrationNavItem.icon),
-                      title: Text(administrationNavItem.label),
+                      leading: Icon(administration.icon),
+                      title: Text(administration.label),
                       childrenPadding: const EdgeInsetsDirectional.only(start: Spacing.lg),
                       children: [
-                        for (final item in administrationNavItem.children!)
+                        for (final item in administration.children!)
                           _DrawerNavItem(
                             icon: item.icon,
                             label: item.label,

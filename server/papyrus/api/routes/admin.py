@@ -5,8 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from papyrus.api.deps import VerifiedAuthSession
 from papyrus.core.database import get_db
-from papyrus.schemas.admin import DirectorySort, UserDirectory
-from papyrus.services import admin
+from papyrus.schemas.admin import DirectorySort, ServerStorage, UserDirectory
+from papyrus.services import admin, admin_storage
 
 
 async def require_admin(auth_session: VerifiedAuthSession) -> None:
@@ -30,3 +30,9 @@ async def list_users(
 ) -> UserDirectory:
     response.headers["Cache-Control"] = "private, no-store"
     return await admin.list_users(db, page, limit, sort_by, descending)
+
+
+@router.get("/storage", summary="Inspect media volume capacity and uploaded book files across accounts")
+async def storage(response: Response, db: Annotated[AsyncSession, Depends(get_db)]) -> ServerStorage:
+    response.headers["Cache-Control"] = "private, no-store"
+    return await admin_storage.server_storage(db)
