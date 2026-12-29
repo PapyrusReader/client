@@ -221,6 +221,15 @@ void main() {
     });
 
     group('storeBookFile', () {
+      test('rejects unsafe download names before replacing a stored book', () async {
+        final bytes = Uint8List.fromList([7]);
+        await service.storeBookFile('book', '.EPUB', bytes);
+        await expectLater(service.storeBookFile('book', 'ep.ub', bytes), throwsArgumentError);
+        await expectLater(service.storeBookFile('book', 'other', bytes), throwsArgumentError);
+        await expectLater(service.storeBookFile('bad/id', 'txt', bytes), throwsArgumentError);
+        expect(await service.getBookFile('book'), bytes);
+      });
+
       test('stores downloaded book bytes with the provided extension', () async {
         final bytes = Uint8List.fromList('downloaded epub bytes'.codeUnits);
         await service.storeBookFile('downloaded-book', 'epub', bytes);
@@ -228,6 +237,16 @@ void main() {
         final storedFile = File(p.join(tempDir.path, 'books', 'downloaded-book.epub'));
         expect(storedFile.existsSync(), isTrue);
         expect(retrieved, bytes);
+      });
+
+      test('concurrent replacements retain the last requested format', () async {
+        await Future.wait([
+          service.storeBookFile('book', 'epub', Uint8List.fromList([1])),
+          service.storeBookFile('book', 'pdf', Uint8List.fromList([2])),
+        ]);
+
+        expect(await service.getBookFile('book'), [2]);
+        expect(Directory(p.join(tempDir.path, 'books')).listSync(), hasLength(1));
       });
 
       test('normalizes extension and replaces existing cached file', () async {

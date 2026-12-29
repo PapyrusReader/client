@@ -38,8 +38,9 @@ Path(".env").write_text("\n".join(lines) + "\n")
 PY
 # The API, migrations and Compose must all use the same disposable database.
 set -a
+grep -E '^(POSTGRES_|POWERSYNC_|PORT=|SECRET_KEY=)' .env > "$work/sync.env"
 # shellcheck source=/dev/null
-source <(grep -E '^(POSTGRES_|POWERSYNC_|PORT=|SECRET_KEY=)' .env)
+source "$work/sync.env"
 set +a
 cat > docker-compose.override.yml <<'YAML'
 services:
@@ -93,3 +94,22 @@ export PAPYRUS_TOXIPROXY=http://127.0.0.1:28474
     tail -60 "$work/api.log"
     exit 1
   }
+
+cd "$work"
+# Check the actual replication and storage sessions, excluding local Unix sockets.
+check_sync_tls() {
+  local result
+  result=$(docker compose exec -T "$1" psql -XAt -v ON_ERROR_STOP=1 -U "$2" -d "$3" -v role="$4" <<'SQL'
+SELECT count(*) > 0 AND bool_and(ssl)
+FROM pg_stat_activity JOIN pg_stat_ssl USING (pid)
+WHERE usename = :'role' AND client_addr IS NOT NULL;
+SQL
+  )
+  if [[ $result != t ]]; then
+    echo "Expected active PowerSync connections using TLS on $1" >&2
+    exit 1
+  fi
+  echo "PowerSync connections on $1 use TLS"
+}
+check_sync_tls database "$POSTGRES_USER" "$POSTGRES_DB" "$POWERSYNC_SOURCE_ROLE"
+check_sync_tls powersync-storage "$POWERSYNC_STORAGE_USER" "$POWERSYNC_STORAGE_DB" "$POWERSYNC_STORAGE_USER"

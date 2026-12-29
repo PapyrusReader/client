@@ -22,7 +22,7 @@ export 'package:papyrus/services/book_import_result.dart';
 class BookImportService {
   static final RegExp _safeFilePart = RegExp(r'^[a-zA-Z0-9_.-]+$');
 
-  static final Map<String, Future<void>> _coverOperations = {};
+  static final Map<String, Future<void>> _fileOperations = {};
 
   /// Imports a book file: extracts metadata and stores the file locally.
   ///
@@ -33,32 +33,12 @@ class BookImportService {
 
   /// Reuses a journaled identity when recovering an interrupted folder import.
   Future<BookImportResult> importBookWithId(Uint8List bytes, String filename, String bookId) async {
-    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(bookId)) {
-      throw ArgumentError.value(bookId, 'bookId', 'Invalid import identity');
-    }
-
-    final ext = p.extension(filename).toLowerCase().replaceFirst('.', '');
-
-    if (ext.isEmpty) {
-      throw ArgumentError('Filename has no extension: $filename');
-    }
+    final ext = _bookExtension(bookId, p.extension(filename));
 
     // Extract metadata
     final (metadata, fileHash) = await compute(_extractImportMetadata, (bytes, filename));
 
-    // Store the file
-    final booksDir = await _getBooksDirectory();
-    final file = File(p.join(booksDir.path, '$bookId.$ext'));
-    final temporary = File('${file.path}.tmp');
-
-    try {
-      await temporary.writeAsBytes(bytes, flush: true);
-      await temporary.rename(file.path);
-    } finally {
-      if (await temporary.exists()) {
-        await temporary.delete();
-      }
-    }
+    await _withFileLock('book|$bookId', () => _writeBookFile(bookId, ext, bytes));
 
     return BookImportResult(
       bookId: bookId,
@@ -200,16 +180,49 @@ class BookImportService {
   /// Used when a signed-in device lazily downloads a book file from the
   /// selected server.
   Future<void> storeBookFile(String bookId, String extension, Uint8List bytes) async {
-    final normalizedExtension = extension.toLowerCase().replaceFirst('.', '');
+    final normalized = _bookExtension(bookId, extension);
 
-    if (normalizedExtension.isEmpty) {
-      throw ArgumentError('Book file extension cannot be empty.');
+    await _withFileLock('book|$bookId', () async {
+      final directory = await _writeBookFile(bookId, normalized, bytes);
+
+      for (final previous in _bookExtensions) {
+        if (previous == normalized) {
+          continue;
+        }
+
+        final file = File(p.join(directory.path, '$bookId.$previous'));
+
+        if (await file.exists()) {
+          await file.delete();
+        }
+      }
+    });
+  }
+
+  String _bookExtension(String bookId, String extension) {
+    final normalized = extension.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+
+    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(bookId) || !_bookExtensions.contains(normalized)) {
+      throw ArgumentError('Invalid book ID or file extension');
     }
 
-    await deleteBookFile(bookId);
-    final booksDir = await _getBooksDirectory();
-    final file = File(p.join(booksDir.path, '$bookId.$normalizedExtension'));
-    await file.writeAsBytes(bytes);
+    return normalized;
+  }
+
+  Future<Directory> _writeBookFile(String bookId, String extension, Uint8List bytes) async {
+    final directory = await _getBooksDirectory();
+    final destination = p.join(directory.path, '$bookId.$extension');
+    final temporary = File(p.join(directory.path, '$bookId.${const Uuid().v4()}.tmp'));
+
+    try {
+      await temporary.writeAsBytes(bytes, flush: true);
+      await temporary.rename(destination);
+      return directory;
+    } finally {
+      if (await temporary.exists()) {
+        await temporary.delete();
+      }
+    }
   }
 
   /// Returns a persistently cached private cover for [scope], when present.
@@ -362,7 +375,11 @@ class BookImportService {
     Future<T> Function() operation,
   ) {
     final key = '${scope.persistenceKey}|${bucket.pathComponent}|$id';
-    final previous = _coverOperations[key] ?? Future<void>.value();
+    return _withFileLock(key, operation);
+  }
+
+  Future<T> _withFileLock<T>(String key, Future<T> Function() operation) {
+    final previous = _fileOperations[key] ?? Future<void>.value();
     final completer = Completer<T>();
     late final Future<void> current;
 
@@ -374,12 +391,12 @@ class BookImportService {
       }
     });
 
-    _coverOperations[key] = current;
+    _fileOperations[key] = current;
 
     unawaited(
       current.whenComplete(() {
-        if (identical(_coverOperations[key], current)) {
-          _coverOperations.remove(key);
+        if (identical(_fileOperations[key], current)) {
+          _fileOperations.remove(key);
         }
       }),
     );

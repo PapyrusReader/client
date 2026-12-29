@@ -5,6 +5,22 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val releaseStore = System.getenv("EXAMPLE_ANDROID_KEYSTORE_PATH")
+val releaseStorePassword = System.getenv("EXAMPLE_ANDROID_KEYSTORE_PASSWORD")
+val releaseAlias = System.getenv("EXAMPLE_ANDROID_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("EXAMPLE_ANDROID_KEY_PASSWORD")
+val hasReleaseKey = listOf(releaseStore, releaseStorePassword, releaseAlias, releaseKeyPassword)
+    .all { !it.isNullOrBlank() }
+
+gradle.taskGraph.whenReady {
+    if (!hasReleaseKey && allTasks.any { it.project == project && it.name.contains("Release") }) {
+        throw GradleException(
+            "Set EXAMPLE_ANDROID_KEYSTORE_PATH, EXAMPLE_ANDROID_KEYSTORE_PASSWORD, " +
+                "EXAMPLE_ANDROID_KEY_ALIAS and EXAMPLE_ANDROID_KEY_PASSWORD to sign the example release."
+        )
+    }
+}
+
 android {
     namespace = "com.example.papyrus_reader_example"
     compileSdk = flutter.compileSdkVersion
@@ -30,11 +46,20 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = rootProject.file(releaseStore!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
         }
     }
 }

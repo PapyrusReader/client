@@ -11,6 +11,39 @@ import '../support/synthetic_epub.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'rejects deeply nested chapters without losing access to siblings',
+    () async {
+      final body = '${'<div>' * 140}Text${'</div>' * 140}';
+      expect(() => collectEpubContent(body), throwsFormatException);
+      final worker = await createEpubWorker();
+      addTearDown(worker.dispose);
+      await worker.open(syntheticEpub(firstChapterBody: body));
+      await expectLater(worker.chapter(0), throwsA(isA<ReaderException>()));
+      expect(
+        (await worker.chapter(1))['html'],
+        contains('Second chapter body.'),
+      );
+    },
+  );
+
+  test(
+    'checks the declared image size before embedding in EPUB chapters',
+    () async {
+      final bytes = syntheticEpub();
+      final data = ByteData.sublistView(bytes);
+      // The pixel image is the final entry in this fixture.
+      final header = bytes.length - 22 - 'OEBPS/images/pixel.png'.length - 46;
+      expect(data.getUint32(header, Endian.little), 0x02014b50);
+      data.setUint32(header + 24, 24 * 1024 * 1024, Endian.little);
+      final worker = await createEpubWorker();
+      addTearDown(worker.dispose);
+      await worker.open(bytes);
+      await expectLater(worker.chapter(0), throwsA(isA<ReaderException>()));
+    },
+  );
+
   test('a non-linear cover does not hide explicitly linear chapters', () async {
     final worker = await createEpubWorker();
     addTearDown(worker.dispose);

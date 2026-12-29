@@ -45,6 +45,19 @@ SyncStatus _syncStatus({required bool hasSynced, Object? downloadError}) {
 }
 
 void main() {
+  test('account filenames preserve UUID libraries and distinguish ambiguous identities', () {
+    final name = PapyrusPowerSyncService.accountDatabaseName;
+    const user = '12345678-1234-1234-1234-123456789abc';
+
+    for (final profile in ['official', 'custom-0123456789abcdef']) {
+      expect(name(profile, user), 'papyrus-account-$profile-$user.db');
+    }
+
+    expect(name('official', 'x/y'), isNot(name('official', 'x_y')));
+    expect(name('one-two', 'three'), isNot(name('one', 'two-three')));
+    expect(name('official', 'A').toLowerCase(), isNot(name('official', 'a').toLowerCase()));
+  });
+
   late Directory directory;
 
   test('pending refresh does not supersede a transport status event', () {

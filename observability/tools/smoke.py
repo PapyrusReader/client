@@ -103,7 +103,7 @@ http://papyrus-reader.com:8080 {
             'prometheus': {'image':images['prometheus'],'command':['--config.file=/etc/prometheus/prometheus.yml','--web.enable-remote-write-receiver'],'ports':['127.0.0.1::9090'],'volumes':[str(folder/'prometheus.yml')+':/etc/prometheus/prometheus.yml:ro','prometheus:/prometheus']},
             'loki': {'image':images['loki'],'command':['-config.file=/etc/loki/config.yml'],'ports':['127.0.0.1::3100'],'volumes':[str(folder/'loki.yml')+':/etc/loki/config.yml:ro','loki:/loki']},
             'alloy': {'image':images['alloy'],'command':['run','--disable-reporting','--storage.path=/var/lib/alloy','/etc/alloy/config.alloy'],'ports':['127.0.0.1::9091'],'volumes':[str(folder/'test.alloy')+':/etc/alloy/config.alloy:ro','alloy:/var/lib/alloy']},
-            'caddy': {'image':'caddy:2.10.2-alpine','ports':['127.0.0.1::8080'],'volumes':[str(folder/'Caddyfile')+':/etc/caddy/Caddyfile:ro',str(folder/'metrics')+':/srv/fixtures:ro']},
+            'caddy': {'image':images['caddy'],'ports':['127.0.0.1::8080'],'volumes':[str(folder/'Caddyfile')+':/etc/caddy/Caddyfile:ro',str(folder/'metrics')+':/srv/fixtures:ro']},
         }, 'volumes':{name:{} for name in ['grafana','prometheus','loki','alloy']}}
         compose_file = folder / 'compose.json'
         compose_file.write_text(json.dumps(config))

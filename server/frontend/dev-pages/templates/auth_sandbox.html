@@ -35,9 +35,9 @@
       <label for="email">Email</label>
       <input id="email" type="email" value="sandbox@example.com" />
       <label for="password">Password</label>
-      <input id="password" type="password" value="SecureP@ss123" />
+      <input id="password" type="password" required autocomplete="off" />
       <label for="new-password">New Password</label>
-      <input id="new-password" type="password" value="NewSecureP@ss123" />
+      <input id="new-password" type="password" required autocomplete="off" />
       <label for="display-name">Display Name</label>
       <input id="display-name" type="text" value="Sandbox User" />
       <label for="client-type">Client Type</label>
@@ -116,10 +116,11 @@
           <h2>Token Payloads</h2>
         </div>
       </div>
+      <label><input id="show-tokens" type="checkbox" autocomplete="off" /> Show tokens on this page</label>
       <label for="access-token">Access Token</label>
-      <textarea id="access-token" readonly></textarea>
+      <textarea id="access-token" readonly autocomplete="off"></textarea>
       <label for="refresh-token">Refresh Token</label>
-      <textarea id="refresh-token" readonly></textarea>
+      <textarea id="refresh-token" readonly autocomplete="off"></textarea>
       <label for="claims">Decoded Claims</label>
       <pre id="claims" class="dev-mono dev-output-block">{}</pre>
       <p class="dev-panel__status" id="auth-diagnostics-status">Token payloads appear here after a successful auth flow.</p>

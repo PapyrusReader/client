@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from uuid import UUID
 
 from sqlalchemy import select
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from papyrus.config import get_settings
 from papyrus.core.exceptions import (
     NotFoundError,
+    ServiceUnavailableError,
     ValidationError,
     VerificationTokenInvalidError,
     VerificationUnavailableError,
@@ -106,16 +108,18 @@ async def verify_email_token(session: AsyncSession, token: str) -> str:
 
 
 async def begin_password_reset(session: AsyncSession, email: str) -> str:
+    message = "If the email is registered, a reset link has been sent"
+    settings = get_settings()
+
+    if not email_service.is_email_delivery_configured() or not settings.app_public_base_url:
+        logging.getLogger(__name__).warning("Password reset delivery is not configured")
+        return message
+
     normalized_email = _normalize_email(email)
     user = await _get_user_by_email(session, normalized_email)
 
     if user is None:
-        return "If the email is registered, a reset link has been sent"
-
-    settings = get_settings()
-
-    if not email_service.is_email_delivery_configured() or settings.app_public_base_url is None:
-        return "Password reset is not configured on this server"
+        return message
 
     token = await _issue_email_action_token(
         session,
@@ -124,15 +128,20 @@ async def begin_password_reset(session: AsyncSession, email: str) -> str:
         settings.password_reset_token_expire_minutes,
     )
 
-    email_service.send_email(
-        normalized_email,
-        "Reset your Papyrus password",
-        _password_reset_email_body(token),
-        html_body=_password_reset_email_html(token, user.display_name),
-    )
+    try:
+        email_service.send_email(
+            normalized_email,
+            "Reset your Papyrus password",
+            _password_reset_email_body(token),
+            html_body=_password_reset_email_html(token, user.display_name),
+        )
+    except ServiceUnavailableError:
+        await session.rollback()
+        logging.getLogger(__name__).warning("Password reset email delivery failed")
+        return message
 
     await session.commit()
-    return "If the email is registered, a reset link has been sent"
+    return message
 
 
 async def reset_password(session: AsyncSession, token: str, new_password: str) -> str:

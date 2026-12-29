@@ -7,6 +7,8 @@ import 'package:papyrus_reader/src/engine/epub/worker/epub_processor.dart';
 import 'package:papyrus_reader/src/engine/epub/worker/epub_worker.dart';
 
 void main() {
+  testWidgets('file picker failures show a fixed message', _checkPickerFailure);
+
   testWidgets('chooses a document, changes theme, and reopens the reader', (
     tester,
   ) async {
@@ -78,17 +80,39 @@ void main() {
     expect(restoredFontSlider.value, 25);
   });
 
-  testWidgets('opens the bundled PDF reader', (tester) async {
-    await tester.pumpWidget(PapyrusReaderDemoApp(registry: testRegistry()));
+  testWidgets('opens the bundled PDF reader', _checkBundledPdf);
+}
 
-    final readPdf = find.widgetWithText(FilledButton, 'Read PDF');
-    await tester.scrollUntilVisible(readPdf, 300);
-    await tester.tap(readPdf);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
+Future<void> _checkBundledPdf(WidgetTester tester) async {
+  await tester.pumpWidget(PapyrusReaderDemoApp(registry: testRegistry()));
 
-    expect(find.byType(PapyrusReader), findsOneWidget);
+  final readPdf = find.widgetWithText(FilledButton, 'Read PDF');
+  await tester.scrollUntilVisible(readPdf, 300);
+  await tester.tap(readPdf);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+
+  expect(find.byType(PapyrusReader), findsOneWidget);
+}
+
+Future<void> _checkPickerFailure(WidgetTester tester) async {
+  await tester.pumpWidget(
+    PapyrusReaderDemoApp(memory: DemoReaderMemory(), registry: testRegistry()),
+  );
+
+  const channel = MethodChannel('plugins.flutter.io/file_selector');
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+    _,
+  ) async {
+    throw PlatformException(code: 'failed', message: '/private/books');
   });
+
+  await tester.tap(find.byTooltip('Open a book'));
+  await tester.pumpAndSettle();
+  expect(
+    find.text('Could not open the file. Try another book.'),
+    findsOneWidget,
+  );
 }
 
 ReaderEngineRegistry testRegistry() => ReaderEngineRegistry([

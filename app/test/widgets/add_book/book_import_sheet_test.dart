@@ -425,6 +425,20 @@ void main() {
     expect(files!.single.name, 'book.epub');
     expect(files.single.bytes, [1, 2]);
     expect(dropFeedback, contains('skipped'));
+
+    droppedFiles = Completer<List<SelectedBookFile>>();
+
+    dropTarget.onDragDone!(
+      DropDoneDetails(
+        files: List.generate(101, (index) => DropItemFile.fromData(Uint8List(1), path: 'book$index.epub')),
+        localPosition: Offset.zero,
+        globalPosition: Offset.zero,
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(dropFeedback, contains('100'));
+    expect(await droppedFiles.future, isEmpty);
   });
 
   testWidgets('import rows keep the same height and title position across states', (tester) async {

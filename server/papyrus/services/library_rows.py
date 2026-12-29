@@ -1,12 +1,13 @@
 """Access to library rows and deletion markers scoped to one owner."""
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from papyrus.core.exceptions import ForbiddenError
+from papyrus.core.exceptions import ForbiddenError, ValidationError
 from papyrus.models import (
     SyncAnnotation,
     SyncBook,
@@ -22,6 +23,7 @@ from papyrus.models import (
     SyncTag,
     SyncTombstone,
 )
+from papyrus.services.library_validation import convert_value
 
 MODELS: dict[str, Any] = {
     "reading_goals": SyncReadingGoal,
@@ -77,9 +79,50 @@ async def owned_row(session: AsyncSession, user_id: UUID, table: str, row_id: UU
 
 
 async def tombstoned(session: AsyncSession, user_id: UUID, table: str, row_id: UUID) -> bool:
-    marker = await session.get(SyncTombstone, (table, row_id))
+    return await session.get(SyncTombstone, (user_id, table, row_id)) is not None
 
-    if marker is not None and marker.owner_user_id != user_id:
-        raise ForbiddenError("Cannot access another user's deleted entity")
 
-    return marker is not None
+def requires_upload_value(column: Any) -> bool:
+    return not any(
+        (
+            column.primary_key,
+            column.name == "owner_user_id",
+            column.nullable,
+            column.default is not None,
+            column.server_default is not None,
+        )
+    )
+
+
+def new_library_row(target: MutationTarget, values: dict[str, Any]) -> Any:
+    model = MODELS[target.table]
+
+    if target.table == "books":
+        values.setdefault("title", "Untitled Book")
+
+    for column in model.__table__.columns:
+        if column.name not in values and requires_upload_value(column):
+            raise ValidationError(f"{column.name} is required")
+
+    return model(**{PRIMARY_KEYS[target.table]: target.row_id, "owner_user_id": target.user_id}, **values)
+
+
+async def persist_library_row(session: AsyncSession, target: MutationTarget, values: dict[str, Any]) -> None:
+    row = target.row
+
+    if row is None:
+        row = new_library_row(target, values)
+        session.add(row)
+    else:
+        for key, value in values.items():
+            setattr(row, key, value)
+
+    if "updated_at" in MODELS[target.table].__table__.columns:
+        row.updated_at = datetime.now(UTC)
+
+    await session.flush()
+
+
+def converted_values(table: str, payload: dict[str, Any]) -> dict[str, Any]:
+    columns = MODELS[table].__table__.columns
+    return {key: convert_value(columns[key], value) for key, value in payload.items()}

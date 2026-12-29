@@ -516,3 +516,17 @@ async def test_offline_resets_advance_only_the_owner_and_clip_late_sessions(test
             await apply_powersync_upload_batch(session, attacker_id, [mutation("statistics_resets", latest)])
 
         assert await goals.activities(session, attacker_id) == []
+
+
+async def test_delayed_activity_keeps_its_own_deleted_book_reference(test_session_maker):
+    async with test_session_maker() as session:
+        owner, book_id, _, activity = await setup(session)
+        deletion = PowerSyncCrudMutation(table="books", op="DELETE", id=str(book_id))
+        assert await apply_powersync_upload_batch(session, owner, [deletion]) == 1
+        other = await _create_user(session, "other@example.com")
+        replacement = PowerSyncCrudMutation(table="books", op="PUT", id=str(book_id), data={"title": "Other"})
+        assert await apply_powersync_upload_batch(session, other.user_id, [replacement]) == 1
+        delayed = mutation("reading_activities", activity)
+        assert await apply_powersync_upload_batch(session, owner, [delayed]) == 1
+        assert (await session.get(SyncReadingActivity, activity.id)).owner_user_id == owner
+        assert (await session.get(SyncBook, book_id)).owner_user_id == other.user_id

@@ -159,7 +159,101 @@ class _Importer extends BookImportService {
   }
 }
 
+void _serverRecoveryTests() {
+  for (final alreadyOffline in [true, false]) {
+    testWidgets('an HTTP profile preserves local access when offline is ${alreadyOffline ? "saved" : "chosen"}', (
+      tester,
+    ) async {
+      const original = 'custom-d867d200d27af628';
+      final servers = jsonEncode([
+        {'id': original, 'url': 'http://reader.test', 'label': 'Reader', 'data_sync_url': 'http://sync.test'},
+      ]);
+      SharedPreferences.setMockInitialValues({
+        'offline_mode': alreadyOffline,
+        'sync_active_server_id': original,
+        'sync_custom_servers': servers,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final database = _Database()..activation.complete();
+      final uploads = MediaUploadQueue(prefs);
+      final created = <String>[];
+      const library = Key('local-library');
+
+      await tester.pumpWidget(
+        Papyrus.withServices(
+          prefs: prefs,
+          repositoryFactory: (config, profile) {
+            created.add(profile);
+            return FakeAuthRepository();
+          },
+          database: database,
+          uploads: uploads,
+          importer: _Importer(),
+          child: const SizedBox(key: library),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (!alreadyOffline) {
+        expect(find.byKey(library), findsNothing);
+        await tester.tap(find.text('Continue offline'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.byKey(library), findsOneWidget);
+      final context = tester.element(find.byKey(library));
+      final auth = context.read<AuthProvider>();
+      final settings = context.read<SyncSettingsProvider>();
+      expect(database.mode, LibraryDatabaseMode.guest);
+      expect(auth.isOfflineMode, isTrue);
+      expect(uploads.activeScope, isNull);
+      expect(settings.activeProfileKey, original);
+      expect(prefs.getString('sync_custom_servers'), servers);
+      expect(prefs.getString('sync_active_server_id'), original);
+      expect(() => settings.activeApiConfig, throwsA(isA<SyncSettingsException>()));
+      expect(created, isEmpty);
+
+      await auth.signOut();
+      await tester.pumpAndSettle();
+      expect(find.text('Reconnect your server'), findsOneWidget);
+      expect(created, isEmpty);
+      await _recoverServer(tester, useOfficial: alreadyOffline);
+      expect(created, [alreadyOffline ? 'official' : original]);
+      if (!alreadyOffline) {
+        expect(settings.activeApiConfig.serverBaseUri.scheme, 'https');
+      }
+      expect(find.byKey(library), findsOneWidget);
+      expect(auth.needsServerRecovery, isFalse);
+      expect(database.clears, everyElement(isFalse));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      uploads.dispose();
+    });
+  }
+}
+
+Future<void> _recoverServer(WidgetTester tester, {required bool useOfficial}) async {
+  if (useOfficial) {
+    await tester.tap(find.text('Use official server'));
+    await tester.pumpAndSettle();
+  } else {
+    await http.runWithClient(
+      () async {
+        await tester.tap(find.text('Reconnect with HTTPS'));
+        await tester.pumpAndSettle();
+      },
+      () => MockClient((request) async {
+        expect(request.url, Uri.parse('https://reader.test/v1/sync/settings'));
+        return http.Response('{"data_sync_url":"https://sync.test"}', 200);
+      }),
+    );
+  }
+}
+
 void main() {
+  _serverRecoveryTests();
+  _accountRecoveryTests();
+  _catalogActivationTests();
+  _profileSwitchTests();
+
   testWidgets('metadata never sends a delayed token after switching servers', (tester) async {
     SharedPreferences.setMockInitialValues({
       'sync_custom_servers': jsonEncode([
@@ -218,7 +312,9 @@ void main() {
     await tester.pump();
     uploads.dispose();
   });
+}
 
+void _accountRecoveryTests() {
   testWidgets('verification denial disconnects the account without clearing storage, and fresh sign-in reconnects', (
     tester,
   ) async {
@@ -267,7 +363,9 @@ void main() {
     expect(database.clears, everyElement(isFalse));
     await tester.pumpWidget(const SizedBox.shrink());
   });
+}
 
+void _catalogActivationTests() {
   for (final guest in [false, true]) {
     testWidgets('catalogs wait for the ${guest ? 'guest' : 'account'} database activation', (tester) async {
       SharedPreferences.setMockInitialValues({'offline_mode': guest});
@@ -308,7 +406,9 @@ void main() {
       uploads.dispose();
     });
   }
+}
 
+void _profileSwitchTests() {
   testWidgets('a profile switch waits for upload and promotes only the captured account cover', (tester) async {
     SharedPreferences.setMockInitialValues({
       'sync_custom_servers': jsonEncode([

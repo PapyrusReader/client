@@ -10,7 +10,11 @@ import 'package:papyrus/services/guest_profile_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AuthProvider extends ChangeNotifier {
-  AuthRepository _repository;
+  AuthRepository? _connectedRepository;
+  bool get needsServerRecovery => _connectedRepository == null;
+  AuthRepository get _repository =>
+      _connectedRepository ?? (throw const SyncSettingsException('Reconnect your server to sign in.'));
+
   String _profileKey;
   final SharedPreferences _prefs;
   final GuestProfileStore _guestProfile;
@@ -49,7 +53,7 @@ class AuthProvider extends ChangeNotifier {
 
   void cancelAuthentication({bool notify = true}) {
     _operation += 1;
-    _repository.cancelPendingAuthentication();
+    _connectedRepository?.cancelPendingAuthentication();
     _pendingRecovery = null;
     _pendingVerification = null;
     _resendAt = null;
@@ -66,8 +70,8 @@ class AuthProvider extends ChangeNotifier {
   @override
   void dispose() {
     _operation += 1;
-    _repository.cancelPendingAuthentication();
-    _repository.onVerificationRequired = null;
+    _connectedRepository?.cancelPendingAuthentication();
+    _connectedRepository?.onVerificationRequired = null;
     super.dispose();
   }
 
@@ -151,14 +155,16 @@ class AuthProvider extends ChangeNotifier {
 
   AuthProvider(
     this._prefs, {
-    required AuthRepository repository,
+    required AuthRepository? repository,
     String profileKey = SyncSettingsProvider.officialServerId,
     bool bootstrapOnCreate = true,
     GuestProfileStore? guestProfileStore,
   }) : _profileKey = profileKey,
-       _repository = repository,
+       _connectedRepository = repository,
        _guestProfile = guestProfileStore ?? GuestProfileStore(_prefs) {
-    _bindRepository();
+    if (repository != null) {
+      _bindRepository();
+    }
     _isOfflineMode = _prefs.getBool(_keyOfflineMode) ?? false;
 
     if (bootstrapOnCreate) {
@@ -172,9 +178,9 @@ class AuthProvider extends ChangeNotifier {
     bool bootstrapNewRepository = true,
   }) async {
     cancelAuthentication();
-    _repository.onVerificationRequired = null;
+    _connectedRepository?.onVerificationRequired = null;
     _profileKey = profileKey;
-    _repository = repository;
+    _connectedRepository = repository;
     _bindRepository();
     _pendingRecovery = null;
     _user = null;
@@ -189,7 +195,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> bootstrap() async {
-    if (_isOfflineMode) {
+    if (_isOfflineMode || needsServerRecovery) {
       _user = null;
       _setStatus(AuthStatus.signedOut);
       return;
@@ -319,12 +325,12 @@ class AuthProvider extends ChangeNotifier {
   Future<void> signOut() async {
     cancelAuthentication();
     final operation = _operation;
-    final repository = _repository;
+    final repository = _connectedRepository;
     _user = null;
     _isOfflineMode = false;
 
     final cleanup = Future.wait([
-      repository.logout(),
+      if (repository != null) repository.logout(),
       _prefs.setBool(_keyOfflineMode, false),
     ]);
 
@@ -623,7 +629,7 @@ class AuthProvider extends ChangeNotifier {
 
     if (value) {
       _user = null;
-      unawaited(_repository.clearTokens());
+      unawaited(_connectedRepository?.clearTokens());
       _setStatus(AuthStatus.signedOut);
     }
 

@@ -6,7 +6,7 @@ import { getPageConfig } from "../../lib/config";
 import { requireElement } from "../../lib/dom";
 import { escapeHtml } from "../../lib/html";
 import { extractErrorMessage, formatTimestamp, renderJson, setButtonBusy } from "../../lib/feedback";
-import { loadStoredState, saveStoredState } from "../../lib/storage";
+import { clearLegacySessions } from "../../lib/storage";
 
 interface PowerSyncSandboxConfig {
   register_url: string;
@@ -83,8 +83,8 @@ type PowerSyncModule = {
 };
 
 const config = getPageConfig<PowerSyncSandboxConfig>();
-const storageKey = `papyrus-powersync-sandbox:${config.db_filename}`;
-const state = loadStoredState<PowerSyncSandboxState>(storageKey);
+clearLegacySessions();
+const state: PowerSyncSandboxState = {};
 
 const refs = {
   email: requireElement<HTMLInputElement>("email"),
@@ -94,6 +94,7 @@ const refs = {
   deviceLabel: requireElement<HTMLInputElement>("device-label"),
   title: requireElement<HTMLInputElement>("title"),
   notes: requireElement<HTMLTextAreaElement>("notes"),
+  showTokens: requireElement<HTMLInputElement>("show-tokens"),
   accessToken: requireElement<HTMLTextAreaElement>("access-token"),
   refreshToken: requireElement<HTMLTextAreaElement>("refresh-token"),
   authStatus: requireElement<HTMLElement>("auth-status"),
@@ -125,10 +126,6 @@ let localWatch: { unsubscribe?: () => void; close?: () => void } | null = null;
 let currentAction = "Idle";
 const busyActions = new Set<string>();
 
-function persistState(): void {
-  saveStoredState(storageKey, state);
-}
-
 function isSignedIn(): boolean {
   return Boolean(state.accessToken && state.currentUser?.user_id);
 }
@@ -148,7 +145,6 @@ function markOutcome(kind: "idle" | "success" | "error" | "pending", message: st
     message,
     at: new Date().toISOString(),
   };
-  persistState();
   renderStatus();
 }
 
@@ -191,12 +187,12 @@ function renderStatus(): void {
 }
 
 function renderLastResponse(value: unknown): void {
-  renderJson(refs.lastResponse, value);
+  renderJson(refs.lastResponse, value, refs.showTokens.checked);
 }
 
 function syncTokenFields(): void {
-  refs.accessToken.value = state.accessToken ?? "";
-  refs.refreshToken.value = state.refreshToken ?? "";
+  refs.accessToken.value = refs.showTokens.checked ? state.accessToken ?? "" : "";
+  refs.refreshToken.value = refs.showTokens.checked ? state.refreshToken ?? "" : "";
 }
 
 function renderControls(): void {
@@ -233,18 +229,22 @@ function applyTokens(payload: AuthTokensPayload): void {
   }
 
   syncTokenFields();
-  persistState();
   renderStatus();
   renderControls();
 }
 
 function clearTokens(): void {
+  refs.password.value = "";
+  refs.showTokens.checked = false;
+  renderLastResponse({});
   delete state.accessToken;
   delete state.refreshToken;
   delete state.currentUser;
   delete state.connected;
+  delete state.localItems;
+  renderItems(refs.serverItems, [], "Sign in to inspect the server source rows.");
+  renderItems(refs.localItems, [], "Connect PowerSync to mirror demo rows locally.");
   syncTokenFields();
-  persistState();
   renderStatus();
   renderControls();
 }
@@ -282,10 +282,16 @@ function renderItems(target: HTMLElement, items: LocalItem[], emptyMessage: stri
 }
 
 async function callSandboxApi<T = unknown>(url: string, requestInit: RequestInit, useAuth = false) {
-  return callApi<T>(url, requestInit, {
+  const result = await callApi<T>(url, requestInit, {
     accessToken: useAuth ? state.accessToken ?? null : null,
     onResponse: renderLastResponse,
   });
+
+  if (result.response.status === 401 || (url === config.refresh_url && !result.response.ok)) {
+    void disconnectPowerSync();
+  }
+
+  return result;
 }
 
 async function loadCurrentUser(): Promise<void> {
@@ -297,7 +303,6 @@ async function loadCurrentUser(): Promise<void> {
 
   if (response.ok && body && typeof body === "object") {
     state.currentUser = body as CurrentUser;
-    persistState();
     renderStatus();
     renderControls();
   }
@@ -434,7 +439,6 @@ async function connectPowerSync(): Promise<void> {
 
   await db.connect(connector);
   state.connected = true;
-  persistState();
   renderStatus();
   startWatchingLocalItems();
   await refreshServerItems();
@@ -443,25 +447,13 @@ async function connectPowerSync(): Promise<void> {
 }
 
 async function disconnectPowerSync(): Promise<void> {
-  if (!db) {
-    delete state.connected;
-    persistState();
-    renderStatus();
-    renderControls();
-    return;
-  }
-
+  const database = db;
+  db = null;
+  clearTokens();
   localWatch?.unsubscribe?.();
   localWatch?.close?.();
-
-  await db.close({ disconnect: true });
-  db = null;
   localWatch = null;
-  delete state.connected;
-  persistState();
-  renderStatus();
-  renderItems(refs.localItems, [], "Connect PowerSync to mirror demo rows locally.");
-  renderControls();
+  await database?.close({ disconnect: true });
 }
 
 async function createLocalItem(): Promise<void> {
@@ -513,6 +505,10 @@ async function runButtonAction(
   try {
     await runner();
   } finally {
+    if (actionKey === "logout") {
+      await disconnectPowerSync();
+    }
+
     busyActions.delete(actionKey);
     setButtonBusy(button, false, busyLabel);
     clearPendingAction();
@@ -554,7 +550,20 @@ async function handleOAuthReturn(): Promise<void> {
 }
 
 function registerHandlers(): void {
+  refs.showTokens.checked = false;
+  refs.showTokens.addEventListener("change", () => {
+    syncTokenFields();
+
+    if (!refs.showTokens.checked) {
+      renderLastResponse({});
+    }
+  });
+
   refs.register.onclick = async () => {
+    if (!refs.password.reportValidity()) {
+      return;
+    }
+
     await runButtonAction("register", refs.register, "Registering", "Registering user", async () => {
       const { response, body } = await callSandboxApi<PendingVerificationPayload>(config.register_url, {
         method: "POST",
@@ -567,7 +576,7 @@ function registerHandlers(): void {
         }),
       });
 
-      if (response.ok && body && typeof body === "object" && "message" in body && typeof body.message === "string") {
+      if (response.ok && typeof body === "object" && typeof body?.message === "string") {
         markOutcome("success", body.message);
         return;
       }
@@ -577,6 +586,10 @@ function registerHandlers(): void {
   };
 
   refs.login.onclick = async () => {
+    if (!refs.password.reportValidity()) {
+      return;
+    }
+
     await runButtonAction("login", refs.login, "Logging in", "Logging in", async () => {
       const { response, body } = await callSandboxApi<AuthTokensPayload>(config.login_url, {
         method: "POST",
@@ -628,9 +641,6 @@ function registerHandlers(): void {
       const { response, body } = await callSandboxApi(config.logout_url, { method: "POST" }, true);
 
       if (response.ok) {
-        await disconnectPowerSync();
-        clearTokens();
-        renderItems(refs.serverItems, [], "Sign in to inspect the server source rows.");
         markOutcome("success", "Logged out.");
         return;
       }
@@ -711,6 +721,7 @@ async function bootstrap(): Promise<void> {
   renderItems(refs.serverItems, [], "Sign in to inspect the server source rows.");
   renderControls();
   registerHandlers();
+  window.addEventListener("pagehide", () => void disconnectPowerSync());
 
   await handleOAuthReturn();
 
@@ -719,15 +730,6 @@ async function bootstrap(): Promise<void> {
   }
 
   await refreshServerItems();
-
-  if (state.connected && state.accessToken && state.currentUser?.user_id) {
-    try {
-      await connectPowerSync();
-      markOutcome("success", "PowerSync reconnected from stored session state.");
-    } catch (error) {
-      markOutcome("error", error instanceof Error ? error.message : "PowerSync reconnect failed.");
-    }
-  }
 
   renderStatus();
   renderControls();

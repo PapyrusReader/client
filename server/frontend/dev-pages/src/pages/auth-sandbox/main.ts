@@ -6,7 +6,7 @@ import { getPageConfig } from "../../lib/config";
 import { requireElement } from "../../lib/dom";
 import { decodeJwt } from "../../lib/jwt";
 import { extractErrorMessage, formatTimestamp, renderJson, setButtonBusy } from "../../lib/feedback";
-import { loadStoredState, saveStoredState } from "../../lib/storage";
+import { clearLegacySessions } from "../../lib/storage";
 
 interface AuthSandboxConfig {
   registerUrl: string;
@@ -59,13 +59,12 @@ interface AuthSandboxState {
   accessToken?: string;
   refreshToken?: string;
   currentUser?: CurrentUser;
-  pendingOauthMode?: "login" | "link";
   lastOutcome?: OutcomeState;
 }
 
 const config = getPageConfig<AuthSandboxConfig>();
-const storageKey = "papyrus-auth-sandbox-state";
-const state = loadStoredState<AuthSandboxState>(storageKey);
+clearLegacySessions();
+const state: AuthSandboxState = {};
 
 const refs = {
   email: requireElement<HTMLInputElement>("email"),
@@ -76,6 +75,7 @@ const refs = {
   deviceLabel: requireElement<HTMLInputElement>("device-label"),
   exchangeCode: requireElement<HTMLInputElement>("exchange-code"),
   verificationToken: requireElement<HTMLInputElement>("verification-token"),
+  showTokens: requireElement<HTMLInputElement>("show-tokens"),
   accessToken: requireElement<HTMLTextAreaElement>("access-token"),
   refreshToken: requireElement<HTMLTextAreaElement>("refresh-token"),
   claims: requireElement<HTMLElement>("claims"),
@@ -109,15 +109,12 @@ const refs = {
   resetPassword: requireElement<HTMLButtonElement>("reset-password"),
 };
 
-const busyActions = new Set<string>();
+const busyActions = new Set<HTMLButtonElement>();
 let currentAction = "Idle";
+let linkWindow: Window | null = null;
 
-function persistState(): void {
-  saveStoredState(storageKey, state);
-}
-
-function isSignedIn(): boolean {
-  return Boolean(state.accessToken && state.currentUser?.user_id);
+function signedInUser(): CurrentUser | null {
+  return state.accessToken && state.currentUser?.user_id ? state.currentUser : null;
 }
 
 function markOutcome(kind: OutcomeKind, message: string): void {
@@ -126,7 +123,6 @@ function markOutcome(kind: OutcomeKind, message: string): void {
     message,
     at: new Date().toISOString(),
   };
-  persistState();
   renderStatus();
 }
 
@@ -145,79 +141,80 @@ function applyChipState(target: HTMLElement, label: string, kind: "muted" | "suc
   target.className = `dev-chip dev-chip--${kind}`;
 }
 
-function renderStatus(): void {
-  if (isSignedIn()) {
+function renderIdentity(user: CurrentUser | null): void {
+  if (user) {
+    const name = user.email ?? user.display_name;
     applyChipState(refs.railState, "Signed in", "success");
-    refs.railIdentity.textContent =
-      state.currentUser?.email ?? state.currentUser?.display_name ?? state.currentUser?.user_id ?? "Authenticated user";
-  } else {
-    applyChipState(refs.railState, "Signed out", "muted");
-    refs.railIdentity.textContent = "No authenticated user loaded.";
+    refs.railIdentity.textContent = name ?? user.user_id;
+    refs.credentialsStatus.textContent = `Authenticated as ${name ?? "current user"}.`;
+    refs.actionsStatus.textContent = "Signed-in actions are enabled.";
+    return;
   }
 
-  applyChipState(refs.railAccess, state.accessToken ? "Access token loaded" : "No access token", state.accessToken ? "accent" : "muted");
-  applyChipState(
-    refs.railRefresh,
-    state.refreshToken ? "Refresh token loaded" : "No refresh token",
-    state.refreshToken ? "accent" : "muted",
-  );
+  applyChipState(refs.railState, "Signed out", "muted");
+  refs.railIdentity.textContent = "No authenticated user loaded.";
+  refs.credentialsStatus.textContent = "Ready for registration or login.";
+  refs.actionsStatus.textContent = "Signed-in actions are disabled until the sandbox has an active session.";
+}
 
+function renderTokenChip(target: HTMLElement, label: "Access" | "Refresh", token?: string): void {
+  if (token) {
+    applyChipState(target, `${label} token loaded`, "accent");
+  } else {
+    applyChipState(target, `No ${label.toLowerCase()} token`, "muted");
+  }
+}
+
+function renderStatus(): void {
+  renderIdentity(signedInUser());
+  renderTokenChip(refs.railAccess, "Access", state.accessToken);
+  renderTokenChip(refs.railRefresh, "Refresh", state.refreshToken);
   refs.railAction.textContent = busyActions.size > 0 ? currentAction : "Idle";
   refs.railUpdated.textContent = formatTimestamp(state.lastOutcome?.at);
   refs.railOutcome.textContent = state.lastOutcome?.message ?? "No actions have been triggered yet.";
 
-  refs.credentialsStatus.textContent = isSignedIn()
-    ? `Authenticated as ${state.currentUser?.email ?? state.currentUser?.display_name ?? "current user"}.`
-    : "Ready for registration or login.";
-  refs.actionsStatus.textContent = isSignedIn()
-    ? "Signed-in actions are enabled."
-    : "Signed-in actions are disabled until the sandbox has an active session.";
   refs.recoveryStatus.textContent =
     refs.exchangeCode.value.trim() || refs.verificationToken.value.trim()
       ? "Token-driven actions are ready."
       : "Paste an exchange or email token to enable the matching actions.";
   refs.diagnosticsStatus.textContent = state.accessToken
-    ? "Token payloads and the most recent API response are available below."
+    ? "Select Show tokens on this page to inspect credentials."
     : "Token payloads appear here after a successful auth flow.";
 }
 
 function renderClaims(): void {
-  renderJson(refs.claims, decodeJwt(state.accessToken));
+  renderJson(refs.claims, refs.showTokens.checked ? decodeJwt(state.accessToken) : {});
 }
 
 function renderLastResponse(value: unknown): void {
-  renderJson(refs.lastResponse, value);
+  renderJson(refs.lastResponse, value, refs.showTokens.checked);
 }
 
 function syncTokenFields(): void {
-  refs.accessToken.value = state.accessToken ?? "";
-  refs.refreshToken.value = state.refreshToken ?? "";
+  refs.accessToken.value = refs.showTokens.checked ? state.accessToken ?? "" : "";
+  refs.refreshToken.value = refs.showTokens.checked ? state.refreshToken ?? "" : "";
   renderClaims();
 }
 
-function renderControls(): void {
-  const signedIn = isSignedIn();
-  const hasRefresh = Boolean(state.refreshToken);
-  const hasExchangeCode = refs.exchangeCode.value.trim().length > 0;
-  const hasVerificationToken = refs.verificationToken.value.trim().length > 0;
-  const globalBusy = busyActions.size > 0;
+function enableButtons(enabled: boolean, ...buttons: HTMLButtonElement[]): void {
+  const disabled = busyActions.size > 0 || !enabled;
+  for (const button of buttons) {
+    button.disabled = disabled;
+  }
+}
 
-  refs.register.disabled = globalBusy || signedIn;
-  refs.login.disabled = globalBusy || signedIn;
-  refs.googleLogin.disabled = globalBusy || signedIn;
-  refs.refresh.disabled = globalBusy || !hasRefresh;
-  refs.logout.disabled = globalBusy || !signedIn;
-  refs.logoutAll.disabled = globalBusy || !signedIn;
-  refs.googleLink.disabled = globalBusy || !signedIn;
-  refs.getMe.disabled = globalBusy || !signedIn;
-  refs.sessionState.disabled = globalBusy || !signedIn;
-  refs.powersyncToken.disabled = globalBusy || !signedIn;
-  refs.exchange.disabled = globalBusy || !hasExchangeCode;
-  refs.completeLink.disabled = globalBusy || !signedIn || !hasExchangeCode;
-  refs.resendVerification.disabled = globalBusy;
-  refs.forgotPassword.disabled = globalBusy;
-  refs.verifyEmail.disabled = globalBusy || !hasVerificationToken;
-  refs.resetPassword.disabled = globalBusy || !hasVerificationToken;
+function renderControls(): void {
+  const signedIn = signedInUser() !== null;
+  const hasCode = refs.exchangeCode.value.trim().length > 0;
+  const hasToken = refs.verificationToken.value.trim().length > 0;
+
+  enableButtons(!signedIn, refs.register, refs.login, refs.googleLogin);
+  enableButtons(signedIn, refs.logout, refs.logoutAll, refs.googleLink, refs.getMe, refs.sessionState, refs.powersyncToken);
+  enableButtons(Boolean(state.refreshToken), refs.refresh);
+  enableButtons(hasCode, refs.exchange);
+  enableButtons(signedIn && hasCode, refs.completeLink);
+  enableButtons(hasToken, refs.verifyEmail, refs.resetPassword);
+  enableButtons(true, refs.resendVerification, refs.forgotPassword);
 }
 
 function applyTokens(payload: AuthTokensPayload): void {
@@ -234,26 +231,44 @@ function applyTokens(payload: AuthTokensPayload): void {
   }
 
   syncTokenFields();
-  persistState();
   renderStatus();
   renderControls();
+}
+
+function closeLinkWindow(): void {
+  linkWindow?.close();
+  linkWindow = null;
 }
 
 function clearAuthState(): void {
+  closeLinkWindow();
+  refs.password.value = "";
+  refs.showTokens.checked = false;
+  renderLastResponse({});
   delete state.accessToken;
   delete state.refreshToken;
   delete state.currentUser;
+  refs.newPassword.value = "";
+  refs.exchangeCode.value = "";
+  refs.verificationToken.value = "";
   syncTokenFields();
-  persistState();
   renderStatus();
   renderControls();
 }
 
-async function callSandboxApi<T = unknown>(url: string, requestInit: RequestInit, useAuth = false) {
-  return callApi<T>(url, requestInit, {
+async function callSandboxApi<T extends object = object>(url: string, requestInit: RequestInit, useAuth = false) {
+  const result = await callApi<T>(url, requestInit, {
     accessToken: useAuth ? state.accessToken ?? null : null,
     onResponse: renderLastResponse,
   });
+
+  const refreshFailed = url === config.refreshUrl && !result.response.ok;
+  if (result.response.status === 401 || refreshFailed) {
+    clearAuthState();
+  }
+
+  const data = result.response.ok && typeof result.body === "object" ? result.body : null;
+  return { ...result, data };
 }
 
 async function loadCurrentUser(): Promise<void> {
@@ -261,24 +276,22 @@ async function loadCurrentUser(): Promise<void> {
     return;
   }
 
-  const { response, body } = await callSandboxApi<CurrentUser>(config.meUrl, { method: "GET" }, true);
+  const { data } = await callSandboxApi<CurrentUser>(config.meUrl, { method: "GET" }, true);
 
-  if (response.ok && body && typeof body === "object") {
-    state.currentUser = body as CurrentUser;
-    persistState();
+  if (data) {
+    state.currentUser = data;
     renderStatus();
     renderControls();
   }
 }
 
 async function runButtonAction(
-  actionKey: string,
   button: HTMLButtonElement,
   busyLabel: string,
   pendingMessage: string,
   runner: () => Promise<void>,
 ): Promise<void> {
-  busyActions.add(actionKey);
+  busyActions.add(button);
   setButtonBusy(button, true, busyLabel);
   setPendingAction(pendingMessage);
   renderControls();
@@ -286,11 +299,36 @@ async function runButtonAction(
   try {
     await runner();
   } finally {
-    busyActions.delete(actionKey);
+    if (button === refs.logout || button === refs.logoutAll) {
+      clearAuthState();
+    }
+
+    busyActions.delete(button);
     setButtonBusy(button, false, busyLabel);
     clearPendingAction();
     renderControls();
   }
+}
+
+async function exchangeCode(): Promise<void> {
+  await runButtonAction(refs.exchange, "Exchanging", "Exchanging one-time code", async () => {
+    const { data, body } = await callSandboxApi<AuthTokensPayload>(config.exchangeUrl, {
+      method: "POST",
+      body: JSON.stringify({
+        code: refs.exchangeCode.value,
+        client_type: refs.clientType.value || "web",
+        device_label: refs.deviceLabel.value || null,
+      }),
+    });
+
+    if (data) {
+      applyTokens(data);
+      markOutcome("success", "Exchange code consumed and tokens loaded.");
+      return;
+    }
+
+    markOutcome("error", extractErrorMessage(body, "Exchange failed."));
+  });
 }
 
 async function handleOAuthReturn(): Promise<void> {
@@ -298,65 +336,55 @@ async function handleOAuthReturn(): Promise<void> {
   const code = params.get("code");
   const error = params.get("error");
 
-  if (code) {
-    refs.exchangeCode.value = code;
-    history.replaceState(null, "", config.redirectUri);
-
-    if (state.pendingOauthMode === "login") {
-      setPendingAction("Completing Google login");
-      const { response, body } = await callSandboxApi<AuthTokensPayload>(
-        config.exchangeUrl,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            code,
-            client_type: refs.clientType.value || "web",
-            device_label: refs.deviceLabel.value || null,
-          }),
-        },
-      );
-
-      if (response.ok && body && typeof body === "object") {
-        applyTokens(body as AuthTokensPayload);
-        markOutcome("success", "Google login completed.");
-      } else {
-        markOutcome("error", extractErrorMessage(body, "Google login failed."));
-      }
-    } else if (state.pendingOauthMode === "link" && state.accessToken) {
-      setPendingAction("Completing Google link");
-      const { response, body } = await callSandboxApi(
-        config.googleLinkCompleteUrl,
-        {
-          method: "POST",
-          body: JSON.stringify({ code }),
-        },
-        true,
-      );
-
-      markOutcome(response.ok ? "success" : "error", response.ok ? "Google account linked." : extractErrorMessage(body, "Google link failed."));
-    } else {
-      markOutcome("warning", "OAuth callback returned a code that was not automatically applied.");
-    }
-
-    delete state.pendingOauthMode;
-    persistState();
-    renderStatus();
-    renderControls();
+  if (!code && !error) {
     return;
   }
 
-  if (error) {
-    history.replaceState(null, "", config.redirectUri);
-    delete state.pendingOauthMode;
-    persistState();
-    markOutcome("error", `OAuth callback failed: ${error}`);
+  history.replaceState(null, "", config.redirectUri);
+
+  if (window.opener && sessionStorage.getItem("papyrus-auth-google-link")) {
+    sessionStorage.removeItem("papyrus-auth-google-link");
+    window.opener.postMessage({ code, error }, window.location.origin);
+    window.close();
+    return;
   }
+
+  const login = sessionStorage.getItem("papyrus-auth-google-login");
+  sessionStorage.removeItem("papyrus-auth-google-login");
+
+  if (!code) {
+    markOutcome("error", `OAuth callback failed: ${error}`);
+    return;
+  }
+
+  refs.exchangeCode.value = code;
+  renderControls();
+
+  if (!login) {
+    markOutcome("warning", "OAuth callback returned a code that was not automatically applied.");
+    return;
+  }
+
+  await exchangeCode();
 }
 
 function registerHandlers(): void {
+  refs.showTokens.checked = false;
+  refs.showTokens.addEventListener("change", () => {
+    syncTokenFields();
+
+    if (!refs.showTokens.checked) {
+      renderLastResponse({});
+    }
+  });
+
   refs.register.onclick = async () => {
-    await runButtonAction("register", refs.register, "Registering", "Registering user", async () => {
-      const { response, body } = await callSandboxApi<PendingVerificationPayload>(config.registerUrl, {
+    if (!refs.password.reportValidity()) {
+      return;
+    }
+
+    await runButtonAction(refs.register, "Registering", "Registering user", async () => {
+      const { data, body } = await callSandboxApi<PendingVerificationPayload>(config.registerUrl, {
         method: "POST",
         body: JSON.stringify({
           email: refs.email.value,
@@ -367,8 +395,8 @@ function registerHandlers(): void {
         }),
       });
 
-      if (response.ok && body && typeof body === "object" && "message" in body && typeof body.message === "string") {
-        markOutcome("success", body.message);
+      if (typeof data?.message === "string") {
+        markOutcome("success", data.message);
         return;
       }
 
@@ -377,8 +405,12 @@ function registerHandlers(): void {
   };
 
   refs.login.onclick = async () => {
-    await runButtonAction("login", refs.login, "Logging in", "Logging in", async () => {
-      const { response, body } = await callSandboxApi<AuthTokensPayload>(config.loginUrl, {
+    if (!refs.password.reportValidity()) {
+      return;
+    }
+
+    await runButtonAction(refs.login, "Logging in", "Logging in", async () => {
+      const { data, body } = await callSandboxApi<AuthTokensPayload>(config.loginUrl, {
         method: "POST",
         body: JSON.stringify({
           email: refs.email.value,
@@ -388,8 +420,8 @@ function registerHandlers(): void {
         }),
       });
 
-      if (response.ok && body && typeof body === "object") {
-        applyTokens(body as AuthTokensPayload);
+      if (data) {
+        applyTokens(data);
         markOutcome("success", "Login succeeded.");
         return;
       }
@@ -399,8 +431,7 @@ function registerHandlers(): void {
   };
 
   refs.googleLogin.onclick = () => {
-    state.pendingOauthMode = "login";
-    persistState();
+    sessionStorage.setItem("papyrus-auth-google-login", "pending");
     markOutcome("pending", "Redirecting to Google login.");
     const url = new URL(config.googleStartUrl, window.location.origin);
     url.searchParams.set("redirect_uri", config.redirectUri);
@@ -408,14 +439,14 @@ function registerHandlers(): void {
   };
 
   refs.refresh.onclick = async () => {
-    await runButtonAction("refresh", refs.refresh, "Refreshing", "Refreshing access token", async () => {
-      const { response, body } = await callSandboxApi<AuthTokensPayload>(config.refreshUrl, {
+    await runButtonAction(refs.refresh, "Refreshing", "Refreshing access token", async () => {
+      const { data, body } = await callSandboxApi<AuthTokensPayload>(config.refreshUrl, {
         method: "POST",
         body: JSON.stringify({ refresh_token: state.refreshToken }),
       });
 
-      if (response.ok && body && typeof body === "object") {
-        applyTokens(body as AuthTokensPayload);
+      if (data) {
+        applyTokens(data);
         markOutcome("success", "Tokens refreshed.");
         return;
       }
@@ -425,7 +456,7 @@ function registerHandlers(): void {
   };
 
   refs.logout.onclick = async () => {
-    await runButtonAction("logout", refs.logout, "Logging out", "Ending current session", async () => {
+    await runButtonAction(refs.logout, "Logging out", "Ending current session", async () => {
       const { response, body } = await callSandboxApi(
         config.logoutUrl,
         {
@@ -436,7 +467,6 @@ function registerHandlers(): void {
       );
 
       if (response.ok) {
-        clearAuthState();
         markOutcome("success", "Current session logged out.");
         return;
       }
@@ -446,11 +476,10 @@ function registerHandlers(): void {
   };
 
   refs.logoutAll.onclick = async () => {
-    await runButtonAction("logout-all", refs.logoutAll, "Logging out", "Ending all sessions", async () => {
+    await runButtonAction(refs.logoutAll, "Logging out", "Ending all sessions", async () => {
       const { response, body } = await callSandboxApi(config.logoutAllUrl, { method: "POST" }, true);
 
       if (response.ok) {
-        clearAuthState();
         markOutcome("success", "All sessions logged out.");
         return;
       }
@@ -459,11 +488,38 @@ function registerHandlers(): void {
     });
   };
 
+  window.addEventListener("message", (event) => {
+    if (!linkWindow || event.source !== linkWindow) {
+      return;
+    }
+    if (event.origin !== window.location.origin) {
+      return;
+    }
+
+    linkWindow = null;
+
+    if (typeof event.data?.code !== "string" || !state.accessToken) {
+      markOutcome("error", "Google link failed.");
+      return;
+    }
+
+    refs.exchangeCode.value = event.data.code;
+    renderControls();
+    refs.completeLink.click();
+  });
+
   refs.googleLink.onclick = async () => {
-    await runButtonAction("google-link", refs.googleLink, "Preparing", "Preparing Google link flow", async () => {
-      state.pendingOauthMode = "link";
-      persistState();
-      const { response, body } = await callSandboxApi<{ authorization_url?: string }>(
+    await runButtonAction(refs.googleLink, "Preparing", "Preparing Google link flow", async () => {
+      closeLinkWindow();
+      linkWindow = window.open("about:blank", "_blank");
+
+      if (!linkWindow) {
+        markOutcome("error", "Allow popups to link a Google account.");
+        return;
+      }
+
+      linkWindow.sessionStorage.setItem("papyrus-auth-google-link", "pending");
+      const { data, body } = await callSandboxApi<{ authorization_url?: string }>(
         config.googleLinkStartUrl,
         {
           method: "POST",
@@ -472,39 +528,21 @@ function registerHandlers(): void {
         true,
       );
 
-      if (response.ok && body && typeof body === "object" && typeof body.authorization_url === "string") {
+      if (typeof data?.authorization_url === "string") {
         markOutcome("pending", "Redirecting to Google to link the account.");
-        window.location.assign(body.authorization_url);
+        linkWindow?.location.assign(data.authorization_url);
         return;
       }
 
+      closeLinkWindow();
       markOutcome("error", extractErrorMessage(body, "Failed to start Google link flow."));
     });
   };
 
-  refs.exchange.onclick = async () => {
-    await runButtonAction("exchange", refs.exchange, "Exchanging", "Exchanging one-time code", async () => {
-      const { response, body } = await callSandboxApi<AuthTokensPayload>(config.exchangeUrl, {
-        method: "POST",
-        body: JSON.stringify({
-          code: refs.exchangeCode.value,
-          client_type: refs.clientType.value || "web",
-          device_label: refs.deviceLabel.value || null,
-        }),
-      });
-
-      if (response.ok && body && typeof body === "object") {
-        applyTokens(body as AuthTokensPayload);
-        markOutcome("success", "Exchange code consumed and tokens loaded.");
-        return;
-      }
-
-      markOutcome("error", extractErrorMessage(body, "Exchange failed."));
-    });
-  };
+  refs.exchange.onclick = exchangeCode;
 
   refs.completeLink.onclick = async () => {
-    await runButtonAction("complete-link", refs.completeLink, "Linking", "Completing Google link", async () => {
+    await runButtonAction(refs.completeLink, "Linking", "Completing Google link", async () => {
       const { response, body } = await callSandboxApi(
         config.googleLinkCompleteUrl,
         {
@@ -520,7 +558,6 @@ function registerHandlers(): void {
 
   refs.resendVerification.onclick = async () => {
     await runButtonAction(
-      "resend-verification",
       refs.resendVerification,
       "Sending",
       "Sending verification email",
@@ -539,7 +576,7 @@ function registerHandlers(): void {
   };
 
   refs.forgotPassword.onclick = async () => {
-    await runButtonAction("forgot-password", refs.forgotPassword, "Sending", "Sending password reset email", async () => {
+    await runButtonAction(refs.forgotPassword, "Sending", "Sending password reset email", async () => {
       const { response, body } = await callSandboxApi(config.forgotPasswordUrl, {
         method: "POST",
         body: JSON.stringify({ email: refs.email.value }),
@@ -553,7 +590,7 @@ function registerHandlers(): void {
   };
 
   refs.verifyEmail.onclick = async () => {
-    await runButtonAction("verify-email", refs.verifyEmail, "Verifying", "Verifying email token", async () => {
+    await runButtonAction(refs.verifyEmail, "Verifying", "Verifying email token", async () => {
       const { response, body } = await callSandboxApi(config.verifyEmailUrl, {
         method: "POST",
         body: JSON.stringify({ token: refs.verificationToken.value }),
@@ -564,7 +601,11 @@ function registerHandlers(): void {
   };
 
   refs.resetPassword.onclick = async () => {
-    await runButtonAction("reset-password", refs.resetPassword, "Resetting", "Resetting password", async () => {
+    if (!refs.newPassword.reportValidity()) {
+      return;
+    }
+
+    await runButtonAction(refs.resetPassword, "Resetting", "Resetting password", async () => {
       const { response, body } = await callSandboxApi(config.resetPasswordUrl, {
         method: "POST",
         body: JSON.stringify({
@@ -578,12 +619,11 @@ function registerHandlers(): void {
   };
 
   refs.getMe.onclick = async () => {
-    await runButtonAction("get-me", refs.getMe, "Loading", "Fetching current user", async () => {
-      const { response, body } = await callSandboxApi<CurrentUser>(config.meUrl, { method: "GET" }, true);
+    await runButtonAction(refs.getMe, "Loading", "Fetching current user", async () => {
+      const { data, body } = await callSandboxApi<CurrentUser>(config.meUrl, { method: "GET" }, true);
 
-      if (response.ok && body && typeof body === "object") {
-        state.currentUser = body as CurrentUser;
-        persistState();
+      if (data) {
+        state.currentUser = data;
         markOutcome("success", "Loaded current user profile.");
         renderStatus();
         renderControls();
@@ -595,14 +635,14 @@ function registerHandlers(): void {
   };
 
   refs.sessionState.onclick = async () => {
-    await runButtonAction("session-state", refs.sessionState, "Loading", "Fetching current session state", async () => {
+    await runButtonAction(refs.sessionState, "Loading", "Fetching current session state", async () => {
       const { response, body } = await callSandboxApi(config.sessionUrl, { method: "GET" }, true);
       markOutcome(response.ok ? "success" : "error", response.ok ? "Session state loaded." : extractErrorMessage(body, "Loading session state failed."));
     });
   };
 
   refs.powersyncToken.onclick = async () => {
-    await runButtonAction("powersync-token", refs.powersyncToken, "Issuing", "Issuing PowerSync token", async () => {
+    await runButtonAction(refs.powersyncToken, "Issuing", "Issuing PowerSync token", async () => {
       const { response, body } = await callSandboxApi(config.powersyncUrl, { method: "POST" }, true);
       markOutcome(response.ok ? "success" : "error", response.ok ? "PowerSync token issued." : extractErrorMessage(body, "PowerSync token request failed."));
     });
@@ -618,6 +658,7 @@ async function bootstrap(): Promise<void> {
   renderStatus();
   renderControls();
   registerHandlers();
+  window.addEventListener("pagehide", clearAuthState);
 
   await handleOAuthReturn();
 

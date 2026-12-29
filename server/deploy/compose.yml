@@ -24,16 +24,48 @@ x-api: &api
       condition: service_healthy
 
 services:
+  database-tls:
+    image: ${PAPYRUS_SERVER_IMAGE:-ghcr.io/papyrusreader/server:${PAPYRUS_VERSION:?Set PAPYRUS_VERSION to the release number}}
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    entrypoint: ["sh", "/usr/local/bin/provision-database-tls"]
+    volumes:
+      - database-tls:/certs/database
+      - storage-tls:/certs/powersync-storage
+      - database-ca:/certs/public
+
   database:
     image: postgres:17-alpine
     restart: unless-stopped
-    command: ['postgres', '-c', 'wal_level=logical', '-c', 'max_replication_slots=10', '-c', 'max_wal_senders=10', '-c', 'max_slot_wal_keep_size=1GB']
+    depends_on:
+      database-tls:
+        condition: service_completed_successfully
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/database-tls/server.crt
+      - -c
+      - ssl_key_file=/run/database-tls/server.key
+      - -c
+      - wal_level=logical
+      - -c
+      - max_replication_slots=10
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_slot_wal_keep_size=1GB
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
       POWERSYNC_SOURCE_PASSWORD: ${POWERSYNC_SOURCE_PASSWORD:?Set POWERSYNC_SOURCE_PASSWORD}
     volumes:
+      - database-tls:/run/database-tls:ro
       - database:/var/lib/postgresql/data
       - ./bootstrap-powersync.sql:/bootstrap-powersync.sql:ro
     healthcheck:
@@ -44,11 +76,23 @@ services:
   powersync-storage:
     image: postgres:17-alpine
     restart: unless-stopped
+    depends_on:
+      database-tls:
+        condition: service_completed_successfully
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/database-tls/server.crt
+      - -c
+      - ssl_key_file=/run/database-tls/server.key
     environment:
       POSTGRES_USER: ${POWERSYNC_STORAGE_USER:?Set POWERSYNC_STORAGE_USER}
       POSTGRES_PASSWORD: ${POWERSYNC_STORAGE_PASSWORD:?Set POWERSYNC_STORAGE_PASSWORD}
       POSTGRES_DB: ${POWERSYNC_STORAGE_DB:?Set POWERSYNC_STORAGE_DB}
     volumes:
+      - storage-tls:/run/database-tls:ro
       - powersync-storage:/var/lib/postgresql/data
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
@@ -74,6 +118,14 @@ services:
       retries: 15
   powersync:
     image: journeyapps/powersync-service:1.23.0
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        PS_DATABASE_CA=$$(cat /run/database-ca/ca.crt)
+        export PS_DATABASE_CA
+        exec node service/lib/entry.js "$$@"
+      - powersync
     restart: unless-stopped
     networks:
       default:
@@ -82,11 +134,16 @@ services:
     command: ['start', '-r', 'unified']
     environment:
       POWERSYNC_CONFIG_PATH: /config/service.yaml
-      PS_DATA_SOURCE_URI: postgresql://powersync_role:${POWERSYNC_SOURCE_PASSWORD}@database:5432/${POSTGRES_DB}
-      PS_STORAGE_URI: postgresql://${POWERSYNC_STORAGE_USER}:${POWERSYNC_STORAGE_PASSWORD}@powersync-storage:5432/${POWERSYNC_STORAGE_DB}
+      PS_SOURCE_USER: powersync_role
+      PS_SOURCE_PASSWORD: ${POWERSYNC_SOURCE_PASSWORD}
+      PS_SOURCE_DB: ${POSTGRES_DB}
+      PS_STORAGE_USER: ${POWERSYNC_STORAGE_USER}
+      PS_STORAGE_PASSWORD: ${POWERSYNC_STORAGE_PASSWORD}
+      PS_STORAGE_DB: ${POWERSYNC_STORAGE_DB}
       PS_JWKS_URI: http://api:8080/v1/auth/jwks
       PS_AUDIENCE: ${POWERSYNC_JWT_AUDIENCE:?Set POWERSYNC_JWT_AUDIENCE}
     volumes:
+      - database-ca:/run/database-ca:ro
       - ../powersync:/config:ro
     depends_on:
       api:
@@ -119,6 +176,9 @@ networks:
     name: papyrus-edge
 
 volumes:
+  database-ca:
+  database-tls:
+  storage-tls:
   database:
   powersync-storage:
   media:

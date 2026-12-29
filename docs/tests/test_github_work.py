@@ -315,6 +315,7 @@ class EligibilityTests(unittest.TestCase):
     def test_check_only_never_claims_and_detects_stale_specification(self):
         class FakeGitHub:
             source_changed = False
+            extra_blocker = False
 
             def api(self, path, **kwargs):
                 if kwargs.get("method"):
@@ -322,7 +323,11 @@ class EligibilityTests(unittest.TestCase):
                 if "/contents/" in path:
                     return {"sha": "different" if self.source_changed and "ref=development" in path else "same"}
                 if "/dependencies/" in path:
-                    return []
+                    if not self.extra_blocker:
+                        return []
+                    if "page=2" in path:
+                        return [{"state": "open"}]
+                    return [{"state": "closed", "state_reason": "completed"}] * 100
                 return issue()
 
             def project(self, config):
@@ -339,6 +344,11 @@ class EligibilityTests(unittest.TestCase):
             "https://github.com/PapyrusReader/client/issues/1", Path("/unused"), CONFIG,
             check=True, github=github,
         ), 0)
+        github.extra_blocker = True
+        with self.assertRaisesRegex(ValueError, "Every dependency"):
+            prepare("https://github.com/PapyrusReader/client/issues/1", Path("/unused"),
+                    CONFIG, check=True, github=github)
+        github.extra_blocker = False
         github.source_changed = True
         with self.assertRaisesRegex(ValueError, "differs"):
             prepare("https://github.com/PapyrusReader/client/issues/1", Path("/unused"),

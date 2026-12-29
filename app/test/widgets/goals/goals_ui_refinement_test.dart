@@ -140,13 +140,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('goal form uses device timezone without an advanced settings section', (tester) async {
+  testWidgets('goal form falls back to daily with the device timezone for an unknown preset', (tester) async {
     final store = DataStore()..loadData();
     final goals = provider(store);
 
     await showSheet(
       tester,
-      (context) => AddGoalSheet.show(context, provider: goals, preset: 0, initialTimezone: 'Europe/Vilnius'),
+      (context) => AddGoalSheet.show(context, provider: goals, preset: 5, initialTimezone: 'Europe/Vilnius'),
     );
 
     expect(find.text('Advanced settings'), findsNothing);

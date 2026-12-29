@@ -182,8 +182,8 @@ async def validate_period(session: AsyncSession, user_id: UUID, period: PeriodRe
 
 
 async def check_reference(session: AsyncSession, user_id: UUID, table: str, row_id: UUID) -> None:
-    parent = await owned_row(session, user_id, table, row_id)
-    deleted = await tombstoned(session, user_id, table, row_id)
+    if await tombstoned(session, user_id, table, row_id):
+        return
 
-    if parent is None and not deleted:
+    if await owned_row(session, user_id, table, row_id) is None:
         raise ValidationError(f"Tracking reference {table} was not found")

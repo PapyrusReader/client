@@ -150,3 +150,21 @@ test('remaining book formats retain their bytes, extension and checksum in OPFS'
   assert.equal(await usage(), 0);
   assert.ok(await books.getFileHandle('azw3.azw3', {create: false}));
 });
+
+test('ZIP reads enforce declared sizes for stored and deflated entries', async () => {
+  const worker = vm.createContext({self: {}, Uint8Array, DecompressionStream, ReadableStream});
+  vm.runInContext(readFileSync(resolve(__dirname, '../../web/book_worker.js'), 'utf8'), worker);
+
+  const data = Buffer.from('metadata');
+  for (const compressionMethod of [0, 8]) {
+    const payload = compressionMethod ? require('node:zlib').deflateRawSync(data) : data;
+    const bytes = Buffer.concat([Buffer.alloc(30), payload]);
+    bytes.writeUInt32LE(0x04034b50);
+    const entry = {budget: {remaining: 1024}, localHeaderOffset: 0, compressionMethod, compressedSize: payload.length, uncompressedSize: data.length};
+    assert.deepEqual(Buffer.from(await worker.inflateEntry(bytes, entry)), data);
+    await assert.rejects(worker.inflateEntry(bytes, {...entry, budget: {remaining: 2}}), /limit/);
+    for (const uncompressedSize of [1, data.length + 1, 0xffffffff]) {
+      await assert.rejects(worker.inflateEntry(bytes, {...entry, uncompressedSize}));
+    }
+  }
+});

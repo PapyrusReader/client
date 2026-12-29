@@ -51,6 +51,22 @@ class CustomSyncServer {
   final Uri dataSyncUri;
   final int? fileStorageQuotaBytes;
 
+  Uri get secureUri => Uri.parse(url).replace(scheme: 'https');
+
+  bool get canConnect => _allowedServerUri(Uri.tryParse(url)) && _allowedServerUri(dataSyncUri);
+
+  String? _retainedIdFor(Uri address) {
+    if (secureUri == address) {
+      return id;
+    }
+
+    if (!canConnect) {
+      throw const SyncSettingsException('Keep the same server address to reconnect, or add a separate server.');
+    }
+
+    return null;
+  }
+
   Map<String, dynamic> toJson() {
     return {
       'id': id,
@@ -134,6 +150,10 @@ class SyncSettingsProvider extends ChangeNotifier {
       return officialConfig;
     }
 
+    if (!customServer.canConnect) {
+      throw const SyncSettingsException('Update this server to use HTTPS before connecting');
+    }
+
     return PapyrusApiConfig(serverBaseUri: Uri.parse(customServer.url), powerSyncServiceUri: customServer.dataSyncUri);
   }
 
@@ -144,8 +164,22 @@ class SyncSettingsProvider extends ChangeNotifier {
       return officialServerId;
     }
 
-    final digest = sha256.convert(utf8.encode(customServer.url)).toString();
-    return 'custom-${digest.substring(0, 16)}';
+    final server = Uri.parse(customServer.url);
+
+    if (server.isScheme('https') && customServer.id == _customServerId(server.replace(scheme: 'http').toString())) {
+      return customServer.id;
+    }
+
+    return _customServerId(customServer.url);
+  }
+
+  // An HTTP upgrade can reopen the old local library after a fresh HTTPS sign-in.
+  static String credentialNamespace(PapyrusApiConfig config, String profileKey) {
+    if (profileKey == officialServerId || profileKey == _customServerId(config.serverBaseUri.toString())) {
+      return profileKey;
+    }
+
+    return 'https-$profileKey';
   }
 
   int? get fileStorageQuotaBytes {
@@ -197,12 +231,14 @@ class SyncSettingsProvider extends ChangeNotifier {
       throw const SyncSettingsException('This custom server already exists');
     }
 
+    final existingId = servers[index]._retainedIdFor(serverUri);
     final settings = await _discoveryFetcher(serverUri);
-    final updated = _customServerFromDiscovery(serverUri, settings);
+    final updated = _customServerFromDiscovery(serverUri, settings, existingId: existingId);
     final nextServers = [...servers]..[index] = updated;
+    final wasActive = activeServerId == id;
     _saveCustomServers(nextServers);
 
-    if (activeServerId == id) {
+    if (wasActive) {
       _setActiveServerId(updated.id);
     }
 
@@ -213,6 +249,10 @@ class SyncSettingsProvider extends ChangeNotifier {
   void selectServer(String id) {
     if (id != officialServerId && !customServers.any((server) => server.id == id)) {
       throw const SyncSettingsException('Custom server was not found');
+    }
+
+    if (customServers.any((server) => server.id == id && !server.canConnect)) {
+      throw const SyncSettingsException('Update this server to use HTTPS before connecting');
     }
 
     _setActiveServerId(id);
@@ -226,20 +266,25 @@ class SyncSettingsProvider extends ChangeNotifier {
       throw const SyncSettingsException('Custom server was not found');
     }
 
+    final wasActive = activeServerId == id;
     _saveCustomServers(nextServers);
 
-    if (activeServerId == id) {
+    if (wasActive) {
       _setActiveServerId(officialServerId);
     }
 
     notifyListeners();
   }
 
-  CustomSyncServer _customServerFromDiscovery(Uri serverUri, DataSyncDiscoverySettings settings) {
+  CustomSyncServer _customServerFromDiscovery(Uri serverUri, DataSyncDiscoverySettings settings, {String? existingId}) {
+    if (!_allowedServerUri(settings.dataSyncUri)) {
+      throw const SyncSettingsException('The data sync address must use HTTPS');
+    }
+
     final normalizedUrl = serverUri.toString();
 
     return CustomSyncServer(
-      id: _customServerId(normalizedUrl),
+      id: existingId ?? _customServerId(normalizedUrl),
       url: normalizedUrl,
       label: _labelForServerUri(serverUri),
       dataSyncUri: settings.dataSyncUri,
@@ -260,7 +305,9 @@ class SyncSettingsProvider extends ChangeNotifier {
 
     try {
       final config = PapyrusApiConfig(serverBaseUri: serverUrl);
-      final response = await client.get(config.endpoint('/sync/settings'), headers: {'Accept': 'application/json'});
+      final response = await client
+          .get(config.endpoint('/sync/settings'), headers: {'Accept': 'application/json'})
+          .timeout(const Duration(seconds: 15));
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw const SyncSettingsException('Server settings could not be loaded');
@@ -280,18 +327,18 @@ class SyncSettingsProvider extends ChangeNotifier {
 
   Uri _normalizeServerUri(String value) {
     final trimmed = value.trim();
-    final withScheme = trimmed.contains('://') ? trimmed : 'http://$trimmed';
+    final withScheme = trimmed.contains('://') ? trimmed : 'https://$trimmed';
     final uri = Uri.tryParse(withScheme);
 
-    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
-      throw SyncSettingsException('Expected a valid server URL');
+    if (uri == null || !_allowedServerUri(uri)) {
+      throw const SyncSettingsException('Enter a valid HTTPS server address');
     }
 
     final path = uri.path == '/' ? '' : uri.path.replaceFirst(RegExp(r'/+$'), '');
-    return uri.replace(path: path, query: null, fragment: null);
+    return uri.replace(path: path);
   }
 
-  String _customServerId(String normalizedUrl) {
+  static String _customServerId(String normalizedUrl) {
     final digest = sha256.convert(utf8.encode(normalizedUrl)).toString();
     return 'custom-${digest.substring(0, 16)}';
   }
@@ -327,4 +374,21 @@ class SyncSettingsProvider extends ChangeNotifier {
 
     return value.toStringAsFixed(2);
   }
+}
+
+bool _allowedServerUri(Uri? uri) {
+  if (uri == null || uri.host.isEmpty) {
+    return false;
+  }
+
+  if (uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment) {
+    return false;
+  }
+
+  return uri.isScheme('https') || _debugLoopback(uri);
+}
+
+bool _debugLoopback(Uri uri) {
+  const localHosts = {'localhost', '127.0.0.1', '::1'};
+  return kDebugMode && uri.isScheme('http') && localHosts.contains(uri.host);
 }

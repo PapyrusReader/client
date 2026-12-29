@@ -30,6 +30,8 @@ async def test_auth_sandbox_registered_in_debug_vite_mode(
     assert 'href="/__dev/auth-sandbox"' in response.text
     assert 'href="/__dev/powersync-sandbox"' in response.text
     assert "dev-page-nav__link--active" in response.text
+    assert 'type="password" value=' not in response.text
+    assert 'id="show-tokens" type="checkbox"' in response.text
     assert 'src="http://vite.test:5173/@vite/client"' in response.text
     assert 'src="http://vite.test:5173/src/pages/auth-sandbox/main.ts"' in response.text
     assert '"registerUrl": "/v1/auth/register"' in response.text

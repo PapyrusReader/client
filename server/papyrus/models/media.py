@@ -9,13 +9,17 @@ from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint, 
 from sqlalchemy.orm import Mapped, mapped_column
 
 from papyrus.core.database import Base
+from papyrus.models.library import owned_book_reference
 
 
 class MediaAsset(Base):
     """A private uploaded book file or cover image owned by one user."""
 
     __tablename__ = "media_assets"
-    __table_args__ = (UniqueConstraint("book_id", "kind", name="uq_media_assets_book_kind"),)
+    __table_args__ = (
+        owned_book_reference(),
+        UniqueConstraint("book_id", "kind", name="uq_media_assets_book_kind"),
+    )
 
     asset_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
 
@@ -25,7 +29,7 @@ class MediaAsset(Base):
         index=True,
     )
 
-    book_id: Mapped[UUID] = mapped_column(ForeignKey("books.book_id", ondelete="CASCADE"), nullable=False, index=True)
+    book_id: Mapped[UUID] = mapped_column(Uuid, nullable=False, index=True)
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     original_filename: Mapped[str] = mapped_column(String(512), nullable=False)
     content_type: Mapped[str] = mapped_column(String(255), nullable=False)

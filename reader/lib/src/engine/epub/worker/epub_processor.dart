@@ -3,12 +3,12 @@ import 'dart:typed_data';
 
 import 'package:epub_pro/epub_pro.dart';
 import 'package:html/dom.dart' as html_dom;
-import 'package:html/parser.dart' as html_parser;
 
 import 'package:kindle_unpack/kindle_unpack.dart';
 import 'package:koni_archive_core/koni_archive_core.dart'
     show EncryptedArchiveException;
 
+import '../../formats/archive_image.dart';
 import '../../formats/comic_document.dart';
 import '../../formats/reflow_document.dart';
 import 'epub_content.dart';
@@ -233,7 +233,7 @@ final class EpubProcessor {
         final source = await book.content?.allFiles[path]?.readContentAsText();
 
         if (source == null || (ncx && !source.contains('pageList'))) continue;
-        final document = html_parser.parse(source);
+        final document = parseEpubMarkup(source);
 
         if (ncx) {
           // Read the original links. Some decoded NCX targets retain only labels.
@@ -314,7 +314,10 @@ final class EpubProcessor {
     EpubBookRef book, {
     bool embedImages = true,
   }) async {
-    final document = html_parser.parse(raw);
+    final document = parseEpubMarkup(raw);
+    const maxImageBytes = 16 * 1024 * 1024;
+    var remainingImageCharacters = 32 * 1024 * 1024;
+
     // Gutenberg and Calibre commonly wrap a raster cover in an SVG image.
     // Normalize that wrapper before applying the regular image sanitizer.
     for (final svg in document.querySelectorAll('svg').toList()) {
@@ -435,9 +438,20 @@ final class EpubProcessor {
         continue;
       }
       if (embedImages) {
-        final bytes = await image.readContent();
+        final entry = image.getContentFileEntry();
+        final prefix = 'data:$mime;base64,';
+        final encodedSize = prefix.length + ((entry.size + 2) ~/ 3) * 4;
+
+        if (encodedSize > remainingImageCharacters) {
+          throw const FormatException(
+            'EPUB chapter images exceed the supported size.',
+          );
+        }
+
+        remainingImageCharacters -= encodedSize;
+        final bytes = readArchiveImage(entry.rawContent, maxImageBytes);
         element.attributes[isSvgImage ? 'href' : 'src'] =
-            'data:$mime;base64,${base64Encode(bytes)}';
+            '$prefix${base64Encode(bytes)}';
       }
     }
     return document.outerHtml;

@@ -5,7 +5,19 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, Uuid, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -16,6 +28,7 @@ class SyncBook(Base):
     """Book source row synchronized to the owning user's clients."""
 
     __tablename__ = "books"
+    __table_args__ = (UniqueConstraint("book_id", "owner_user_id"),)
 
     book_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
 

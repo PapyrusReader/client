@@ -721,7 +721,7 @@ async def test_resend_verification_sends_email_when_configured(
     assert verified.status_code == 200
 
 
-async def test_forgot_password_returns_configuration_message(
+async def test_forgot_password_hides_account_existence_when_unconfigured(
     client: AsyncClient,
     unconfigured_email_delivery: None,
     auth_user: dict[str, str],
@@ -733,7 +733,9 @@ async def test_forgot_password_returns_configuration_message(
     )
 
     assert response.status_code == 200
-    assert response.json()["message"] == "Password reset is not configured on this server"
+    unknown = await client.post("/v1/auth/forgot-password", json={"email": "missing@example.com"})
+    assert unknown.status_code == 200
+    assert unknown.json() == response.json() == {"message": "If the email is registered, a reset link has been sent"}
 
 
 async def test_forgot_password_requires_app_public_base_url(
@@ -761,7 +763,9 @@ async def test_forgot_password_requires_app_public_base_url(
     )
 
     assert response.status_code == 200
-    assert response.json()["message"] == "Password reset is not configured on this server"
+    unknown = await client.post("/v1/auth/forgot-password", json={"email": "missing@example.com"})
+    assert unknown.status_code == 200
+    assert unknown.json() == response.json() == {"message": "If the email is registered, a reset link has been sent"}
     assert configured_email_delivery == []
 
 
@@ -811,11 +815,11 @@ async def test_forgot_password_sends_email_when_configured(
     assert (await client.post("/v1/auth/reset-password", json=payload)).status_code == 400
 
 
-async def test_forgot_password_send_failure_returns_service_unavailable(
+async def test_forgot_password_send_failure_hides_account_existence(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """Test SMTP failures surface as controlled app errors."""
+    """SMTP failures must not identify a registered address."""
     register_response = await client.post(
         "/v1/auth/register",
         json={
@@ -827,6 +831,7 @@ async def test_forgot_password_send_failure_returns_service_unavailable(
 
     assert register_response.status_code == 201
     settings = get_settings()
+    monkeypatch.setattr(settings, "app_public_base_url", "https://example.test")
     monkeypatch.setattr(settings, "email_delivery_enabled", True)
     monkeypatch.setattr(settings, "smtp_host", "smtp.example.test")
     monkeypatch.setattr(settings, "smtp_from_email", "noreply@example.test")
@@ -842,8 +847,8 @@ async def test_forgot_password_send_failure_returns_service_unavailable(
         json={"email": "test@example.com"},
     )
 
-    assert response.status_code == 503
-    assert response.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+    assert response.status_code == 200
+    assert response.json()["message"] == "If the email is registered, a reset link has been sent"
 
 
 async def test_reset_password_for_unverified_account(

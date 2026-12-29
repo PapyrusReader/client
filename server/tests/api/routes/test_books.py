@@ -199,3 +199,13 @@ async def test_fetch_book_metadata(client: AsyncClient, auth_headers: dict[str, 
     assert response.status_code == 200
     data = response.json()
     assert "results" in data
+
+
+async def test_batch_create_rejects_more_than_100_books(client, auth_headers):
+    response = await client.post(
+        "/v1/books/batch",
+        headers=auth_headers,
+        json={"books": [{"title": "Book", "author": "Writer"}] * 101},
+    )
+
+    assert response.status_code == 422

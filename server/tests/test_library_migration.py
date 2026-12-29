@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+from runpy import run_path
 from uuid import uuid4
 
 import pytest
@@ -25,6 +26,8 @@ async def test_library_revision_backfill_and_metadata(db_session, auth_user):
         with Operations.context(MigrationContext.configure(session.connection())):
             fn()
 
+    ownership = run_path(str(Path(__file__).parents[1] / "alembic/versions/01803b6b9ff1_scope_library_references.py"))
+    await db_session.run_sync(lambda session: migrate(session, ownership["downgrade"]))
     await db_session.run_sync(lambda session: migrate(session, revision.downgrade))
     envelope = '{"publication_date":"2020-01-02T03:04:05Z","file_size":42,"is_physical":true,"series_id":"descriptor","custom_metadata":{"keep":"value"}}'
 
@@ -52,6 +55,8 @@ async def test_library_revision_backfill_and_metadata(db_session, auth_user):
     ).one()
 
     assert invalid == (None, None)
+
+    await db_session.run_sync(lambda session: migrate(session, ownership["upgrade"]))
 
     differences = await db_session.run_sync(
         lambda session: compare_metadata(MigrationContext.configure(session.connection()), Base.metadata)

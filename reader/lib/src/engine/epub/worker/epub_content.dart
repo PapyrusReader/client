@@ -15,13 +15,34 @@ int? parsePageNumber(String? label) {
   return number != null && number > 0 ? number : null;
 }
 
+/// Guard both the HTML library's recursive selectors and the semantic walk.
+Document parseEpubMarkup(String html) {
+  final document = parser.parse(html);
+  const maxDepth = 128;
+
+  void checkDepth(Node node, int depth) {
+    if (depth > maxDepth) {
+      throw const FormatException('EPUB markup is nested too deeply.');
+    }
+
+    for (final child in node.nodes) {
+      if (child is Element) {
+        checkDepth(child, depth + 1);
+      }
+    }
+  }
+
+  checkDepth(document, 0);
+  return document;
+}
+
 /// Serializable semantic runs. Offsets refer to this normalized content stream,
 /// not screen pages; publisher layout and typography never enter the worker.
 Map<String, Object?> collectEpubContent(
   String html, {
   Map<int, int>? pageBreaks,
 }) {
-  final body = parser.parse(html).body;
+  final body = parseEpubMarkup(html).body;
   final blocks = <Map<String, Object?>>[];
   final anchors = <String, int>{};
   var offset = 0;
