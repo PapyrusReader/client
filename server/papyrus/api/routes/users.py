@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from papyrus.api.deps import CurrentUserId
+from papyrus.api.deps import CurrentUserId, RevocableAuthSession
 from papyrus.config import get_settings
 from papyrus.core.database import get_db
 from papyrus.core.rate_limit import get_authenticated_user_key, limiter
@@ -103,17 +103,14 @@ async def update_user_preferences(
     response_model=MessageResponse,
     summary="Change password",
 )
+@limiter.limit("5/minute")
 async def change_password(
-    user_id: CurrentUserId,
-    request: ChangePasswordRequest,
+    request: Request,
+    auth: RevocableAuthSession,
+    payload: ChangePasswordRequest,
     db: DBSession,
 ) -> MessageResponse:
-    """Change the user's password and revoke existing sessions."""
-    await user_service.change_user_password(
-        db,
-        user_id,
-        request.current_password,
-        request.new_password,
-    )
+    """Change the user's password and revoke other sessions."""
+    await user_service.change_user_password(db, auth.user_id, auth.session_id, payload)
 
     return MessageResponse(message="Password changed successfully")

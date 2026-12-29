@@ -32,6 +32,7 @@ from papyrus.services.auth._core import (
     _revoke_credentials,
     _revoke_user_sessions,
 )
+from papyrus.services.auth.account_security import invalidate_password_proofs
 from papyrus.services.auth.types import EMAIL_VERIFICATION_ACTION, PASSWORD_RESET_ACTION
 from papyrus.services.auth.verification import (
     accepts_verification,
@@ -165,5 +166,6 @@ async def reset_password(session: AsyncSession, token: str, new_password: str) -
         credential.password_changed_at = _now()
 
     await _revoke_user_sessions(session, user.user_id)
+    await invalidate_password_proofs(session, user.user_id)
     await session.commit()
     return "Password has been reset successfully"

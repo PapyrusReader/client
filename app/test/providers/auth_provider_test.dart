@@ -45,6 +45,7 @@ class FakeAuthRepository extends AuthRepository {
   @override
   Future<AuthTokens> recoverAccount(
     AccountDeletionAuthorization authorization, {
+    String? code,
     required String clientType,
     String? deviceLabel,
   }) {

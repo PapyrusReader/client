@@ -19,6 +19,7 @@ class AuthRepository {
   int _tokenGeneration = 0;
   Future<void> _credentialOperation = Future<void>.value();
   void Function(AuthApiException error)? onVerificationRequired;
+  void Function()? onSessionEnded;
 
   void cancelPendingAuthentication() {
     _tokenGeneration += 1;
@@ -127,6 +128,41 @@ class AuthRepository {
     }
   }
 
+  Future<AuthTokens> verifyLogin(String challenge, String code, String clientType, String deviceLabel) async {
+    final generation = _tokenGeneration;
+    final tokens = await apiClient.verifyLogin(challenge, code, clientType, deviceLabel);
+    await _save(tokens, generation);
+    return tokens;
+  }
+
+  Future<String?> confirmGoogleAccount() async {
+    final generation = _tokenGeneration;
+
+    final redirectUri = switch (kIsWeb) {
+      true => browserAppBaseUri().resolve('profile/account/two-factor').toString(),
+      false when _usesDesktopLoopbackOAuth => desktopOAuthRedirectUri,
+      false => nativeOAuthRedirectUri,
+    };
+
+    final response = await withFreshAccessToken(
+      (token) => apiClient.securityAction(token, '/auth/two-factor/google', {'redirect_uri': redirectUri}),
+    );
+
+    _requireGeneration(generation);
+    final startUri = Uri.parse(response['authorization_url'] as String);
+    final callback = await _openGoogle(startUri);
+    _requireGeneration(generation);
+    return callback == null ? null : _googleAuthorizationCode(callback);
+  }
+
+  String googleSecurityCode(Uri callback) {
+    if (!consumeOAuthServer('${apiClient.config.apiBaseUri}')) {
+      throw const AuthApiException(statusCode: 400, message: 'Confirm your Google account again.');
+    }
+
+    return _googleAuthorizationCode(callback);
+  }
+
   Future<AuthTokens?> signInWithGoogle({required String clientType, String? deviceLabel}) async {
     final generation = ++_tokenGeneration;
     await apiClient.ensureServerReachable();
@@ -138,8 +174,15 @@ class AuthRepository {
     };
 
     _requireGeneration(generation);
-    final startUri = apiClient.googleOAuthStartUri(redirectUri);
+    final callback = await _openGoogle(apiClient.googleOAuthStartUri(redirectUri));
+    _requireGeneration(generation);
 
+    if (callback == null) return null;
+
+    return completeGoogleSignIn(callback, clientType: clientType, deviceLabel: deviceLabel);
+  }
+
+  Future<Uri?> _openGoogle(Uri startUri) async {
     if (kIsWeb) {
       rememberOAuthServer('${apiClient.config.apiBaseUri}');
       redirectTo(startUri.toString());
@@ -152,9 +195,7 @@ class AuthRepository {
       options: const FlutterWebAuth2Options(useWebview: false),
     );
 
-    _requireGeneration(generation);
-    final callbackUri = Uri.parse(callbackUrl);
-    return completeGoogleSignIn(callbackUri, clientType: clientType, deviceLabel: deviceLabel);
+    return Uri.parse(callbackUrl);
   }
 
   Future<AuthTokens> completeGoogleSignIn(Uri callbackUri, {required String clientType, String? deviceLabel}) async {
@@ -205,6 +246,7 @@ class AuthRepository {
 
   Future<AuthTokens> recoverAccount(
     AccountDeletionAuthorization authorization, {
+    String? code,
     required String clientType,
     String? deviceLabel,
   }) async {
@@ -212,6 +254,7 @@ class AuthRepository {
 
     final tokens = await apiClient.recoverAccount(
       authorization,
+      code: code,
       clientType: clientType,
       deviceLabel: deviceLabel,
     );
@@ -303,8 +346,12 @@ class AuthRepository {
     final generation = _tokenGeneration;
     await clearing;
 
-    if (generation == _tokenGeneration && error.code == 'EMAIL_VERIFICATION_REQUIRED') {
+    if (generation != _tokenGeneration) return;
+
+    if (error.code == 'EMAIL_VERIFICATION_REQUIRED') {
       onVerificationRequired?.call(error);
+    } else {
+      onSessionEnded?.call();
     }
   }
 

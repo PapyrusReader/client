@@ -23,8 +23,10 @@ from papyrus.schemas.account_deletion import (
     AccountRecoveryRequest,
 )
 from papyrus.schemas.auth import AuthTokens
+from papyrus.schemas.common import MessageResponse
 from papyrus.services import account_deletion
 from papyrus.services.auth.google import build_google_account_authorization_url
+from papyrus.services.auth.types import SessionClient
 
 
 def no_store(response: Response) -> None:
@@ -91,7 +93,7 @@ async def exchange(
 @router.post("/schedule", response_model=AccountDeletionStatus)
 @limiter.limit(_auth_rate_limit)
 async def schedule(request: Request, payload: AccountActionRequest, db: DBSession) -> AccountDeletionStatus:
-    return await account_deletion.schedule_deletion(db, payload.authorization_token)
+    return await account_deletion.schedule_deletion(db, payload.authorization_token, payload.code)
 
 
 @router.post("/current", response_model=AccountDeletionStatus)
@@ -102,15 +104,21 @@ async def schedule_current(
     return await account_deletion.schedule_current_account(db, user_id, session_id)
 
 
+@router.post("/keep")
+@limiter.limit(_auth_rate_limit)
+async def keep(request: Request, payload: AccountActionRequest, db: DBSession) -> MessageResponse:
+    await account_deletion.keep_account(db, payload.authorization_token, payload.code)
+    return MessageResponse(message="Account kept.")
+
+
 @router.post("/cancel", response_model=AuthTokens)
 @limiter.limit(_auth_rate_limit)
 async def cancel(request: Request, payload: AccountRecoveryRequest, db: DBSession) -> AuthTokens:
     result = await account_deletion.cancel_deletion(
         db,
         payload.authorization_token,
-        client_type=payload.client_type,
-        device_label=payload.device_label,
-        user_agent=request.headers.get("user-agent"),
+        code=payload.code,
+        client=SessionClient(payload.client_type, payload.device_label, request.headers.get("user-agent")),
     )
 
     return await _auth_tokens_response(db, result)

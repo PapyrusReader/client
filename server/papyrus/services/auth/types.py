@@ -11,6 +11,15 @@ EMAIL_VERIFICATION_ACTION = "verify_email"
 PASSWORD_RESET_ACTION = "reset_password"
 
 
+@dataclass(frozen=True, slots=True)
+class SessionClient:
+    """Client information attached to a sign-in."""
+
+    client_type: str = "unknown"
+    device_label: str | None = None
+    user_agent: str | None = None
+
+
 @dataclass(slots=True)
 class AuthResult:
     """Authentication result returned by the service layer."""

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -74,6 +75,73 @@ class FakeAuthRepository extends AuthRepository {
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('a second factor is a sign-in page and Back discards the challenge', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 900);
+    addTearDown(tester.view.reset);
+    final prefs = await SharedPreferences.getInstance();
+    final repository = verification.repository((request) async {
+      if (request.url.path.endsWith('/two-factor/login')) {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['challenge'], 'challenge');
+        expect(body['code'], '123456');
+        return verification.response({
+          'error': {'code': 'VALIDATION_ERROR', 'message': 'Try a new code.'},
+        }, 400);
+      }
+      expect(request.url.path, endsWith('/auth/login'));
+      return verification.response({
+        'error': {
+          'code': 'TWO_FACTOR_REQUIRED',
+          'message': 'Enter code',
+          'details': {'challenge': 'challenge'},
+        },
+      }, 403);
+    });
+    final auth = AuthProvider(prefs, repository: repository, bootstrapOnCreate: false);
+    await auth.bootstrap();
+    final appRouter = await _buildRouter(authProvider: auth, prefs: prefs);
+
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      appRouter.router.dispose();
+      auth.dispose();
+      appRouter.preferencesProvider.dispose();
+      appRouter.syncSettingsProvider.dispose();
+      appRouter.acquisitionAvailabilityProvider.dispose();
+    });
+
+    appRouter.router.go('/login/two-factor');
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: auth,
+        child: MaterialApp.router(theme: AppTheme.dark, routerConfig: appRouter.router),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginPage), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, 'Email address'), 'reader@example.com');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Password'), 'password');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(appRouter.router.routeInformationProvider.value.uri.path, '/login/two-factor');
+    await tester.enterText(find.byType(TextField), '123456');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Try a new code.'), findsOneWidget);
+    await tester.tap(find.text('Use a recovery code'));
+    await tester.pumpAndSettle();
+    expect(find.text('Recovery code'), findsOneWidget);
+    expect(find.text('Try a new code.'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(auth.needsFactor, isFalse);
+    expect(find.text('reader@example.com'), findsOneWidget);
+    expect(find.text('password'), findsNothing);
   });
 
   for (final (entry, firstPath, next, secondPath) in [
@@ -176,12 +244,14 @@ void main() {
 
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.text('Papyrus'), findsOneWidget);
+        expect(find.bySemanticsLabel('Loading Papyrus'), findsOneWidget);
         expect(find.byType(LoginPage), findsNothing);
         expect(find.byType(WelcomePage), findsNothing);
         expect(find.byType(AdaptiveAppShell), findsNothing);
         repository.bootstrapGate!.complete();
         await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel('Loading Papyrus'), findsNothing);
 
         if (signedIn) {
           expect(find.byType(AdaptiveAppShell), findsOneWidget);

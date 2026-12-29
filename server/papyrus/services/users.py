@@ -8,12 +8,16 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from papyrus.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError, ValidationError
+from papyrus.core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from papyrus.core.security import hash_password, verify_password
-from papyrus.models import AuthSession, PasswordCredential, User, UserIdentity
+from papyrus.models import PasswordCredential, User, UserIdentity
+from papyrus.schemas.auth import ChangePasswordRequest
 from papyrus.schemas.user import UpdateUserRequest
 from papyrus.schemas.user import User as UserResponse
 from papyrus.services import avatars
+from papyrus.services.auth._core import grant_authenticator_replacement
+from papyrus.services.auth.account_security import invalidate_password_proofs, lock_session, revoke_others
+from papyrus.services.auth.two_factor import require_factor
 
 
 def _now() -> datetime:
@@ -30,15 +34,6 @@ async def _get_active_user(session: AsyncSession, user_id: UUID) -> User:
         raise ForbiddenError("User account is disabled")
 
     return user
-
-
-async def _revoke_user_sessions(session: AsyncSession, user_id: UUID) -> None:
-    result = await session.execute(
-        select(AuthSession).where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
-    )
-
-    for auth_session in result.scalars():
-        auth_session.revoked_at = _now()
 
 
 async def get_user_profile(session: AsyncSession, user_id: UUID) -> User:
@@ -69,19 +64,30 @@ async def update_user_profile(session: AsyncSession, user_id: UUID, request: Upd
     return user
 
 
-async def change_user_password(session: AsyncSession, user_id: UUID, current_password: str, new_password: str) -> None:
+async def change_user_password(
+    session: AsyncSession,
+    user_id: UUID,
+    session_id: UUID,
+    request: ChangePasswordRequest,
+) -> None:
+    await lock_session(session, user_id, session_id)
     user = await _get_active_user(session, user_id)
     credential = await session.get(PasswordCredential, user.user_id)
 
     if credential is None:
         raise ValidationError("Password authentication is not enabled for this user")
 
-    if not verify_password(current_password, credential.password_hash):
-        raise UnauthorizedError("Current password is incorrect")
+    if not verify_password(request.current_password, credential.password_hash):
+        raise ValidationError("Incorrect password. Try again.")
 
-    credential.password_hash = hash_password(new_password)
+    recovered = await require_factor(session, user_id, request.code)
+    credential.password_hash = hash_password(request.new_password)
     credential.password_changed_at = _now()
-    await _revoke_user_sessions(session, user_id)
+    await revoke_others(session, user_id, session_id)
+    await invalidate_password_proofs(session, user_id)
+    if recovered:
+        await grant_authenticator_replacement(session, user_id, session_id)
+
     await session.commit()
 
 
