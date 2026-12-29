@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:archive/archive.dart' show getCrc32;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:papyrus/media/book_file_hash.dart';
 import 'package:papyrus/media/cover_storage_bucket.dart';
 import 'package:papyrus/media/local_cover_image_provider.dart';
 import 'package:papyrus/media/media_storage_scope.dart';
@@ -89,10 +91,8 @@ class BookImportService {
 
       try {
         await file.delete();
-      } on FileSystemException {
-        if (bookIds.length == 1) {
-          rethrow;
-        }
+      } on PathNotFoundException {
+        // An interrupted cleanup can resume after some files were already removed.
       }
     }
   }
@@ -174,6 +174,21 @@ class BookImportService {
       }
     }
   }
+
+  Future<int> backupCrc32(Uint8List bytes, int previous) async {
+    if (bytes.length <= 32 * 1024) {
+      return getCrc32(bytes, previous);
+    }
+
+    // Sending a view to an isolate can copy the entire ZIP backing the view.
+    final chunk = bytes.length == bytes.buffer.lengthInBytes ? bytes : Uint8List.fromList(bytes);
+    return compute(_checksum, (chunk, previous), debugLabel: 'backup-crc32');
+  }
+
+  static int _checksum((Uint8List, int) chunk) => getCrc32(chunk.$1, chunk.$2);
+
+  Future<String> backupHash(Uint8List bytes) =>
+      hashBookFile(bytes.length == bytes.buffer.lengthInBytes ? bytes : Uint8List.fromList(bytes));
 
   /// Stores raw book bytes under the app-local book cache for [bookId].
   ///

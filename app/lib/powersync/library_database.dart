@@ -52,6 +52,15 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     }
   }
 
+  static Future<void> clearLocalData(SqliteWriteContext tx) async {
+    await tx.execute('DELETE FROM reading_timer');
+    await tx.execute('DELETE FROM reading_timers');
+
+    for (final table in libraryTableNames.reversed) {
+      await tx.execute('DELETE FROM $table');
+    }
+  }
+
   Future<void> write(Future<void> Function(SqliteWriteContext) action) async {
     checkActive();
 
@@ -238,7 +247,10 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
   // server corrections can reuse an ID with a different payload.
   Map<String, (String, ReadingActivity)> _activityCache = {};
 
-  Future<LibrarySnapshot> snapshot({bool indexed = false}) => database.readTransaction((tx) async {
+  Future<LibrarySnapshot> snapshot({bool indexed = false}) =>
+      database.readTransaction((tx) => readSnapshot(tx, indexed: indexed));
+
+  Future<LibrarySnapshot> readSnapshot(SqliteReadContext tx, {bool indexed = false}) async {
     Future<List<T>> rows<T>(LibraryRowMapper<T> mapper) async => (await tx.getAll(
       'SELECT * FROM ${mapper.table}',
     )).map((row) => mapper.fromRow(Map<String, dynamic>.from(row))).toList();
@@ -314,7 +326,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
       bookShelves: await rows(bookShelfRowMapper),
       bookTags: await rows(bookTagRowMapper),
     );
-  });
+  }
 
   Future<DateTime?> _statisticsResetAt(SqliteReadContext tx) async {
     final rows = await tx.getAll(

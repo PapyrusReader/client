@@ -55,6 +55,7 @@ class SyncStateRevisionCoordinator {
 
 class PapyrusPowerSyncService implements BookRepository, LibraryRepository, TrackingRepositoryOwner, IndexedLibrary {
   final PowerSyncConnectorFactory connectorFactory;
+  final Future<void> Function(LibraryDatabase)? recoverLocalFiles;
   final LibraryDatabasePathResolver? pathResolver;
   final bool connectAuthenticated;
   final Future<TrackingCapability> Function()? trackingCapability;
@@ -162,6 +163,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
   PapyrusPowerSyncService({
     required this.connectorFactory,
     this.pathResolver,
+    this.recoverLocalFiles,
     this.connectAuthenticated = true,
     this.trackingCapability,
     this.deleteCachedCover,
@@ -217,25 +219,29 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     await database.connect(connector: connectorFactory());
   }
 
-  /// Retains book records until their files are removed so failures can be retried.
-  Future<void> clearGuestLibrary({required Future<void> Function(List<Book>) deleteFiles}) {
+  /// Serialize backup, restore and clear with profile changes and recovery.
+  Future<T> withLocalLibrary<T>(Future<T> Function(LibraryDatabase) action) {
+    final library = _library;
+
     return _runModeOperation(() async {
-      if (_mode != LibraryDatabaseMode.guest) {
-        throw StateError('Only the active guest library can be deleted.');
+      if (library == null || _mode != LibraryDatabaseMode.guest) {
+        throw StateError('The local library is no longer active.');
       }
 
-      final database = _requireDatabase();
-      final snapshot = await _activeLibrary.snapshot(indexed: true);
+      library.checkActive();
+      await recoverLocalFiles?.call(library);
+      return action(library);
+    });
+  }
+
+  /// Retains book records until their files are removed so failures can be retried.
+  Future<void> clearGuestLibrary({required Future<void> Function(List<Book>) deleteFiles}) {
+    return withLocalLibrary((library) async {
+      final database = library.database;
+      final snapshot = await library.snapshot(indexed: true);
       await deleteFiles(snapshot.books);
 
-      await database.writeTransaction((tx) async {
-        await tx.execute('DELETE FROM reading_timer');
-        await tx.execute('DELETE FROM reading_timers');
-
-        for (final table in libraryTableNames.reversed) {
-          await tx.execute('DELETE FROM $table');
-        }
-      });
+      await database.writeTransaction(LibraryDatabase.clearLocalData);
 
       _databaseSnapshot = const LibrarySnapshot();
       _publishLibrarySnapshot(_databaseSnapshot!, database);
@@ -347,10 +353,10 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     });
   }
 
-  Future<void> _runModeOperation(Future<void> Function() action) {
+  Future<T> _runModeOperation<T>(Future<T> Function() action) {
     final operation = _modeOperation.then((_) => action());
     // Report failure to the original caller while allowing queued account changes to proceed.
-    _modeOperation = operation.catchError((Object _) {});
+    _modeOperation = operation.then<void>((_) {}, onError: (Object _) {});
     return operation;
   }
 
@@ -373,8 +379,19 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     );
 
     await database.initialize();
+    final library = LibraryDatabase(database, _refreshPendingWrites, profileId: authenticatedUserId);
+
+    if (mode == LibraryDatabaseMode.guest) {
+      try {
+        await recoverLocalFiles?.call(library);
+      } catch (_) {
+        await database.close();
+        rethrow;
+      }
+    }
+
     _database = database;
-    _library = LibraryDatabase(database, _refreshPendingWrites, profileId: authenticatedUserId);
+    _library = library;
     _library!.supportsStatisticsReset = mode == LibraryDatabaseMode.guest;
     _library!.supportsArchivedGoalDeletion = mode == LibraryDatabaseMode.guest;
     _library!.trackingSupported = mode == LibraryDatabaseMode.guest;

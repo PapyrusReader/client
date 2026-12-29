@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:papyrus/widgets/settings/settings_row.dart';
 import 'package:papyrus/themes/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/acquisition/acquisition_models.dart';
@@ -285,19 +287,19 @@ void main() {
     );
 
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Clear local library'));
+    await tester.tap(find.text('Clear local data'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Clear library'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Clear'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Could not clear local library'), findsOneWidget);
+    expect(find.textContaining('Could not clear local data'), findsOneWidget);
     expect(service.guestBooks.single.id, 'guest-book');
     expect(service.clearGuestLibraryCalls, 0);
     expect(folders.suspended, isFalse);
     expect(folders.clearCalls, 0);
     files.failDeletion = false;
-    await tester.tap(find.text('Clear local library'));
+    await tester.tap(find.text('Clear local data'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Clear library'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Clear'));
     await tester.pumpAndSettle();
     expect(files.deletedBooks, ['guest-book']);
     expect(files.clearedScopes, [MediaStorageScope.localGuest]);
@@ -373,11 +375,12 @@ void main() {
 
     await tester.pumpWidget(await buildPage(authProvider: auth, powerSyncService: service, dataStore: store));
     await tester.pumpAndSettle();
-    expect(find.text('Stored only on this device'), findsOneWidget);
-    expect(find.text('2 books'), findsOneWidget);
+    expect(find.text('File storage'), findsOneWidget);
+    expect(find.text('Device usage unavailable'), findsOneWidget);
     expect(find.byTooltip('Sync now'), findsNothing);
-    expect(find.text('Backups unavailable'), findsOneWidget);
-    expect(find.text('Clear local library'), findsOneWidget);
+    expect(find.text('Export backup'), findsOneWidget);
+    expect(find.text('Restore backup'), findsOneWidget);
+    expect(find.text('Clear local data'), findsOneWidget);
     expect(find.textContaining('Nothing is sent to Papyrus servers'), findsNothing);
     expect(find.text('Guest local'), findsNothing);
     expect(find.text('papyrus-guest.db'), findsNothing);
@@ -420,8 +423,12 @@ void main() {
     expect(find.text('Active server'), findsOneWidget);
     expect(find.text('Official server'), findsOneWidget);
     expect(find.text('Last sync'), findsOneWidget);
-    expect(find.text(lastSync.toLocal().toString()), findsOneWidget);
+    expect(find.text(DateFormat.yMMMd().add_jms().format(lastSync.toLocal())), findsOneWidget);
     expect(find.text('File storage'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Active server')).dy,
+      greaterThan(tester.getBottomLeft(find.byType(FileStorageUsage)).dy),
+    );
     expect(find.text('Acquisition'), findsNothing);
     expect(find.text('Enable acquisition'), findsNothing);
     expect(find.text('Manage integrations'), findsNothing);
@@ -449,11 +456,12 @@ void main() {
 
     await tester.pumpAndSettle();
     expect(find.text('Library storage'), findsOneWidget);
-    expect(find.text('Stored only on this device'), findsOneWidget);
-    expect(find.text('1 book · 12 MB of book files'), findsOneWidget);
+    expect(find.text('File storage'), findsOneWidget);
+    expect(find.text('12 MB on this device'), findsOneWidget);
     expect(find.textContaining('Nothing is sent to Papyrus servers'), findsNothing);
-    expect(find.text('Backups unavailable'), findsOneWidget);
-    expect(find.text('Clear local library'), findsOneWidget);
+    expect(find.text('Export backup'), findsOneWidget);
+    expect(find.text('Restore backup'), findsOneWidget);
+    expect(find.text('Clear local data'), findsOneWidget);
     expect(find.text('Guest local'), findsNothing);
     expect(find.text('papyrus-guest.db'), findsNothing);
     expect(find.text('Metadata sync off'), findsNothing);
@@ -509,7 +517,7 @@ void main() {
     expect(find.text('Calculating local usage…'), findsOneWidget);
     expect(find.text('350 MB used, 674 MB available of 1 GB'), findsOneWidget);
     expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, 350 / 1024);
-    expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Reconnect')).onPressed, isNotNull);
+    expect(tester.widget<SettingsRow>(find.widgetWithText(SettingsRow, 'Reconnect')).enabled, isTrue);
     expect(files.measurements, 1);
     gate.complete();
     await tester.pumpAndSettle();
@@ -517,33 +525,35 @@ void main() {
     expect(find.text('Data sync'), findsOneWidget);
     expect(find.text('Official server'), findsWidgets);
     expect(find.text('Last sync'), findsOneWidget);
-    final timestamp = find.text(service.currentSyncState.lastSyncedAt!.toLocal().toString());
-    expect(tester.getTopLeft(timestamp).dx, tester.getTopLeft(find.text('Official server')).dx);
-    expect(tester.getTopLeft(find.text('File storage')).dx, tester.getTopLeft(find.text('Last sync')).dx);
-    expect(tester.getTopLeft(find.text('34% used')).dx, tester.getTopLeft(timestamp).dx);
-    final centers = [
-      'Active server',
-      'Status',
-      'Last sync',
-      'File storage',
-    ].map((label) => tester.getCenter(find.text(label)).dy).toList();
-    expect(centers[1] - centers[0], tester.getSize(find.byTooltip('Sync now')).height);
-    expect(centers[3] - centers[2], centers[2] - centers[1]);
+    final timestamp = DateFormat.yMMMd().add_jms().format(service.currentSyncState.lastSyncedAt!.toLocal());
+
+    for (final (label, value) in [
+      ('Status', 'Connected'),
+      ('Last sync', timestamp),
+      ('File storage', '34% used'),
+      ('Active server', 'Official server'),
+    ]) {
+      final title = tester.getRect(find.text(label));
+      final detail = tester.getRect(find.text(value));
+      expect(detail.left, title.left);
+      expect(detail.top, greaterThanOrEqualTo(title.bottom));
+      final row = find.widgetWithText(SettingsRow, label);
+      final arrow = find.descendant(of: row, matching: find.byIcon(Icons.chevron_right));
+      expect(arrow, label == 'Active server' ? findsOneWidget : findsNothing);
+    }
+
     expect(find.text('350 MB used, 674 MB available of 1 GB'), findsOneWidget);
     expect(find.text('100 MB on this device'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Active server')).dy,
+      greaterThan(tester.getBottomLeft(find.byType(FileStorageUsage)).dy),
+    );
     final local = find.descendant(of: find.byType(FileStorageUsage), matching: find.byType(FractionallySizedBox));
     expect(tester.widget<FractionallySizedBox>(local).widthFactor, 100 / 1024);
     expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, 350 / 1024);
-    final reconnectButton = find.widgetWithText(OutlinedButton, 'Reconnect');
-    final manageButton = find.widgetWithText(OutlinedButton, 'Manage servers');
-    expect(
-      tester.getSize(reconnectButton).width,
-      lessThan(tester.getSize(find.byKey(const Key('profile-data-sync-card'))).width / 2),
-    );
-    expect(tester.getTopLeft(reconnectButton).dy, tester.getTopLeft(manageButton).dy);
-    expect(find.text('Connected'), findsWidgets);
+    expect(find.widgetWithText(SettingsDestructiveAction, 'Clear local data'), findsOneWidget);
     expect(find.text('Reconnect'), findsOneWidget);
-    expect(find.text('Manage servers'), findsOneWidget);
+    expect(find.text('Manage servers'), findsNothing);
     expect(find.byKey(const Key('profile-data-sync-card')), findsOneWidget);
     expect(find.byKey(const Key('profile-acquisition-card')), findsNothing);
     expect(find.text('Acquisition'), findsNothing);
@@ -576,7 +586,7 @@ void main() {
     expect(files.measurements, 2);
   });
 
-  testWidgets('manage servers lists official and custom servers for switching', (tester) async {
+  testWidgets('Active server lists saved servers and opens the custom server form', (tester) async {
     final prefs = await SharedPreferences.getInstance();
 
     final syncSettings = SyncSettingsProvider(
@@ -622,15 +632,18 @@ void main() {
     expect(service.clearAuthenticatedCacheCalls, 0);
     syncSettings.selectServer(SyncSettingsProvider.officialServerId);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Manage servers'));
+    await tester.tap(find.text('Active server'));
     await tester.pumpAndSettle();
     expect(find.text('Sync servers'), findsOneWidget);
     expect(find.text('Official server'), findsWidgets);
     expect(find.text('reader.example'), findsOneWidget);
-    expect(find.text('Add custom server'), findsOneWidget);
+    await tester.tap(find.text('Add custom server'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AlertDialog, 'Add custom server'), findsOneWidget);
+    expect(find.text('Server URL'), findsOneWidget);
   });
 
-  testWidgets('manage servers blocks the sidebar outside the settings navigator', (tester) async {
+  testWidgets('the server picker blocks the sidebar outside the settings navigator', (tester) async {
     const size = Size(1440, 900);
     await tester.binding.setSurfaceSize(size);
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -668,7 +681,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(InkWell, 'Storage'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Manage servers'));
+    await tester.tap(find.text('Active server'));
     await tester.pumpAndSettle();
     final barrier = find.byType(ModalBarrier).last;
     expect(tester.getRect(barrier), Offset.zero & size);
@@ -676,12 +689,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(sidebarActivations, 0);
     expect(find.text('Sync servers'), findsNothing);
-    await tester.tap(find.text('Manage servers'));
+    await tester.tap(find.text('Active server'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Official server'));
     await tester.pumpAndSettle();
     expect(find.text('Sync servers'), findsNothing);
-    expect(find.text('Manage servers'), findsOneWidget);
+    expect(find.text('Active server'), findsOneWidget);
   });
 
   testWidgets('storage sync UI shows pending writes and sync errors', (tester) async {
@@ -706,10 +719,17 @@ void main() {
 
     final request = Completer<void>();
     service.reconnectRequest = request;
+    final reconnect = find.widgetWithText(SettingsRow, 'Reconnect');
+    final arrow = find.descendant(of: reconnect, matching: find.byIcon(Icons.chevron_right));
+    final arrowPosition = tester.getRect(arrow);
     await tester.tap(find.byTooltip('Sync now'));
     await tester.pump();
     expect(find.byTooltip('Sync in progress'), findsOneWidget);
-    expect(tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Reconnect')).onPressed, isNull);
+    expect(find.text('Reconnecting…'), findsOneWidget);
+    expect(tester.getRect(arrow), arrowPosition);
+    expect(tester.widget<Opacity>(find.descendant(of: reconnect, matching: find.byType(Opacity)).first).opacity, 1);
+    await tester.tap(reconnect);
+    await tester.pump();
     expect(service.reconnectCalls, 1);
     request.completeError(StateError('Server unavailable'));
     await tester.pumpAndSettle();

@@ -84,9 +84,26 @@ Books need to be available locally to read without a network connection.
 Synchronization and online catalogs require connectivity. Full-library content
 search is a product requirement and is not currently an available feature.
 
-Local storage is not a substitute for an independent backup. Before uninstalling
-the app or clearing browser storage, preserve any local-only files and data you
-need to retain.
+Back up and restore your library
+--------------------------------
+
+If you chose **Continue offline**, open **Settings > Storage** and select
+**Export backup**. Finish any running reading timer first. Save the ZIP file
+somewhere safe outside Papyrus before clearing browser data or uninstalling
+the app. Anyone with the file can read its contents.
+
+The backup includes book files, local covers, book details, shelves, tags,
+notes, annotations, bookmarks, reading positions, goals and reading history.
+Device settings, folder connections and account credentials stay on the device.
+Export again after making changes you want to keep.
+
+Restoring replaces all books and reading data in your local library, including
+changes made since the backup. Export your current library first if you want
+to keep a copy.
+
+On a new device, choose **Continue offline**. Open **Settings > Storage >
+Restore backup** and select the ZIP file. Papyrus checks the backup before
+asking you to confirm. Check the book count and choose **Restore**.
 
 Account deletion and recovery
 -----------------------------

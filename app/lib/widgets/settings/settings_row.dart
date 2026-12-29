@@ -53,6 +53,9 @@ class SettingsRow extends StatelessWidget {
   /// Whether to show the trailing chevron.
   final bool showChevron;
   final bool enabled;
+
+  /// Keep the row visually stable when a background operation briefly disables it.
+  final bool dimWhenDisabled;
   final EdgeInsetsGeometry padding;
 
   /// Creates a settings row widget.
@@ -66,6 +69,7 @@ class SettingsRow extends StatelessWidget {
     this.onTap,
     this.showChevron = true,
     this.enabled = true,
+    this.dimWhenDisabled = true,
     this.padding = const EdgeInsets.all(Spacing.sm),
   });
 
@@ -79,7 +83,7 @@ class SettingsRow extends StatelessWidget {
     return Semantics(
       enabled: enabled,
       child: Opacity(
-        opacity: enabled ? 1 : 0.38,
+        opacity: enabled || !dimWhenDisabled ? 1 : 0.38,
         child: Material(
           color: Colors.transparent,
           child: InkWell(
@@ -126,6 +130,40 @@ class SettingsRow extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// A full-width action separated from the settings it affects.
+class SettingsDestructiveAction extends StatelessWidget {
+  const SettingsDestructiveAction({super.key, this.icon, required this.label, required this.onTap});
+
+  final IconData? icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Column(
+      children: [
+        const Divider(height: Spacing.lg),
+        Material(
+          type: MaterialType.transparency,
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: Spacing.sm),
+            minLeadingWidth: IconSizes.listItem,
+            minTileHeight: TouchTargets.mobileRecommended,
+            leading: icon == null ? null : Icon(icon),
+            iconColor: colors.error,
+            textColor: colors.error,
+            title: Text(label),
+            enabled: onTap != null,
+            onTap: onTap,
+          ),
+        ),
+      ],
     );
   }
 }

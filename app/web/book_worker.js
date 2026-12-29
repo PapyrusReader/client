@@ -15,6 +15,8 @@
 // ---------------------------------------------------------------------------
 
 const handlers = new Map([
+  ['backupCrc32', handleBackupCrc32],
+  ['backupHash', handleBackupHash],
   ['unpackDictionary', msg => unpackDictionary(msg.fileData)],
   ['process', handleProcess],
   ['delete', handleDelete],
@@ -30,6 +32,29 @@ const handlers = new Map([
   ['clearCovers', handleClearCovers],
   ['clearCachedCovers', handleClearCovers],
 ]);
+
+// Standard ZIP CRC-32. Each request carries its own running checksum so
+// concurrent archives can share this worker without sharing state.
+const crcTable = Uint32Array.from({length: 256}, (_, value) => {
+  for (let bit = 0; bit < 8; bit++) {
+    value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0);
+  }
+  return value;
+});
+
+function handleBackupCrc32({requestId, fileData, crc}) {
+  const bytes = new Uint8Array(fileData);
+  let value = ~crc;
+  for (let i = 0; i < bytes.length; i++) {
+    value = crcTable[(value ^ bytes[i]) & 255] ^ (value >>> 8);
+  }
+  postMessage({type: 'success', action: 'backupCrc32', requestId, crc: ~value >>> 0});
+}
+
+async function handleBackupHash({requestId, fileData}) {
+  const fileHash = bufferToHex(await crypto.subtle.digest('SHA-256', fileData));
+  postMessage({type: 'success', action: 'backupHash', requestId, fileHash});
+}
 
 self.onmessage = async ({ data: msg }) => {
   try {
@@ -513,7 +538,8 @@ function resolvePath(base, relative) {
 // OPFS helpers
 // ---------------------------------------------------------------------------
 
-const KNOWN_EXTENSIONS = ['epub', 'pdf', 'mobi', 'azw3', 'txt', 'cbr', 'cbz'];
+// Storage also holds native imports with an AZW alias or no recorded format.
+const KNOWN_EXTENSIONS = ['epub', 'pdf', 'mobi', 'azw3', 'txt', 'cbr', 'cbz', 'azw', 'bin'];
 
 function matchesBookFile(name, bookIds) {
   const dot = name.lastIndexOf('.');
@@ -576,74 +602,49 @@ async function opfsWrite(bookId, format, uint8Array) {
   await writable.close();
 }
 
-/**
- * Reads a file from OPFS for the given bookId.
- * Tries all known extensions and returns the first match, or null if not found.
- */
-async function opfsRead(bookId) {
+async function existingBooksDirectory() {
   const root = await navigator.storage.getDirectory();
-  let booksDir;
   try {
-    booksDir = await root.getDirectoryHandle('books', { create: false });
-  } catch (_) {
-    return null;
+    return await root.getDirectoryHandle('books', {create: false});
+  } catch (error) {
+    if (isNotFoundError(error)) return null;
+    throw error;
   }
+}
 
+// A read failure must never authorize overwriting an existing file.
+async function findBookFile(bookId) {
+  const directory = await existingBooksDirectory();
+  if (!directory) return null;
   for (const ext of KNOWN_EXTENSIONS) {
     try {
-      const fileHandle = await booksDir.getFileHandle(`${bookId}.${ext}`, { create: false });
-      const file = await fileHandle.getFile();
-      const buffer = await file.arrayBuffer();
-      return new Uint8Array(buffer);
-    } catch (_) {
-      // Not found with this extension — try next
+      return await directory.getFileHandle(`${bookId}.${ext}`, {create: false});
+    } catch (error) {
+      if (!isNotFoundError(error)) throw error;
     }
   }
-
   return null;
 }
 
-/**
- * Checks for a book in OPFS without reading the file into memory.
- */
-async function opfsExists(bookId) {
-  const root = await navigator.storage.getDirectory();
-  let booksDir;
-  try {
-    booksDir = await root.getDirectoryHandle('books', { create: false });
-  } catch (_) {
-    return false;
-  }
-
-  for (const ext of KNOWN_EXTENSIONS) {
-    try {
-      await booksDir.getFileHandle(`${bookId}.${ext}`, { create: false });
-      return true;
-    } catch (_) {
-      // Not found with this extension — try next
-    }
-  }
-  return false;
+async function opfsRead(bookId) {
+  const handle = await findBookFile(bookId);
+  if (!handle) return null;
+  const file = await handle.getFile();
+  return new Uint8Array(await file.arrayBuffer());
 }
 
-/**
- * Deletes a file from OPFS for the given bookId.
- * Tries all known extensions silently.
- */
-async function opfsDelete(bookId) {
-  const root = await navigator.storage.getDirectory();
-  let booksDir;
-  try {
-    booksDir = await root.getDirectoryHandle('books', { create: false });
-  } catch (_) {
-    return;
-  }
+async function opfsExists(bookId) {
+  return (await findBookFile(bookId)) !== null;
+}
 
+async function opfsDelete(bookId) {
+  const directory = await existingBooksDirectory();
+  if (!directory) return;
   for (const ext of KNOWN_EXTENSIONS) {
     try {
-      await booksDir.removeEntry(`${bookId}.${ext}`);
-    } catch (_) {
-      // File not found with this extension — continue
+      await directory.removeEntry(`${bookId}.${ext}`);
+    } catch (error) {
+      if (!isNotFoundError(error)) throw error;
     }
   }
 }
