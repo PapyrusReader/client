@@ -1,3 +1,4 @@
+import 'package:intl/intl.dart';
 import 'package:papyrus/powersync/powersync_service.dart';
 import 'package:papyrus/powersync/sync_state.dart';
 import 'package:papyrus/providers/auth_provider.dart';
@@ -85,6 +86,13 @@ class StorageSyncController {
     return syncSettings.fileStorageLabel(usedBytes: fileStorageUsedBytes);
   }
 
+  String get fileStorageUsageLabel => switch (fileStorageFraction) {
+    null => 'Quota unavailable',
+    > 0 && < 0.01 => '<1% used',
+    > 0.99 && < 1 => '>99% used',
+    final fraction => '${(fraction * 100).round()}% used',
+  };
+
   double? get fileStorageFraction => _storageFraction();
 
   /// Local copies overlap server storage. Pending uploads must not extend the quota fill.
@@ -131,7 +139,10 @@ class StorageSyncController {
     return 'Offline';
   }
 
-  String get lastSyncLabel => syncState.lastSyncedAt?.toLocal().toString() ?? 'No completed sync yet';
+  String get lastSyncLabel {
+    final lastSync = syncState.lastSyncedAt;
+    return lastSync == null ? 'No completed sync yet' : DateFormat.yMMMd().add_jms().format(lastSync.toLocal());
+  }
 
   String? get syncNotice {
     final error = syncState.uploadError ?? syncState.downloadError;

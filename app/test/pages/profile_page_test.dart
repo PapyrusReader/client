@@ -252,7 +252,7 @@ void main() {
       await expectLater(original.status(), throwsStateError);
     });
 
-    testWidgets('sessions distinguish nearby sign-ins and align logout actions', (tester) async {
+    testWidgets('sessions distinguish nearby sign-ins and place bulk logout below the list', (tester) async {
       final security = authProvider.security;
       final status = await security.status();
       final sessions = [
@@ -299,9 +299,14 @@ void main() {
         expect(tester.getTopLeft(find.text(label).first).dx, left);
       }
       expect(tester.getTopLeft(find.textContaining('Signed in').first).dx, left);
-      final right = tester.getTopRight(find.text('Log out all other sessions')).dx;
-      expect(tester.getTopRight(find.text('Log out').first).dx, right);
-      expect(find.byType(Divider), findsOneWidget);
+      final logout = find.widgetWithText(ListTile, 'Log out all other sessions');
+      expect(find.descendant(of: logout, matching: find.byIcon(Icons.logout)), findsOneWidget);
+      expect(tester.getSize(logout).width, tester.getSize(find.byType(ActiveSessions)).width);
+      expect(tester.getTopLeft(logout).dy, greaterThan(tester.getBottomLeft(find.text('Log out').last).dy));
+      expect(tester.getBottomLeft(find.byType(Divider)).dy, tester.getTopLeft(logout).dy);
+      await tester.tap(logout);
+      await tester.pumpAndSettle();
+      expect(find.text('Log out all other sessions?'), findsOneWidget);
     });
 
     testWidgets('remote logout refreshes Account when returning from the session list', (tester) async {
@@ -365,7 +370,7 @@ void main() {
         ('Account', 'Change password'),
         ('Appearance', 'Theme'),
         ('Library', 'Search source'),
-        ('Storage', 'Clear local library'),
+        ('Storage', 'Clear local data'),
         ('Accessibility', 'Reduce animations'),
         ('About', 'Version'),
       ]) {
@@ -637,7 +642,7 @@ void main() {
       // Navigate to Storage
       await tester.tap(find.widgetWithText(InkWell, 'Storage'));
       await tester.pumpAndSettle();
-      expect(find.text('Library storage'), findsOneWidget);
+      expect(find.text('File storage'), findsOneWidget);
 
       // Navigate to Accessibility
       await tester.tap(find.widgetWithText(InkWell, 'Accessibility'));

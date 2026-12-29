@@ -48,8 +48,11 @@ async def validate_tracking_mutation(
     session: AsyncSession,
     target: MutationTarget,
     values: dict[str, Any],
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     parsed = parse_tracking_entry(target, values)
+
+    if isinstance(parsed, Activity) and await _is_stale_correction(session, target.user_id, parsed):
+        return None
 
     if isinstance(parsed, StatisticsReset):
         if not advances_reset(parsed, target.row):
@@ -150,6 +153,13 @@ async def validate_goal(
             await check_reference(session, user_id, "books", book_id)
     elif goal.scope_id is not None:
         await check_reference(session, user_id, "shelves", goal.scope_id)
+
+
+async def _is_stale_correction(session: AsyncSession, user_id: UUID, activity: Activity) -> bool:
+    # A restore can retire the original while another client is offline.
+    if activity.correction_of is None:
+        return False
+    return await tombstoned(session, user_id, "reading_activities", activity.correction_of)
 
 
 async def validate_activity(session: AsyncSession, user_id: UUID, activity: Activity) -> None:

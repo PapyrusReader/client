@@ -4,6 +4,24 @@ const {resolve} = require('node:path');
 const {test} = require('node:test');
 const vm = require('node:vm');
 
+test('backup worker continues the ZIP checksum across transferred chunks', async () => {
+  const responses = [];
+  const worker = vm.createContext({self: {}, postMessage: reply => responses.push(reply)});
+  vm.runInContext(readFileSync(resolve(__dirname, '../../web/book_worker.js'), 'utf8'), worker);
+
+  async function checksum(requestId, text, crc = 0) {
+    const fileData = new TextEncoder().encode(text).buffer;
+    await worker.self.onmessage({data: {type: 'backupCrc32', requestId, fileData, crc}});
+    const reply = responses.pop();
+    assert.equal(reply.requestId, requestId);
+    return reply.crc;
+  }
+
+  const first = await checksum(1, '1234');
+  assert.equal(await checksum(2, ''), 0);
+  assert.equal(await checksum(3, '56789', first), 0xcbf43926);
+});
+
 function directory() {
   const entries = new Map();
   const missing = () => Object.assign(new Error('missing'), {name: 'NotFoundError'});
@@ -36,6 +54,33 @@ function directory() {
     },
   };
 }
+
+test('book storage distinguishes missing files from failures and reads restored fallback formats', async () => {
+  const root = directory();
+  const worker = vm.createContext({self: {}, navigator: {storage: {getDirectory: async () => root}}});
+  vm.runInContext(readFileSync(resolve(__dirname, '../../web/book_worker.js'), 'utf8'), worker);
+  assert.equal(await worker.opfsRead('missing'), null);
+  assert.equal(await worker.opfsExists('missing'), false);
+
+  for (const format of ['bin', 'azw']) {
+    await worker.opfsWrite('restored', format, new Uint8Array([5, 6]));
+    assert.equal(await worker.opfsExists('restored'), true);
+    assert.deepEqual([...await worker.opfsRead('restored')], [5, 6]);
+    await worker.opfsDelete('restored');
+    assert.equal(await worker.opfsExists('restored'), false);
+  }
+
+  const books = await root.getDirectoryHandle('books', {create: false});
+  const fail = async () => { throw new Error('storage unavailable'); };
+  books.getFileHandle = async () => ({getFile: async () => ({arrayBuffer: fail})});
+  await assert.rejects(worker.opfsRead('existing'), /storage unavailable/);
+  books.getFileHandle = fail;
+  books.removeEntry = fail;
+  await assert.rejects(worker.opfsExists('existing'), /storage unavailable/);
+  await assert.rejects(worker.opfsDelete('existing'), /storage unavailable/);
+  root.getDirectoryHandle = fail;
+  await assert.rejects(worker.opfsRead('existing'), /storage unavailable/);
+});
 
 test('cover worker dispatches scoped storage, promotion, deletion and rejects unsafe buckets', async () => {
   const root = directory();

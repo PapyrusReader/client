@@ -11,10 +11,9 @@ import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 import 'package:provider/provider.dart';
 
 class FileStorageUsage extends StatefulWidget {
-  const FileStorageUsage({super.key, required this.controller, required this.isDesktop});
+  const FileStorageUsage({super.key, required this.controller});
 
   final StorageSyncController controller;
-  final bool isDesktop;
 
   @override
   State<FileStorageUsage> createState() => _FileStorageUsageState();
@@ -76,14 +75,10 @@ class _FileStorageUsageState extends State<FileStorageUsage> {
         };
 
         return Padding(
-          padding: EdgeInsets.fromLTRB(Spacing.sm, widget.isDesktop ? Spacing.xs : Spacing.sm, Spacing.sm, Spacing.sm),
+          padding: const EdgeInsets.fromLTRB(Spacing.sm, 0, Spacing.sm, Spacing.sm),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (!widget.isDesktop) ...[
-                Text('File storage', style: theme.textTheme.bodyLarge),
-                const SizedBox(height: Spacing.sm),
-              ],
               if (fraction != null) ...[
                 Stack(
                   children: [

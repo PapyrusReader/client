@@ -27,6 +27,7 @@ void main() {
       globalThis.coverMessages = [];
       globalThis.failCoverRequest = false;
       globalThis.Worker = class extends EventTarget {
+        constructor() { super(); globalThis.bookWorker = this; }
         postMessage(message, transfer = []) {
           const copied = structuredClone(message, {transfer});
           coverMessages.push(copied);
@@ -55,8 +56,21 @@ void main() {
     service.dispose();
     PaintingBinding.instance.imageCache.clear();
     _evaluate(
-      'globalThis.Worker = originalWorker; delete globalThis.originalWorker; delete globalThis.sendReply;'.toJS,
+      'globalThis.Worker = originalWorker; delete globalThis.originalWorker; delete globalThis.sendReply; delete globalThis.bookWorker;'
+          .toJS,
     );
+  });
+
+  test('a failed file worker can be retried after reconnecting', () async {
+    final failed = expectLater(service.hasBookFile('one'), throwsException);
+    _evaluate("bookWorker.dispatchEvent(new Event('error'))".toJS);
+    await failed;
+    _evaluate('globalThis.previousWorker = bookWorker'.toJS);
+    final retry = service.hasBookFile('one');
+    _evaluate('sendReply({...coverMessages.at(-1), type: "success", exists: true})'.toJS);
+    expect(await retry, isTrue);
+    expect((_evaluate('(previousWorker !== bookWorker)'.toJS) as JSBoolean).toDart, isTrue);
+    _evaluate('delete globalThis.previousWorker'.toJS);
   });
 
   test('concurrent checks of the same book receive only their own replies', () async {

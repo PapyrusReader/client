@@ -1,6 +1,11 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:papyrus/auth/auth_api_client.dart';
+import 'package:papyrus/services/library_backup.dart';
 import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/widgets/profile/custom_server_dialog.dart';
 import 'package:papyrus/data/data_store.dart';
@@ -27,6 +32,8 @@ import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 import 'package:provider/provider.dart';
 
+enum _BackupStage { waiting, checking, restoring, exporting, saving }
+
 /// Storage and synchronization settings section.
 ///
 /// Supports both mobile ListView presentation and desktop card layout.
@@ -41,11 +48,12 @@ class StorageSyncSettingsSection extends StatefulWidget {
 }
 
 class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection> {
-  static const _desktopRowHeight = Spacing.xl;
-
-  bool _requestingSync = false;
+  String? _requestingSyncProfile;
   String? _failedSyncProfile;
   bool _clearLibraryFailed = false;
+  _BackupStage? _backupStage;
+  final _backupProgress = ValueNotifier<double?>(null);
+  String? _backupError;
   ({MediaStorageScope scope, String message})? _cacheError;
 
   Widget? _cacheFeedback(StorageSyncController controller) {
@@ -55,6 +63,12 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
 
   bool _clearingCache = false;
   int _storageRevision = 0;
+
+  @override
+  void dispose() {
+    _backupProgress.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -70,56 +84,79 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
       return _buildLocalLibrary(context, summary, canClear: controller.canClearGuestLibrary);
     }
 
-    return widget.isDesktop ? _buildDesktopContent(context, controller) : _buildMobileSection(context, controller);
+    return _buildDataSync(context, controller);
   }
 
   String _librarySummary(List<Book> books, int bytes) {
-    final count = '${books.length} ${maybePluralize(books.length, 'book')}';
-
-    if (bytes == 0 || books.any((book) => !book.isPhysical && book.fileSize == null)) {
-      return count;
+    if (books.any((book) => !book.isPhysical && book.fileSize == null)) {
+      return 'Device usage unavailable';
     }
 
-    return '$count · ${formatBytes(bytes)} of book files';
+    return '${formatBytes(bytes)} on this device';
   }
 
   Widget _buildLocalLibrary(BuildContext context, String? summary, {required bool canClear}) {
-    final colors = Theme.of(context).colorScheme;
+    final idle = _backupStage == null;
+    final ready = canClear && summary != null && idle && context.read<AuthProvider>().isOfflineMode;
 
     final rows = [
-      SettingsRow(
-        leading: Icon(Icons.library_books_outlined, color: colors.primary),
-        label: 'Stored only on this device',
-        value: summary,
-      ),
+      SettingsRow(label: 'File storage', value: summary),
+      ..._backupRows(ready),
 
-      SettingsRow(
-        leading: Icon(Icons.cloud_off_outlined, color: colors.onSurfaceVariant),
-        label: 'Backups unavailable',
-        value: 'Keep copies of your books outside Papyrus.',
-      ),
-
-      const Divider(height: Spacing.lg),
-
-      Material(
-        type: MaterialType.transparency,
-        child: ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: Spacing.sm),
-          minLeadingWidth: IconSizes.listItem,
-          minTileHeight: TouchTargets.mobileRecommended,
-          leading: const Icon(Icons.delete_outline),
-          iconColor: colors.error,
-          textColor: colors.error,
-          title: const Text('Clear local library'),
-          enabled: canClear,
-          onTap: canClear ? () => _confirmClearLocalLibrary(context) : null,
-        ),
-      ),
-      if (_clearLibraryFailed) const InlineError('Could not clear local library. Try again.'),
+      _clearLocalData(canClear && idle ? () => _confirmClearLocalLibrary(context) : null),
+      if (_clearLibraryFailed) const InlineError('Could not clear local data. Try again.'),
     ];
 
+    return _storageSection(rows);
+  }
+
+  List<Widget> _backupRows(bool ready, {MediaStorageScope? account}) => [
+    for (final restore in [false, true]) _backupRow(restore: restore, ready: ready, account: account),
+    if (_backupError case final error?) InlineError(error),
+  ];
+
+  Widget _backupRow({required bool restore, required bool ready, required MediaStorageScope? account}) {
+    final status = switch ((restore, _backupStage)) {
+      (false, _BackupStage.exporting) => 'Exporting backup…',
+      (false, _BackupStage.saving) => 'Saving backup…',
+      (true, _BackupStage.checking) => 'Checking backup…',
+      (true, _BackupStage.restoring) => 'Restoring backup…',
+      _ => null,
+    };
+
+    return SettingsRow(
+      label: status ?? (restore ? 'Restore backup' : 'Export backup'),
+      value: restore
+          ? 'Replace your library with a Papyrus backup.'
+          : 'Save your books and reading data in an unencrypted ZIP file.',
+      enabled: ready,
+      dimWhenDisabled: status == null,
+      onTap: () => _runBackup(restore: restore, account: account),
+      trailing: status == null ? null : _backupIndicator(status),
+    );
+  }
+
+  Widget _backupIndicator(String status) {
+    return SizedBox.square(
+      dimension: IconSizes.medium,
+      child: Padding(
+        padding: const EdgeInsets.all(Spacing.xs),
+        child: ValueListenableBuilder<double?>(
+          valueListenable: _backupProgress,
+          builder: (context, progress, _) => AppCircularProgressIndicator(
+            value: progress,
+            strokeWidth: 2,
+            backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+            semanticsLabel: status,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _storageSection(List<Widget> rows, {Key? key}) {
     if (widget.isDesktop) {
-      return SettingsCard(title: 'Library storage', children: rows);
+      return SettingsCard(key: key, children: rows);
     }
 
     return Column(
@@ -131,173 +168,48 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     );
   }
 
-  Widget _fileStorageUsage(StorageSyncController controller) {
-    return FileStorageUsage(
-      key: ValueKey((
-        controller.isAuthenticated,
-        controller.syncSettings.activeProfileKey,
-        controller.authProvider.user?.userId,
-        _storageRevision,
-      )),
-      controller: controller,
-      isDesktop: widget.isDesktop,
-    );
-  }
+  Widget _clearLocalData(VoidCallback? onTap) => SettingsDestructiveAction(label: 'Clear local data', onTap: onTap);
 
-  Widget _buildMobileSection(BuildContext context, StorageSyncController controller) {
-    final clearAction = _clearAction(controller);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (widget.showHeader) const SettingsSectionHeader(title: 'Storage'),
-        SettingsRow(
-          label: 'Active server',
-          value: controller.dataSyncLabel,
-          onTap: () => _showManageSyncServersSheet(context),
-        ),
-        SettingsRow(label: 'Status', value: controller.statusLabel),
-        SettingsRow(
-          label: 'Last sync',
-          value: controller.lastSyncLabel,
-          trailing: _syncButton(controller),
-        ),
-        if (_failedSyncProfile == controller.syncSettings.activeProfileKey)
-          const InlineError('Could not start sync. Check your connection and try again.'),
-        _fileStorageUsage(controller),
-        if (controller.hasFailedMediaUploads)
-          SettingsRow(
-            label: 'Media uploads',
-            value: controller.failedMediaUploadLabel,
-            onTap: () => _retryFailedMediaUploads(context),
-          ),
-        SettingsRow(label: 'Manage servers', onTap: () => _showManageSyncServersSheet(context)),
-        if (controller.canReconnect)
-          SettingsRow(label: 'Reconnect', enabled: !_syncBusy(controller), onTap: () => _requestSync(controller)),
-        if (controller.canClearAuthenticatedCache)
-          SettingsRow(
-            label: 'Clear local data',
-            enabled: clearAction != null,
-            onTap: clearAction,
-          ),
-        ?_cacheFeedback(controller),
-      ],
-    );
-  }
-
-  Widget _buildDesktopContent(BuildContext context, StorageSyncController controller) {
-    final theme = Theme.of(context);
+  Widget _buildDataSync(BuildContext context, StorageSyncController controller) {
     final notice = controller.syncNotice;
-    final usage = switch (controller.fileStorageFraction) {
-      null => 'Quota unavailable',
-      > 0 && < 0.01 => '<1% used',
-      > 0.99 && < 1 => '>99% used',
-      final fraction => '${(fraction * 100).round()}% used',
-    };
+    final profile = controller.syncSettings.activeProfileKey;
+    final scope = context.watch<MediaUploadQueue>().activeScope;
 
-    TableRow infoRow(String label, String value, {String? detail, Widget? action}) {
-      final text = SelectableText(value, style: theme.textTheme.bodyMedium);
-
-      return TableRow(
-        children: [
-          Container(
-            constraints: const BoxConstraints(minHeight: _desktopRowHeight),
-            alignment: AlignmentDirectional.centerStart,
-            padding: const EdgeInsetsDirectional.only(top: Spacing.xs, bottom: Spacing.xs, end: Spacing.md),
-            child: Text(label, style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-          ),
-          if (action != null)
-            Row(
-              children: [
-                Flexible(child: text),
-                action,
-              ],
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: Spacing.xs),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  text,
-                  if (detail != null)
-                    Text(detail, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                ],
-              ),
-            ),
-        ],
-      );
-    }
-
-    return Column(
-      children: [
-        SettingsCard(
-          key: const Key('profile-data-sync-card'),
-          title: 'Data sync',
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Spacing.sm),
-              child: Table(
-                defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-                columnWidths: const {0: IntrinsicColumnWidth()},
-                children: [
-                  infoRow('Active server', controller.dataSyncLabel),
-                  infoRow('Status', controller.statusLabel, detail: notice),
-                  if (controller.hasFailedMediaUploads) infoRow('Media uploads', controller.failedMediaUploadLabel),
-                  infoRow('Last sync', controller.lastSyncLabel, action: _syncButton(controller)),
-                  infoRow('File storage', usage),
-                ],
-              ),
-            ),
-
-            if (_failedSyncProfile == controller.syncSettings.activeProfileKey)
-              const InlineError('Could not start sync. Check your connection and try again.'),
-            _fileStorageUsage(controller),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Spacing.sm, Spacing.xs, Spacing.sm, 0),
-              child: OutlinedButtonTheme(
-                data: OutlinedButtonThemeData(
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, ComponentSizes.buttonHeightMobile),
-                    padding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.sm),
-                  ).merge(Theme.of(context).outlinedButtonTheme.style),
-                ),
-                child: Wrap(
-                  spacing: Spacing.sm,
-                  runSpacing: Spacing.sm,
-                  alignment: WrapAlignment.start,
-                  children: [
-                    if (controller.canReconnect)
-                      OutlinedButton.icon(
-                        onPressed: _syncBusy(controller) ? null : () => _requestSync(controller),
-                        icon: const Icon(Icons.sync, size: IconSizes.small),
-                        label: const Text('Reconnect'),
-                      ),
-                    OutlinedButton.icon(
-                      onPressed: () => _showManageSyncServersSheet(context),
-                      icon: const Icon(Icons.dns_outlined, size: IconSizes.small),
-                      label: const Text('Manage servers'),
-                    ),
-                    if (controller.hasFailedMediaUploads)
-                      OutlinedButton.icon(
-                        onPressed: () => _retryFailedMediaUploads(context),
-                        icon: const Icon(Icons.refresh, size: IconSizes.small),
-                        label: const Text('Retry uploads'),
-                      ),
-                    if (controller.canClearAuthenticatedCache)
-                      OutlinedButton.icon(
-                        onPressed: _clearAction(controller),
-                        icon: const Icon(Icons.cleaning_services_outlined, size: IconSizes.small),
-                        label: const Text('Clear local data'),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            ?_cacheFeedback(controller),
-          ],
+    final rows = <Widget>[
+      SettingsRow(label: 'Status', value: _requestingSyncProfile == profile ? 'Reconnecting…' : controller.statusLabel),
+      if (notice != null)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Spacing.sm),
+          child: Text(notice, style: Theme.of(context).textTheme.bodySmall),
         ),
-      ],
-    );
+      SettingsRow(label: 'Last sync', value: controller.lastSyncLabel),
+      SettingsRow(label: 'File storage', value: controller.fileStorageUsageLabel),
+      FileStorageUsage(
+        key: ValueKey((controller.isAuthenticated, profile, controller.authProvider.user?.userId, _storageRevision)),
+        controller: controller,
+      ),
+      SettingsRow(
+        label: 'Active server',
+        enabled: _backupStage == null,
+        value: controller.dataSyncLabel,
+        onTap: () => _showSyncServersSheet(context),
+      ),
+      if (controller.hasFailedMediaUploads)
+        SettingsRow(
+          label: 'Retry uploads',
+          value: controller.failedMediaUploadLabel,
+          onTap: () => _retryFailedMediaUploads(context),
+        ),
+      if (controller.canReconnect) _reconnectRow(controller),
+      if (_failedSyncProfile == profile)
+        const InlineError('Could not start sync. Check your connection and try again.'),
+      if (controller.isAuthenticated && scope != null && controller.matchesAccount(scope))
+        ..._backupRows(_backupStage == null && !_clearingCache, account: scope),
+      if (controller.canClearAuthenticatedCache) _clearLocalData(_clearAction(controller)),
+      ?_cacheFeedback(controller),
+    ];
+
+    return _storageSection(rows, key: const Key('profile-data-sync-card'));
   }
 
   StorageSyncController _storageSyncController(BuildContext context, List<Book> books) {
@@ -316,7 +228,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     return queue.pendingTasks.where((task) => task.status == MediaUploadTaskStatus.failed).length;
   }
 
-  void _showManageSyncServersSheet(BuildContext context) {
+  void _showSyncServersSheet(BuildContext context) {
     showModalBottomSheet(
       sheetAnimationStyle: AppMotion.animationStyle(context),
       context: context,
@@ -400,29 +312,19 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
 
   bool _syncBusy(StorageSyncController controller) {
     final sync = controller.syncState;
-    return _requestingSync || sync.connecting || sync.uploading || sync.downloading;
+    return _requestingSyncProfile != null || sync.connecting || sync.uploading || sync.downloading;
   }
 
-  Widget? _syncButton(StorageSyncController controller) {
-    if (!controller.canReconnect) {
-      return null;
-    }
-
+  Widget _reconnectRow(StorageSyncController controller) {
     final busy = _syncBusy(controller);
-    return Material(
-      type: MaterialType.transparency,
-      child: SizedBox(
-        width: widget.isDesktop ? TouchTargets.desktopMin : TouchTargets.mobileRecommended,
-        height: widget.isDesktop ? _desktopRowHeight : TouchTargets.mobileRecommended,
-        child: IconButton(
-          tooltip: busy ? 'Sync in progress' : 'Sync now',
-          padding: EdgeInsets.zero,
-          color: Theme.of(context).colorScheme.primary,
-          onPressed: busy ? null : () => _requestSync(controller),
-          icon: busy
-              ? const SizedBox.square(dimension: IconSizes.small, child: AppCircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.sync, size: IconSizes.action),
-        ),
+
+    return Tooltip(
+      message: busy ? 'Sync in progress' : 'Sync now',
+      child: SettingsRow(
+        label: 'Reconnect',
+        enabled: !busy,
+        dimWhenDisabled: false,
+        onTap: () => _requestSync(controller),
       ),
     );
   }
@@ -434,7 +336,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
 
     final profile = controller.syncSettings.activeProfileKey;
     setState(() {
-      _requestingSync = true;
+      _requestingSyncProfile = profile;
       _failedSyncProfile = null;
     });
 
@@ -446,7 +348,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
       }
     } finally {
       if (mounted) {
-        setState(() => _requestingSync = false);
+        setState(() => _requestingSyncProfile = null);
       }
     }
   }
@@ -462,12 +364,202 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     );
   }
 
+  Future<Uint8List?> _transferAccountBackup(
+    MediaStorageScope account,
+    Uint8List? archive,
+    bool Function() current,
+  ) async {
+    final auth = context.read<AuthProvider>();
+    final files = context.read<BookImportService>();
+    final uploads = context.read<MediaUploadQueue>();
+    final database = context.read<PapyrusPowerSyncService>();
+    void checkUploads() {
+      if (!current()) throw StateError('The active library changed.');
+      if (uploads.pendingTasks.isNotEmpty) {
+        throw const BackupFailure('Finish uploading your books and covers before backing up or restoring.');
+      }
+    }
+
+    if (archive == null) {
+      await database.checkAccountBackup(account);
+      checkUploads();
+      final bytes = await auth.exportBackup(account);
+      if (!current()) return null;
+      await VerifiedBackup.open(bytes, files);
+      return bytes;
+    }
+
+    await database.restoreAccountBackup(
+      scope: account,
+      replace: (attempt) {
+        checkUploads();
+        return auth.restoreBackup(account, archive, attempt);
+      },
+    );
+
+    if (current()) {
+      setState(() => _storageRevision++);
+      // Usage is informational and can refresh after the restore completes.
+      uploads.refreshUsage(auth.fetchMediaUsage).ignore();
+    }
+    return null;
+  }
+
+  Future<void> _runBackup({required bool restore, required MediaStorageScope? account}) async {
+    if (_backupStage != null) {
+      return;
+    }
+
+    final auth = context.read<AuthProvider>();
+    final database = context.read<PapyrusPowerSyncService>();
+    final folders = context.read<WatchedFolders?>();
+    final repository = database.scopedBooks;
+    final uploads = context.read<MediaUploadQueue>();
+    final settings = context.read<SyncSettingsProvider>();
+    final files = context.read<BookImportService>();
+    bool current() =>
+        mounted &&
+        repository.isCurrent &&
+        (account == null
+            ? auth.isOfflineMode && !auth.isDeletingGuestAccount
+            : auth.isSignedIn &&
+                  auth.user?.userId == account.userId &&
+                  settings.activeProfileKey == account.profileKey &&
+                  uploads.activeScope == account);
+
+    final service = LibraryBackup(
+      database,
+      files,
+      onProgress: (progress) {
+        if (mounted) {
+          _backupProgress.value = progress;
+        }
+      },
+    );
+
+    _backupProgress.value = null;
+    setState(() {
+      _backupStage = restore ? _BackupStage.waiting : _BackupStage.exporting;
+      _backupError = null;
+    });
+
+    try {
+      final backup = restore ? await _chooseBackup(current) : null;
+
+      if ((restore && backup == null) || !current()) {
+        return;
+      }
+
+      Uint8List? bytes;
+
+      if (backup != null) {
+        setState(() => _backupStage = _BackupStage.restoring);
+      }
+
+      try {
+        await folders?.suspend();
+
+        if (!current()) {
+          return;
+        }
+
+        if (account != null) {
+          bytes = await _transferAccountBackup(account, backup?.bytes, current);
+        } else if (backup != null) {
+          await service.restore(backup.verified);
+        } else {
+          bytes = await service.export();
+        }
+      } finally {
+        folders?.resume();
+      }
+
+      if (current() && bytes != null) {
+        _backupProgress.value = null;
+        setState(() => _backupStage = _BackupStage.saving);
+        final date = DateFormat('yyyy-MM-dd-HHmmss').format(DateTime.now());
+        final result = await FilePicker.saveFile(
+          fileName: 'papyrus-$date.zip',
+          mimeType: 'application/zip',
+          bytes: bytes,
+        );
+
+        if (result == null && !kIsWeb) {
+          return;
+        }
+      }
+
+      if (mounted && current()) {
+        final message = restore ? 'Library restored.' : (kIsWeb ? 'Backup download started.' : 'Backup saved.');
+        ScaffoldMessenger.of(context).showSnackBar(
+          snackBarAnimationStyle: AppMotion.animationStyle(context),
+          SnackBar(content: Text(message)),
+        );
+      }
+    } catch (error) {
+      if (current()) {
+        setState(
+          () => _backupError = switch (error) {
+            BackupFailure() => error.message,
+            AuthApiException(statusCode: 404 || 405) => 'This server doesn’t support library backups yet.',
+            AuthApiException(statusCode: 409 || 429) => error.message,
+            StateError() when account != null => error.message,
+            _ when account != null =>
+              'Couldn’t ${restore ? 'restore' : 'export'} the backup. Check your connection and available storage.',
+            _ => 'Couldn’t ${restore ? 'restore' : 'export'} the backup. Check available storage and try again.',
+          },
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _backupStage = null);
+      }
+    }
+  }
+
+  Future<({VerifiedBackup verified, Uint8List bytes})?> _chooseBackup(bool Function() current) async {
+    final files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
+
+    if (files.isEmpty || !mounted) {
+      return null;
+    }
+
+    setState(() => _backupStage = _BackupStage.checking);
+    await WidgetsBinding.instance.endOfFrame;
+
+    if (!mounted) {
+      return null;
+    }
+
+    final storage = context.read<BookImportService>();
+    final bytes = await files.single.readAsBytes();
+    final backup = await VerifiedBackup.open(bytes, storage);
+
+    if (!mounted || !current()) {
+      return null;
+    }
+
+    setState(() => _backupStage = _BackupStage.waiting);
+    final count = backup.bookCount;
+    final confirmed = await _confirmStorageAction(
+      context,
+      title: 'Restore backup?',
+      message:
+          'This backup contains $count ${maybePluralize(count, 'book')}. '
+          'Restoring it will replace all books and reading data in your library. You can’t undo this.',
+      actionLabel: 'Restore',
+      destructive: true,
+    );
+
+    return confirmed ? (verified: backup, bytes: bytes) : null;
+  }
+
   Future<void> _confirmClearLocalLibrary(BuildContext context) async {
     final confirmed = await _confirmStorageAction(
       context,
-      title: 'Clear local library?',
+      title: 'Clear local data?',
       message: 'You can’t undo this. Papyrus will delete all books, notes and reading data in this library.',
-      actionLabel: 'Clear library',
+      actionLabel: 'Clear',
       destructive: true,
     );
 
@@ -502,7 +594,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
 
       messenger.showSnackBar(
         snackBarAnimationStyle: snackBarAnimationStyle,
-        const SnackBar(content: Text('Local library cleared.')),
+        const SnackBar(content: Text('Local data cleared.')),
       );
     } catch (_) {
       if (mounted) {
@@ -514,7 +606,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
   VoidCallback? _clearAction(StorageSyncController controller) {
     final uploads = context.watch<MediaUploadQueue>();
     final scope = uploads.activeScope;
-    if (_clearingCache || scope == null || !controller.matchesAccount(scope)) {
+    if (_clearingCache || _backupStage != null || scope == null || !controller.matchesAccount(scope)) {
       return null;
     }
 
@@ -540,6 +632,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
       title: 'Clear local data?',
       message: 'This removes downloaded books from this device. Books will be downloaded again when you open them.',
       actionLabel: 'Clear',
+      destructive: true,
     );
 
     if (!confirmed || !mounted || _clearingCache) {

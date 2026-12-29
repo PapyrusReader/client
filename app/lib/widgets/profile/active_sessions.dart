@@ -29,6 +29,7 @@ class _ActiveSessionsState extends State<ActiveSessions> {
   bool _failed = false;
 
   bool get _needsRefresh => widget.refreshFailed || _failed;
+  bool get _canLogOut => !_busy && !_needsRefresh;
 
   (String, IconData) _platform(AccountSession session) => switch (session.deviceLabel) {
     'flutter-android' => ('Android', Icons.android),
@@ -124,7 +125,11 @@ class _ActiveSessionsState extends State<ActiveSessions> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: Spacing.sm),
               child: Text('This session', style: theme.textTheme.labelLarge?.copyWith(color: colors.primary)),
             )
-          : _button('Log out', () => _confirm(session));
+          : TextButton(
+              style: TextButton.styleFrom(foregroundColor: colors.error),
+              onPressed: _canLogOut ? () => _confirm(session) : null,
+              child: const Text('Log out', textAlign: TextAlign.end),
+            );
       final stack = constraints.maxWidth < 300 * MediaQuery.textScalerOf(context).scale(1);
       final row = SettingsRow(
         leading: Icon(
@@ -145,12 +150,6 @@ class _ActiveSessionsState extends State<ActiveSessions> {
     },
   );
 
-  Widget _button(String title, VoidCallback action) => TextButton(
-    style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-    onPressed: _busy || _needsRefresh ? null : action,
-    child: Text(title, textAlign: TextAlign.end),
-  );
-
   @override
   Widget build(BuildContext context) {
     final others = widget.sessions.where((item) => !item.current);
@@ -160,13 +159,12 @@ class _ActiveSessionsState extends State<ActiveSessions> {
       children: [
         for (final session in widget.sessions.where((item) => item.current)) _row(session),
         for (final session in others) _row(session),
-        if (others.length > 1) ...[
-          const Divider(height: Spacing.md),
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: _button('Log out all other sessions', _confirm),
+        if (others.length > 1)
+          SettingsDestructiveAction(
+            icon: Icons.logout,
+            label: 'Log out all other sessions',
+            onTap: _canLogOut ? _confirm : null,
           ),
-        ],
         if (_needsRefresh)
           InlineError(
             'Couldn’t update sessions.',

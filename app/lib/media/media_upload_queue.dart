@@ -109,8 +109,12 @@ class MediaUploadQueue extends ChangeNotifier {
   Future<void> waitUntilIdle() => _processing ?? Future<void>.value();
 
   Future<void> refreshUsage(Future<MediaStorageUsage> Function() fetchUsage) async {
-    _storageUsage = await fetchUsage();
-    notifyListeners();
+    final scope = _activeScope;
+    final usage = await fetchUsage();
+    if (scope == _activeScope) {
+      _storageUsage = usage;
+      notifyListeners();
+    }
   }
 
   Future<void> enqueueBookFile({required Book book, required String filename, required String contentType}) {

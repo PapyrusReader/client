@@ -34,6 +34,7 @@ import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_library.dart';
 import 'package:papyrus/opds/opds_resource_cache.dart';
 import 'package:papyrus/services/book_import_session.dart';
+import 'package:papyrus/services/library_backup.dart';
 import 'package:papyrus/services/guest_account_deletion_service.dart';
 import 'package:papyrus/platform/book_import_drop_registration.dart';
 import 'package:papyrus/powersync/powersync_service.dart';
@@ -300,6 +301,16 @@ class _PapyrusState extends State<Papyrus> {
         widget._database ??
         PapyrusPowerSyncService(
           deleteCachedCover: _bookImportService.deleteCoverFile,
+          resolveRestore: _authProvider.resolveRestore,
+          clearReplacedDownloads: (scope, ids) async {
+            try {
+              await _bookImportService.clearCachedBookFiles(ids);
+              await _bookImportService.clearCachedCovers(scope);
+            } catch (_) {
+              throw const BackupFailure('Library restored. Some old downloads could not be removed from this device.');
+            }
+          },
+          recoverLocalFiles: (library) => LibraryBackup.recover(library, _bookImportService),
           trackingCapability: () => fetchTrackingCapability(_syncSettingsProvider.activeApiConfig),
           connectorFactory: () => PapyrusPowerSyncConnector(
             supportsStatisticsReset: () => _powerSyncService.supportsStatisticsReset,
