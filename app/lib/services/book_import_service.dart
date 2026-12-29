@@ -198,6 +198,18 @@ class BookImportService {
     return (result['bytes'] as JSNumber).toDartInt;
   }
 
+  Future<void> deleteBookFiles(Set<String> bookIds, {bool Function()? isCurrent}) async {
+    if (bookIds.isEmpty || (isCurrent != null && !isCurrent())) {
+      return;
+    }
+
+    if (bookIds.length == 1) {
+      return deleteBookFile(bookIds.single);
+    }
+
+    await clearCachedBookFiles(bookIds);
+  }
+
   Future<void> clearCachedBookFiles(Set<String> bookIds) async {
     if (bookIds.isNotEmpty) {
       await _bookFilesRequest('clearCachedBookFiles', bookIds);

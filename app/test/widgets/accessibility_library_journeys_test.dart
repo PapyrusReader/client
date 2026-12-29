@@ -97,12 +97,12 @@ void main() {
         await tester.tap(find.text('Add files'));
         expect(browsed, isTrue);
         await tester.scrollUntilVisible(
-          find.byTooltip('Remove ${file.name}'),
+          find.bySemanticsLabel('Remove ${file.name}'),
           200,
           scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Remove ${file.name}'));
+        await tester.tap(find.bySemanticsLabel('Remove ${file.name}'));
         expect(removed, isTrue);
       });
     }

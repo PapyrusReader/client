@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/library_view_store.dart';
 import 'package:papyrus/models/book.dart';
@@ -8,6 +9,12 @@ import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/providers/enums/library_sort_option.dart';
 import 'package:papyrus/providers/saved_views_provider.dart';
 import 'package:papyrus/utils/book_language.dart';
+
+class BookDeletion extends ValueNotifier<int> {
+  BookDeletion(this.ids) : super(1);
+
+  final Set<String> ids;
+}
 
 class LibraryProvider extends SavedViewsProvider<LibraryView> {
   static const defaultSortOption = LibrarySortOption.lastRead;
@@ -41,6 +48,11 @@ class LibraryProvider extends SavedViewsProvider<LibraryView> {
   // Selection mode state
   bool _isSelectionMode = false;
   final Set<String> _selectedBookIds = {};
+  BookDeletion? _deletion;
+
+  BookDeletion? get deletion => _deletion;
+  bool isDeletingBook(String id) =>
+      _deletion?.ids.contains(id) == true || _favoriteDelegate?.isDeletingBook(id) == true;
 
   /// Track favorite status overrides for books.
   /// Key is book ID, value is the overridden favorite status.
@@ -82,6 +94,8 @@ class LibraryProvider extends SavedViewsProvider<LibraryView> {
   @override
   void resetTransientState() {
     _searchQuery = '';
+    _deletion?.dispose();
+    _deletion = null;
     _selectedBookIds.clear();
     _isSelectionMode = false;
   }
@@ -406,8 +420,42 @@ class LibraryProvider extends SavedViewsProvider<LibraryView> {
     return _favoriteOverrides[bookId];
   }
 
+  Future<void> deleteSelection(
+    Set<String> ids,
+    Future<Set<String>> Function(ValueChanged<int> onProgress) delete,
+  ) async {
+    if (_deletion != null || ids.isEmpty) {
+      return;
+    }
+
+    final pending = BookDeletion(ids);
+    _deletion = pending;
+    exitSelectionMode();
+    var deleted = <String>{};
+
+    try {
+      deleted = await delete((current) {
+        if (_deletion == pending) {
+          pending.value = current;
+        }
+      });
+    } finally {
+      if (_deletion == pending) {
+        _deletion = null;
+        pending.dispose();
+        _selectedBookIds.addAll(ids.difference(deleted));
+        _isSelectionMode = _selectedBookIds.isNotEmpty;
+        notifyListeners();
+      }
+    }
+  }
+
   /// Enter selection mode, optionally pre-selecting a book.
   void enterSelectionMode([String? initialBookId]) {
+    if (_deletion != null) {
+      return;
+    }
+
     _isSelectionMode = true;
     _selectedBookIds.clear();
 
@@ -475,6 +523,8 @@ class LibraryProvider extends SavedViewsProvider<LibraryView> {
 
   @override
   void dispose() {
+    _deletion?.dispose();
+    _deletion = null;
     _favoriteDelegate?.removeListener(_onFavoriteDelegateChanged);
     _dataStore?.removeListener(_onFavoriteDelegateChanged);
     super.dispose();

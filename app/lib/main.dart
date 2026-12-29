@@ -308,7 +308,11 @@ class _PapyrusState extends State<Papyrus> {
     _watchedFolders = WatchedFolders(
       access: createDirectoryAccess(),
       deleteStagedFile: _bookImportService.deleteBookFile,
-      libraryReady: () => _dataStore.isLoaded && !_switchingSyncProfile && !_authProvider.isDeletingGuestAccount,
+      libraryReady: () =>
+          _dataStore.isLoaded &&
+          !_switchingSyncProfile &&
+          !_authProvider.isDeletingGuestAccount &&
+          _watchedFolders.scope == (_mediaUploadQueue.activeScope ?? MediaStorageScope.localGuest).persistenceKey,
       captureTarget: () => LibraryFolderImportTarget(
         store: _dataStore,
         queue: _mediaUploadQueue,
@@ -317,7 +321,7 @@ class _PapyrusState extends State<Papyrus> {
         database: _powerSyncService,
       ),
     );
-    _dataStore.beforeBookDelete = (book) => _watchedFolders.recordDeletion(book.id, book.fileHash);
+    _dataStore.withBookExclusions = _watchedFolders.withBookExclusions;
     _dataStore.addListener(_handleFolderLibraryReady);
 
     _bookStorageStatusController = BookStorageStatusController(

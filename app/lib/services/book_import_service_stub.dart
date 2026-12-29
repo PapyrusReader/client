@@ -81,17 +81,38 @@ class BookImportService {
   }
 
   /// Deletes the stored file for [bookId].
-  Future<void> deleteBookFile(String bookId) async {
+  Future<void> deleteBookFile(String bookId) => deleteBookFiles({bookId});
+
+  Future<void> deleteBookFiles(Set<String> bookIds, {bool Function()? isCurrent}) async {
     final booksDir = await _getBooksDirectory();
-    final files = booksDir.listSync();
+    final files = <File>[];
 
-    for (final entity in files) {
+    await for (final entity in booksDir.list(followLinks: false)) {
+      if (entity is! File) {
+        continue;
+      }
+
       final name = p.basename(entity.path);
+      final stem = p.basenameWithoutExtension(name);
 
-      if (entity is File &&
-          (p.basenameWithoutExtension(entity.path) == bookId ||
-              (name.startsWith('$bookId.') && name.endsWith('.tmp')))) {
-        await entity.delete();
+      final isTemporary = name.endsWith('.tmp') && bookIds.contains(p.basenameWithoutExtension(stem));
+
+      if (bookIds.contains(stem) || isTemporary) {
+        files.add(entity);
+      }
+    }
+
+    for (final file in files) {
+      if (isCurrent != null && !isCurrent()) {
+        return;
+      }
+
+      try {
+        await file.delete();
+      } on FileSystemException {
+        if (bookIds.length == 1) {
+          rethrow;
+        }
       }
     }
   }

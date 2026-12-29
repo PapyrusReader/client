@@ -1,60 +1,144 @@
 import 'dart:typed_data';
 
-import 'package:papyrus/media/history_thumbnail.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/data/repositories/book_repository.dart';
+import 'package:papyrus/media/history_thumbnail.dart';
 import 'package:papyrus/media/media_upload_queue.dart';
 
-typedef DeleteBookFile = Future<void> Function(String bookId);
-typedef DeleteBookCover = Future<void> Function(String bookId);
-typedef DeleteCoverFile = Future<void> Function(String mediaId);
+typedef DeleteBookMedia = Future<void> Function(String id);
 
-Future<void> deleteBookWithMediaCleanup({
+Future<Set<String>> deleteBooksWithMediaCleanup({
   required DataStore dataStore,
   required MediaUploadQueue mediaUploadQueue,
-  required String bookId,
-  required DeleteBookFile deleteBookFile,
-  String? coverMediaId,
-  Future<Uint8List?> Function()? loadCover,
-  DeleteBookCover? deletePendingCover,
-  DeleteBookCover? deleteGuestCover,
-  DeleteCoverFile? deleteCoverFile,
+  required Set<String> bookIds,
+  required Future<void> Function(Set<String> ids, bool Function() isCurrent) deleteBookFiles,
+  Future<Uint8List?> Function(String bookId, String? coverId)? loadCover,
+  DeleteBookMedia? deletePendingCover,
+  DeleteBookMedia? deleteGuestCover,
+  DeleteBookMedia? deleteCoverFile,
+  void Function(int current)? onProgress,
 }) async {
   final repository = dataStore.requireBookRepository();
   final mediaScope = mediaUploadQueue.activeScope;
+  final covers = <String, String?>{};
+  final hashesByBook = <String, String>{};
+  final history = dataStore.booksWithHistory;
+  final thumbnails = <String, String?>{};
 
   bool isCurrent() => dataStore.isBookRepositoryCurrent(repository) && mediaUploadQueue.activeScope == mediaScope;
 
-  // Keep the file, covers and pending uploads intact if the library write fails.
-  final completed = dataStore.getBook(bookId)?.completedAt;
-  final thumbnail =
-      loadCover != null &&
-          ((completed != null && dataStore.isAfterStatisticsReset(completed)) || dataStore.hasHistory(bookId))
-      ? await historyThumbnail(loadCover)
-      : null;
-  if (!isCurrent()) throw StateError('The selected library changed.');
-  await dataStore.deleteBookAndWait(bookId, thumbnail: thumbnail);
+  for (final (index, id) in bookIds.indexed) {
+    if (!isCurrent()) {
+      return {};
+    }
 
-  if (!isCurrent()) {
-    return;
+    onProgress?.call(index + 1);
+    final book = dataStore.getBook(id);
+    final completed = book?.completedAt;
+    final coverId = book?.coverMediaId;
+    covers[id] = coverId;
+
+    try {
+      final thumbnail =
+          loadCover != null &&
+              ((completed != null && dataStore.isAfterStatisticsReset(completed)) || history.contains(id))
+          ? await historyThumbnail(() => loadCover(id, coverId))
+          : null;
+
+      if (!isCurrent()) {
+        return {};
+      }
+
+      final hash = await dataStore.prepareBookDeletion(repository, id);
+
+      if (hash != null) {
+        hashesByBook[id] = hash;
+      }
+
+      thumbnails[id] = thumbnail;
+    } catch (_) {
+      // Keep books that could not be prepared selected for retry.
+    }
   }
 
-  await _bestEffort(() => mediaUploadQueue.removeTasksForBook(bookId));
-
-  if (deletePendingCover != null && isCurrent()) {
-    await _bestEffort(() => deletePendingCover(bookId));
+  if (!isCurrent() || thumbnails.isEmpty) {
+    return {};
   }
 
-  if (deleteGuestCover != null && isCurrent()) {
-    await _bestEffort(() => deleteGuestCover(bookId));
+  final deleted = await _commit(dataStore, repository, thumbnails, hashesByBook, isCurrent);
+
+  // The committed result belongs to the original library even if the user has switched profiles.
+  if (mediaScope != null && deleted.isNotEmpty) {
+    await _bestEffort(() => mediaUploadQueue.removeTasksForBooks(deleted, scope: mediaScope));
   }
 
-  if (coverMediaId != null && deleteCoverFile != null && isCurrent()) {
-    await _bestEffort(() => deleteCoverFile(coverMediaId));
+  if (deleted.isEmpty || !isCurrent()) {
+    return deleted;
   }
 
-  if (isCurrent()) {
-    await _bestEffort(() => deleteBookFile(bookId));
+  await _bestEffort(() => deleteBookFiles(deleted, isCurrent));
+
+  for (final id in deleted) {
+    if (!isCurrent()) {
+      break;
+    }
+
+    if (deletePendingCover != null) {
+      await _bestEffort(() => deletePendingCover(id));
+    }
+
+    if (deleteGuestCover != null && isCurrent()) {
+      await _bestEffort(() => deleteGuestCover(id));
+    }
+
+    final coverId = covers[id];
+
+    if (coverId != null && deleteCoverFile != null && isCurrent()) {
+      await _bestEffort(() => deleteCoverFile(coverId));
+    }
   }
+
+  return deleted;
+}
+
+Future<Set<String>> _commit(
+  DataStore store,
+  BookRepository repository,
+  Map<String, String?> thumbnails,
+  Map<String, String> hashesByBook,
+  bool Function() isCurrent,
+) async {
+  if (repository is BulkBookRepository || thumbnails.length == 1) {
+    try {
+      await store.deletePreparedBooks(repository, thumbnails, hashesByBook, isCurrent: isCurrent);
+      return thumbnails.keys.toSet();
+    } catch (_) {
+      // A failed transaction leaves the entire batch available for retry.
+      return {};
+    }
+  }
+
+  final deleted = <String>{};
+
+  for (final entry in thumbnails.entries) {
+    if (!isCurrent()) {
+      break;
+    }
+
+    try {
+      await store.deletePreparedBooks(
+        repository,
+        {entry.key: entry.value},
+        {entry.key: ?hashesByBook[entry.key]},
+        isCurrent: isCurrent,
+      );
+      deleted.add(entry.key);
+    } catch (_) {
+      // Repositories without batch support may reject individual books.
+    }
+  }
+
+  return deleted;
 }
 
 Future<void> _bestEffort(Future<void> Function() cleanup) async {

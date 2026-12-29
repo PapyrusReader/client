@@ -81,6 +81,21 @@ void main() {
     expect(await first.timeout(const Duration(seconds: 2)), isTrue);
   });
 
+  test('book deletion checks the profile and uses one worker request per selection', () async {
+    await service.deleteBookFiles({'stale'}, isCurrent: () => false);
+    await service.deleteBookFiles({'one'}, isCurrent: () => true);
+    await service.deleteBookFiles({'two', 'three'}, isCurrent: () => true);
+
+    final requests = _evaluate('coverMessages.map(m => [m.type, m.bookId ?? m.bookIds])'.toJS);
+    expect(requests.dartify(), [
+      ['delete', 'one'],
+      [
+        'clearCachedBookFiles',
+        ['two', 'three'],
+      ],
+    ]);
+  });
+
   test('caching a downloaded book leaves the bytes readable for the first open', () async {
     final bytes = Uint8List.fromList([1, 2, 3]);
     await service.storeBookFile('book', 'epub', bytes);

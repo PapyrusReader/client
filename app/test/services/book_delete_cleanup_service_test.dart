@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
@@ -12,7 +14,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('deleteBookWithMediaCleanup removes media after deleting the book', () async {
+  test('deleteBooksWithMediaCleanup removes media after deleting the book', () async {
     final prefs = await SharedPreferences.getInstance();
     final repository = InMemoryBookRepository();
     final dataStore = DataStore(bookRepository: repository);
@@ -33,12 +35,12 @@ void main() {
     await pumpEventQueue();
     await queue.enqueueBookFile(book: book, filename: 'book.epub', contentType: 'application/epub+zip');
 
-    await deleteBookWithMediaCleanup(
+    await deleteBooksWithMediaCleanup(
       dataStore: dataStore,
       mediaUploadQueue: queue,
-      bookId: book.id,
-      coverMediaId: book.coverMediaId,
-      deleteBookFile: (bookId) async {
+      bookIds: {book.id},
+      deleteBookFiles: (ids, _) async {
+        final bookId = ids.single;
         expect(dataStore.getBook(bookId), isNull);
         deletedLocalFiles.add(bookId);
       },
@@ -52,6 +54,40 @@ void main() {
     expect(deletedCovers, ['pending:${book.id}', 'guest:${book.id}', 'cached:cover-1']);
     expect(dataStore.getBook(book.id), isNull);
     expect(await repository.getById(book.id), isNull);
+  });
+
+  test('bulk cleanup awaits the last cover even if an earlier removal fails', () async {
+    final store = DataStore();
+    final queue = MediaUploadQueue(await SharedPreferences.getInstance());
+    final started = Completer<void>();
+    final release = Completer<void>();
+    var done = false;
+
+    for (final id in ['a', 'b']) {
+      await store.addBookAndWait(Book(id: id, title: id, author: 'Author', addedAt: DateTime(2026)));
+    }
+
+    final deleting = deleteBooksWithMediaCleanup(
+      dataStore: store,
+      mediaUploadQueue: queue,
+      bookIds: {'a', 'b'},
+      deleteBookFiles: (_, _) async {},
+      deleteGuestCover: (id) async {
+        if (id == 'a') {
+          throw StateError('Cover unavailable');
+        }
+
+        started.complete();
+        await release.future;
+      },
+    ).whenComplete(() => done = true);
+
+    await started.future;
+    await pumpEventQueue();
+    expect(done, isFalse);
+    release.complete();
+    expect(await deleting, {'a', 'b'});
+    expect(done, isTrue);
   });
 
   test('a library switch during deletion protects the next account’s queue and files', () async {
@@ -69,11 +105,11 @@ void main() {
 
     final cleanup = <String>[];
 
-    await deleteBookWithMediaCleanup(
+    await deleteBooksWithMediaCleanup(
       dataStore: store,
       mediaUploadQueue: queue,
-      bookId: book.id,
-      deleteBookFile: (id) async => cleanup.add(id),
+      bookIds: {book.id},
+      deleteBookFiles: (ids, _) async => cleanup.addAll(ids),
       deletePendingCover: (id) async => cleanup.add(id),
     );
 

@@ -856,7 +856,7 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
 
     final deleted = await deleteLibraryBooks(context, deleteScope, {book.id});
 
-    if (!mounted || deleted.isEmpty) {
+    if (!mounted || deleted.isEmpty || captureBookDeleteScope(context) != deleteScope) {
       return;
     }
 

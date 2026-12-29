@@ -12,6 +12,7 @@ import 'package:papyrus/widgets/topics/manage_topics_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
+import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 
 /// Add all selected books to the given shelves.
 Future<void> bulkAddToShelves(
@@ -156,6 +157,10 @@ Future<void> handleBulkDelete(BuildContext context, LibraryProvider libraryProvi
   final selectedBookIds = libraryProvider.selectedBookIds;
   final count = selectedBookIds.length;
 
+  if (count == 0 || libraryProvider.deletion != null) {
+    return;
+  }
+
   final confirmed = await showDestructiveConfirmation(
     context: context,
     title: 'Delete books?',
@@ -166,17 +171,34 @@ Future<void> handleBulkDelete(BuildContext context, LibraryProvider libraryProvi
     return;
   }
 
-  final deleted = await deleteLibraryBooks(context, deleteScope, selectedBookIds);
-
-  if (!context.mounted || deleted.isEmpty) {
+  if (captureBookDeleteScope(context) != deleteScope) {
     return;
   }
 
-  if (deleted.containsAll(libraryProvider.selectedBookIds)) {
-    libraryProvider.exitSelectionMode();
-  } else {
-    libraryProvider.deselectBooks(deleted);
+  await libraryProvider.deleteSelection(
+    selectedBookIds,
+    (onProgress) => deleteLibraryBooks(
+      context,
+      deleteScope,
+      selectedBookIds,
+      onProgress: onProgress,
+      onRetry: (failed) => _retryBulkDelete(context, libraryProvider, deleteScope, failed),
+    ),
+  );
+}
+
+void _retryBulkDelete(BuildContext context, LibraryProvider library, BookDeleteScope? scope, Set<String> failed) {
+  if (!context.mounted || library.deletion != null) {
+    return;
   }
+
+  if (captureBookDeleteScope(context) != scope) {
+    return;
+  }
+
+  library.enterSelectionMode();
+  library.selectAll(failed);
+  handleBulkDelete(context, library);
 }
 
 Widget buildBookSelectionBar(
@@ -187,6 +209,7 @@ Widget buildBookSelectionBar(
 }) {
   final colorScheme = Theme.of(context).colorScheme;
   final compact = MediaQuery.sizeOf(context).width < 360;
+  final deletion = libraryProvider.deletion;
 
   final actions = BulkActionBar(
     enabled: libraryProvider.selectedCount > 0,
@@ -204,17 +227,50 @@ Widget buildBookSelectionBar(
       border: Border(top: BorderSide(color: colorScheme.outlineVariant)),
     ),
     child: SafeArea(
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.symmetric(horizontal: compact ? Spacing.xs : Spacing.md, vertical: Spacing.sm),
-        child: Row(
-          spacing: Spacing.xs,
-          children: [
-            selectionToggle,
-            actions,
-          ],
-        ),
-      ),
+      child: deletion != null
+          ? _DeletionProgress(deletion: deletion)
+          : SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.symmetric(horizontal: compact ? Spacing.xs : Spacing.md, vertical: Spacing.sm),
+              child: Row(
+                spacing: Spacing.xs,
+                children: [
+                  selectionToggle,
+                  actions,
+                ],
+              ),
+            ),
     ),
   );
+}
+
+class _DeletionProgress extends StatelessWidget {
+  const _DeletionProgress({required this.deletion});
+
+  final BookDeletion deletion;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = deletion.ids.length;
+    final actionHeight = kMinInteractiveDimension + Theme.of(context).visualDensity.baseSizeAdjustment.dy;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.sm),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: actionHeight),
+        child: ValueListenableBuilder<int>(
+          valueListenable: deletion,
+          builder: (context, current, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: Spacing.sm,
+            children: [
+              Text(total == 1 ? 'Deleting book…' : 'Deleting $current of $total books…'),
+              AppLinearProgressIndicator(value: total == 1 ? null : (current - 1) / total),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
