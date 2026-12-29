@@ -48,15 +48,15 @@ self.onmessage = async ({ data: msg }) => {
 };
 
 async function unpackDictionary(bytes) {
-  const entries = parseZip(bytes);
+  const archive = openZip(bytes);
   const decoder = new TextDecoder();
   const files = {};
   const transfers = [];
 
-  for (const [path, entry] of entries) {
+  for (const path of archive.paths) {
     if (!/^wordnet\/((?:data|index)\.(?:noun|verb|adj|adv)|(?:noun|verb|adj|adv)\.exc)$/.test(path)) continue;
     const name = path.slice('wordnet/'.length);
-    const content = await inflateEntry(bytes, entry);
+    const content = await archive.read(path);
     if (name.startsWith('data.')) {
       // Stored entries share the archive buffer. Each transfer needs its own buffer.
       files[name] = content.buffer === bytes.buffer ? content.slice() : content;
@@ -213,15 +213,7 @@ async function processStoredBook({ requestId, bookId, fileData, format, metadata
 async function processEpub({ requestId, bookId, fileData }) {
   const bytes = new Uint8Array(fileData);
 
-  const zip = parseZip(bytes);
-  const container = await readEpubXml(bytes, zip, 'META-INF/container.xml');
-  const opfPath = parseContainerXml(container);
-  const opfXml = await readEpubXml(bytes, zip, opfPath);
-  const metadata = extractMetadata(opfXml, bookId);
-  const { coverPath, coverMimeType } = findCoverPath(opfXml);
-  const directory = opfPath.slice(0, opfPath.lastIndexOf('/') + 1);
-  const cover = coverPath && zip.get(resolvePath(directory, coverPath));
-  const coverData = cover ? (await inflateEntry(bytes, cover)).slice().buffer : null;
+  const {metadata, coverData, coverMimeType} = await readEpubPackage(openZip(bytes), bookId);
   const fileHash = bufferToHex(await crypto.subtle.digest('SHA-256', fileData));
 
   await opfsWrite(bookId, 'epub', bytes);
@@ -293,7 +285,19 @@ function zipDirectoryEntry(view, offset, end, decoder) {
   return {entry, next};
 }
 
-function parseZip(bytes) {
+// Both dictionary and EPUB reads share one extraction budget per archive.
+function openZip(bytes) {
+  const entries = parseZipDirectory(bytes);
+  return {
+    paths: entries.keys(),
+    async read(path) {
+      const entry = entries.get(path);
+      return entry ? inflateEntry(bytes, entry) : null;
+    },
+  };
+}
+
+function parseZipDirectory(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const {start, end, count} = zipDirectory(view);
   const entries = new Map();
@@ -375,15 +379,29 @@ async function inflateDeflate(raw, size) {
   return result;
 }
 
-async function readEpubXml(bytes, zip, path) {
-  const entry = path && zip.get(path);
-  if (!entry) throw new Error('Could not read EPUB metadata');
-  return new TextDecoder('utf-8').decode(await inflateEntry(bytes, entry));
-}
-
 // ---------------------------------------------------------------------------
 // EPUB / OPF helpers
 // ---------------------------------------------------------------------------
+
+async function readEpubXml(archive, path) {
+  const data = path && await archive.read(path);
+  if (!data) throw new Error('Could not read EPUB metadata');
+  return new TextDecoder('utf-8').decode(data);
+}
+
+async function readEpubPackage(archive, bookId) {
+  const container = await readEpubXml(archive, 'META-INF/container.xml');
+  const opfPath = parseContainerXml(container);
+  const opfXml = await readEpubXml(archive, opfPath);
+  const {coverPath, coverMimeType} = findCoverPath(opfXml);
+  const directory = opfPath.slice(0, opfPath.lastIndexOf('/') + 1);
+  const cover = coverPath && await archive.read(resolvePath(directory, coverPath));
+  return {
+    metadata: extractMetadata(opfXml, bookId),
+    coverData: cover ? cover.slice().buffer : null,
+    coverMimeType,
+  };
+}
 
 /**
  * Parses META-INF/container.xml and returns the rootfile full-path attribute.
@@ -433,32 +451,29 @@ function xmlGetAttr(tag, attrName) {
   return null;
 }
 
+function firstIsbn(identifiers) {
+  for (const id of identifiers) {
+    const digits = id.replace(/[-\s]/g, '');
+    if (/^\d{10}(?:\d{3})?$/.test(digits)) return digits;
+  }
+  return null;
+}
+
 /**
  * Extracts Dublin Core metadata from OPF XML string.
  */
 function extractMetadata(opfXml, bookId) {
-  const title = xmlGetText(opfXml, 'title') || bookId;
-  const subtitle = null;
-
-  const creators = xmlGetAllText(opfXml, 'creator');
-  const author = creators.length > 0 ? creators[0] : null;
-  const coAuthors = creators.length > 1 ? creators.slice(1) : [];
-
-  const publisher = xmlGetText(opfXml, 'publisher') || null;
-  const description = xmlGetText(opfXml, 'description') || null;
-  const language = xmlGetText(opfXml, 'language') || null;
-
-  const identifiers = xmlGetAllText(opfXml, 'identifier');
-  let isbn = null;
-  for (const id of identifiers) {
-    const digits = id.replace(/[-\s]/g, '');
-    if (/^\d{10}$/.test(digits) || /^\d{13}$/.test(digits)) {
-      isbn = digits;
-      break;
-    }
-  }
-
-  return { title, subtitle, author, coAuthors, publisher, description, language, isbn };
+  const [author = null, ...coAuthors] = xmlGetAllText(opfXml, 'creator');
+  return {
+    title: xmlGetText(opfXml, 'title') || bookId,
+    subtitle: null,
+    author,
+    coAuthors,
+    publisher: xmlGetText(opfXml, 'publisher') || null,
+    description: xmlGetText(opfXml, 'description') || null,
+    language: xmlGetText(opfXml, 'language') || null,
+    isbn: firstIsbn(xmlGetAllText(opfXml, 'identifier')),
+  };
 }
 
 function findCoverPath(opfXml) {
@@ -500,6 +515,12 @@ function resolvePath(base, relative) {
 
 const KNOWN_EXTENSIONS = ['epub', 'pdf', 'mobi', 'azw3', 'txt', 'cbr', 'cbz'];
 
+function matchesBookFile(name, bookIds) {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || !KNOWN_EXTENSIONS.includes(name.slice(dot + 1))) return false;
+  return bookIds.has(name.slice(0, dot));
+}
+
 async function* localBookFiles(bookIds) {
   const root = await navigator.storage.getDirectory();
   let directory;
@@ -511,9 +532,7 @@ async function* localBookFiles(bookIds) {
   }
 
   for await (const [name, handle] of directory.entries()) {
-    const dot = name.lastIndexOf('.');
-    if (handle.kind !== 'file' || dot <= 0 || !bookIds.has(name.slice(0, dot)) ||
-        !KNOWN_EXTENSIONS.includes(name.slice(dot + 1))) continue;
+    if (handle.kind !== 'file' || !matchesBookFile(name, bookIds)) continue;
     yield {directory, name, handle};
   }
 }

@@ -341,8 +341,8 @@ async def test_tombstones_are_independent_across_owners(db_session, auth_user):
     from uuid import UUID
 
     from papyrus.models import User
+    from papyrus.services.library_deletions import mark_deleted
     from papyrus.services.library_rows import tombstoned
-    from papyrus.services.library_sync import mark_deleted
 
     other = User(display_name="Other")
     db_session.add(other)
