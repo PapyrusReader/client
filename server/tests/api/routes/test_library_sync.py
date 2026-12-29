@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import text
 
 
@@ -334,3 +335,114 @@ async def test_library_field_validation_is_atomic(client, auth_headers, db_sessi
         assert response.status_code == 400, response.text
         assert (await db_session.execute(text("SELECT count(*) FROM books"))).scalar_one() == 0
         await db_session.rollback()
+
+
+async def test_tombstones_are_independent_across_owners(db_session, auth_user):
+    from uuid import UUID
+
+    from papyrus.models import User
+    from papyrus.services.library_rows import tombstoned
+    from papyrus.services.library_sync import mark_deleted
+
+    other = User(display_name="Other")
+    db_session.add(other)
+    await db_session.flush()
+    owner = UUID(auth_user["user_id"])
+    row_id = uuid4()
+    await mark_deleted(db_session, owner, "notes", row_id)
+    assert not await tombstoned(db_session, other.user_id, "notes", row_id)
+    await mark_deleted(db_session, other.user_id, "notes", row_id)
+    assert await tombstoned(db_session, owner, "notes", row_id)
+    assert await tombstoned(db_session, other.user_id, "notes", row_id)
+
+
+async def test_database_enforces_parent_shelf_owner_and_preserves_orphans(db_session, auth_user):
+    from sqlalchemy.exc import IntegrityError
+
+    from papyrus.models import SyncShelf, User
+
+    other = User(display_name="Other")
+    parent = SyncShelf(name="Parent", owner_user_id=auth_user["user_id"])
+    db_session.add_all([other, parent])
+    await db_session.flush()
+
+    with pytest.raises(IntegrityError):
+        async with db_session.begin_nested():
+            db_session.add(SyncShelf(name="Foreign", parent_shelf_id=parent.shelf_id, owner_user_id=other.user_id))
+            await db_session.flush()
+
+    child = SyncShelf(name="Child", parent_shelf_id=parent.shelf_id, owner_user_id=parent.owner_user_id)
+    db_session.add(child)
+    await db_session.flush()
+    await db_session.delete(parent)
+    await db_session.flush()
+    await db_session.refresh(child)
+    assert child.parent_shelf_id is None
+    assert str(child.owner_user_id) == auth_user["user_id"]
+
+
+@pytest.mark.parametrize("retry", ["note", "book", "child", "membership"])
+async def test_stale_writes_after_another_owner_reuses_ids(client, auth_headers, db_session, retry):
+    from papyrus.models import User
+    from papyrus.schemas.sync import PowerSyncCrudMutation
+    from papyrus.services.sync import apply_powersync_upload_batch
+
+    book, note, tag = uuid4(), uuid4(), uuid4()
+    membership = mutation("book_tags", f"{book}:{tag}")
+
+    def library(title):
+        return [
+            mutation("books", book, {"title": title}),
+            mutation("notes", note, {"book_id": str(book), "title": title, "content": "Body"}),
+            mutation("tags", tag, {"name": title, "color_hex": "red"}),
+            membership,
+        ]
+
+    original = await upload(client, auth_headers, *library("Original"))
+    assert original.status_code == 200, original.text
+    deletions = [mutation("books", book, op="DELETE"), mutation("tags", tag, op="DELETE")]
+    assert (await upload(client, auth_headers, *deletions)).status_code == 200
+    other = User(display_name="Other")
+    db_session.add(other)
+    await db_session.flush()
+    replacement = [PowerSyncCrudMutation.model_validate(item) for item in library("Other")]
+    assert await apply_powersync_upload_batch(db_session, other.user_id, replacement) == 4
+
+    stale_book, stale_note, _, _ = library("Stale")
+    retries = {
+        "note": stale_note,
+        "book": stale_book,
+        "child": mutation("notes", uuid4(), stale_note["data"]),
+        "membership": membership,
+    }
+
+    independent = mutation("shelves", uuid4(), {"name": "Independent"})
+    response = await upload(client, auth_headers, retries[retry], independent)
+    assert response.status_code == 200, response.text
+    assert response.json()["applied_count"] == 1
+    assert await db_session.scalar(text("SELECT name FROM shelves")) == "Independent"
+    assert (await db_session.execute(text("SELECT title FROM books"))).scalars().all() == ["Other"]
+    assert (await db_session.execute(text("SELECT title FROM notes"))).scalars().all() == ["Other"]
+    assert await db_session.scalar(text("SELECT owner_user_id FROM book_tags")) == other.user_id
+
+
+async def test_deleted_book_does_not_skip_foreign_tag_ownership(client, auth_headers, db_session):
+    from papyrus.models import SyncTag, User
+
+    book, tag = uuid4(), uuid4()
+    assert (await upload(client, auth_headers, mutation("books", book, op="DELETE"))).status_code == 200
+    other = User(display_name="Other")
+    db_session.add(other)
+    await db_session.flush()
+    db_session.add(SyncTag(tag_id=tag, name="Other", color_hex="red", owner_user_id=other.user_id))
+    await db_session.commit()
+
+    response = await upload(
+        client,
+        auth_headers,
+        mutation("shelves", uuid4(), {"name": "Rollback"}),
+        mutation("book_tags", f"{book}:{tag}"),
+    )
+
+    assert response.status_code == 403
+    assert await db_session.scalar(text("SELECT count(*) FROM shelves")) == 0

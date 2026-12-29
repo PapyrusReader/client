@@ -5,7 +5,7 @@ from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query, Response, UploadFile, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from papyrus.api.deps import CurrentUserId, Pagination
 from papyrus.schemas.book import (
@@ -27,7 +27,7 @@ router = APIRouter()
 
 # Batch operation schemas
 class BatchCreateRequest(BaseModel):
-    books: list[BookCreate]
+    books: list[BookCreate] = Field(max_length=100)
 
 
 class BatchCreateResponse(BaseModel):

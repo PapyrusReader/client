@@ -77,9 +77,4 @@ async def owned_row(session: AsyncSession, user_id: UUID, table: str, row_id: UU
 
 
 async def tombstoned(session: AsyncSession, user_id: UUID, table: str, row_id: UUID) -> bool:
-    marker = await session.get(SyncTombstone, (table, row_id))
-
-    if marker is not None and marker.owner_user_id != user_id:
-        raise ForbiddenError("Cannot access another user's deleted entity")
-
-    return marker is not None
+    return await session.get(SyncTombstone, (user_id, table, row_id)) is not None

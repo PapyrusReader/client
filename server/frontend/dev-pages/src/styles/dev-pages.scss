@@ -272,7 +272,7 @@ label {
   color: var(--muted);
 }
 
-input,
+input:not([type="checkbox"]),
 textarea,
 button {
   width: 100%;
@@ -288,7 +288,7 @@ button {
     opacity 140ms ease;
 }
 
-input:focus,
+input:not([type="checkbox"]):focus,
 textarea:focus {
   outline: none;
   border-color: var(--accent);

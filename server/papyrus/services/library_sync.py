@@ -133,17 +133,19 @@ async def validate_references(
     target: MutationTarget,
     values: dict[str, Any],
     *,
-    deleting: bool = False,
+    allow_missing: bool = False,
 ) -> bool:
     """Check every reference even when another parent has a deletion marker."""
     stale = False
 
     for field, parent_table, ref in parent_references(target, values):
-        parent = await owned_row(session, target.user_id, parent_table, ref)
-        deleted = await tombstoned(session, target.user_id, parent_table, ref)
-        stale |= deleted
+        if await tombstoned(session, target.user_id, parent_table, ref):
+            stale = True
+            continue
 
-        if deleted or deleting:
+        parent = await owned_row(session, target.user_id, parent_table, ref)
+
+        if allow_missing:
             continue
 
         if parent is None:
@@ -188,23 +190,25 @@ async def apply_membership_mutation(
 ) -> int:
     """A membership is identified by its parents, and may be added again after removal."""
     bind_membership_keys(mutation, payload)
-    row = await owned_row(session, user_id, mutation.table, mutation.id)
-    target = MutationTarget(user_id, mutation.table, mutation.id, row)
     operation = mutation.op.upper()
+    pair = MutationTarget(user_id, mutation.table, mutation.id, None)
 
-    if operation == "PATCH" and row is None:
+    if await validate_references(session, pair, payload, allow_missing=operation != "PUT"):
         return 0
 
-    if operation != "DELETE":
-        return await validate_and_write_row(session, target, payload)
+    row = await owned_row(session, user_id, mutation.table, mutation.id)
 
-    await validate_references(session, target, payload, deleting=True)
+    if row is None and operation != "PUT":
+        return 0
 
-    if target.row is not None:
-        model = MODELS[target.table]
-        await session.execute(delete(model).where(model.id == target.row_id))
+    if operation == "DELETE":
+        model = MODELS[mutation.table]
+        await session.execute(delete(model).where(model.id == mutation.id))
+    else:
+        target = MutationTarget(user_id, mutation.table, mutation.id, row)
+        await persist_library_row(session, target, converted_values(mutation.table, payload))
 
-    return int(row is not None)
+    return 1
 
 
 async def validate_book_media(session: AsyncSession, target: MutationTarget, values: dict[str, Any]) -> None:
@@ -271,12 +275,16 @@ async def persist_library_row(session: AsyncSession, target: MutationTarget, val
     await session.flush()
 
 
+def converted_values(table: str, payload: dict[str, Any]) -> dict[str, Any]:
+    columns = MODELS[table].__table__.columns
+    return {key: convert_value(columns[key], value) for key, value in payload.items()}
+
+
 async def validate_and_write_row(session: AsyncSession, target: MutationTarget, payload: dict[str, Any]) -> int:
     if target.table in TRACKING_SCHEMAS:
         payload = await validate_tracking_mutation(session, target, payload)
 
-    columns = MODELS[target.table].__table__.columns
-    values = {key: convert_value(columns[key], value) for key, value in payload.items()}
+    values = converted_values(target.table, payload)
 
     if await validate_references(session, target, values):
         return 0
@@ -295,14 +303,15 @@ async def resolve_entity(
     user_id: UUID,
     mutation: PowerSyncCrudMutation,
 ) -> MutationTarget | None:
-    """Ignore stale writes after verifying ownership of the live row and its tombstone."""
+    """The owner may have deleted this ID before another account reused it."""
     table = mutation.table
     row_id = uuid_value(mutation.id, "id")
-    row = await owned_row(session, user_id, table, row_id)
-    operation = mutation.op.upper()
 
     if await tombstoned(session, user_id, table, row_id):
         return None
+
+    row = await owned_row(session, user_id, table, row_id)
+    operation = mutation.op.upper()
 
     if table == "statistics_resets":
         if row_id != user_id or operation == "DELETE":

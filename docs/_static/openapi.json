@@ -1317,6 +1317,7 @@
             "items": {
               "$ref": "#/components/schemas/BookCreate"
             },
+            "maxItems": 100,
             "title": "Books",
             "type": "array"
           }
@@ -13142,6 +13143,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "413": {
+            "description": "Upload exceeds the storage limit"
           },
           "422": {
             "content": {

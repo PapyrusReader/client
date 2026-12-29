@@ -6,8 +6,18 @@ export interface OutcomeState {
   at?: string;
 }
 
-export function renderJson(target: HTMLElement, value: unknown): void {
-  target.textContent = JSON.stringify(value, null, 2);
+export function renderJson(target: HTMLElement, value: unknown, showTokens = false): void {
+  target.textContent = JSON.stringify(value, (key, entry) => {
+    if (/password|authorization_url|^input$/i.test(key)) {
+      return "[hidden]";
+    }
+
+    if (!showTokens && /token/i.test(key)) {
+      return "[hidden]";
+    }
+
+    return entry;
+  }, 2);
 }
 
 export function formatTimestamp(timestamp: string | undefined): string {
