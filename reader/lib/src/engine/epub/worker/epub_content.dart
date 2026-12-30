@@ -4,6 +4,9 @@ import 'package:characters/characters.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as parser;
 
+import 'epub_styles.dart';
+import 'epub_tables.dart';
+
 final _pageLabel = RegExp(
   r'^(?:page\s*)?[{\[]?(\d+)[}\]]?$',
   caseSensitive: false,
@@ -15,9 +18,20 @@ int? parsePageNumber(String? label) {
   return number != null && number > 0 ? number : null;
 }
 
+// In HTML, a self-closing XHTML title otherwise consumes the entire body.
+final _emptyTitle = RegExp(
+  r"""<title(?:\s(?:[^>"'/]|"[^"]*"|'[^']*')*)?/>""",
+  caseSensitive: false,
+);
+
 /// Guard both the HTML library's recursive selectors and the semantic walk.
 Document parseEpubMarkup(String html) {
-  final document = parser.parse(html);
+  final document = parser.parse(
+    html.replaceAllMapped(_emptyTitle, (match) {
+      final tag = match[0]!;
+      return '${tag.substring(0, tag.length - 2)}></title>';
+    }),
+  );
   const maxDepth = 128;
 
   void checkDepth(Node node, int depth) {
@@ -36,19 +50,28 @@ Document parseEpubMarkup(String html) {
   return document;
 }
 
-/// Serializable semantic runs. Offsets refer to this normalized content stream,
-/// not screen pages; publisher layout and typography never enter the worker.
+/// Styling never changes the normalized text used for anchors and locators.
 Map<String, Object?> collectEpubContent(
   String html, {
   Map<int, int>? pageBreaks,
+  EpubStyles? styles,
 }) {
-  final body = parseEpubMarkup(html).body;
+  final document = parseEpubMarkup(html);
+  final body = document.body;
+  final properties = styles?.resolve(document);
+  var paragraph = const <String, Object?>{};
   final blocks = <Map<String, Object?>>[];
   final anchors = <String, int>{};
   var offset = 0;
   final runs = <Map<String, Object?>>[];
   String kind = 'p';
   var preformatted = false;
+  EpubTable? table;
+  var tableId = 0;
+  var nestedTables = 0;
+  int currentOffset() =>
+      offset +
+      runs.fold<int>(0, (sum, run) => sum + (run['text'] as String).length);
   final listCounters = <Element, int>{};
 
   String listMarker(Element item) {
@@ -70,62 +93,174 @@ Map<String, Object?> collectEpubContent(
     return '$number. ';
   }
 
+  // Split display fragments at a rule only after normalizing the complete
+  // paragraph. Rules never create or consume a character in the locator.
+  final dividers = <int, List<Map<String, Object?>>>{};
+
   void flush() {
-    if (runs.isEmpty) return;
+    if (!runs.any((run) => (run['text'] as String).trim().isNotEmpty)) {
+      blocks.addAll(dividers.values.expand((rules) => rules));
+      dividers.clear();
+      runs.clear();
+      return;
+    }
+
     final length = runs.fold<int>(
       0,
       (sum, run) => sum + (run['text'] as String).length,
     );
-    if (runs.any((run) => (run['text'] as String).trim().isNotEmpty)) {
-      final text = runs.map((run) => run['text'] as String).join();
-      final boundaries = <int>[0];
-      var position = 0;
-      for (final grapheme in text.characters) {
-        position += grapheme.length;
-        boundaries.add(position);
-      }
-      var start = 0;
-      var boundaryIndex = 0;
-      while (start < length) {
-        var end = math.min(start + 4096, length);
-        if (end < length) {
-          final space = text.substring(start, end).lastIndexOf(RegExp(r'\s'));
-          if (space > 2048) end = start + space + 1;
-          while (boundaryIndex + 1 < boundaries.length &&
-              boundaries[boundaryIndex + 1] <= end) {
-            boundaryIndex++;
-          }
-          end = boundaries[boundaryIndex];
-          if (end <= start) end = boundaries[++boundaryIndex];
-        }
-        var runOffset = 0;
-        final slice = <Map<String, Object?>>[];
-        for (final run in runs) {
-          final value = run['text'] as String;
-          final from = math.max(0, start - runOffset);
-          final to = math.min(value.length, end - runOffset);
-          if (to > from) slice.add({...run, 'text': value.substring(from, to)});
-          runOffset += value.length;
-          if (runOffset >= end) break;
-        }
-        blocks.add({
-          'kind': kind,
-          'offset': offset + start,
-          'length': end - start,
-          'runs': slice,
-          'paragraphEnd': end == length,
-        });
-        start = end;
-      }
-      offset += length + 1;
+    final text = runs.map((run) => run['text'] as String).join();
+    final boundaries = <int>[0];
+    var position = 0;
+    for (final grapheme in text.characters) {
+      position += grapheme.length;
+      boundaries.add(position);
     }
+    var start = 0;
+    var boundaryIndex = 0;
+    while (start < length) {
+      if (dividers.remove(offset + start) case final rules?) {
+        blocks.addAll(rules);
+      }
+      final limit = dividers.isEmpty ? length : dividers.keys.first - offset;
+      var end = math.min(start + 4096, limit);
+      if (end < limit) {
+        final space = text.substring(start, end).lastIndexOf(RegExp(r'\s'));
+        if (space > 2048) end = start + space + 1;
+        while (boundaryIndex + 1 < boundaries.length &&
+            boundaries[boundaryIndex + 1] <= end) {
+          boundaryIndex++;
+        }
+        end = boundaries[boundaryIndex];
+        if (end <= start) end = boundaries[++boundaryIndex];
+      }
+      var runOffset = 0;
+      final slice = <Map<String, Object?>>[];
+      for (final run in runs) {
+        final value = run['text'] as String;
+        final from = math.max(0, start - runOffset);
+        final to = math.min(value.length, end - runOffset);
+        if (to > from) slice.add({...run, 'text': value.substring(from, to)});
+        runOffset += value.length;
+        if (runOffset >= end) break;
+      }
+      blocks.add({
+        'kind': kind,
+        ..._paragraphFormatting(paragraph, start),
+        'offset': offset + start,
+        'length': end - start,
+        'runs': slice,
+        'paragraphEnd': end == length,
+      });
+      start = end;
+    }
+    blocks.addAll(dividers.values.expand((rules) => rules));
+    dividers.clear();
+    offset += length + 1;
     runs.clear();
   }
 
   void text(String value, Map<String, Object?> style) {
     if (!preformatted) value = value.replaceAll(RegExp(r'\s+'), ' ');
     if (runs.isEmpty && !preformatted) value = value.trimLeft();
-    if (value.isNotEmpty) runs.add({'text': value, ...style});
+    if (value.isNotEmpty) {
+      runs.add({
+        'text': value,
+        'font': ?styles?.fonts.slot(style),
+        for (final key in [
+          'bold',
+          'italic',
+          'underline',
+          'strike',
+          'code',
+          'link',
+          'href',
+        ])
+          if (style.containsKey(key)) key: style[key],
+        if (style['scale'] != paragraph['scale']) 'scale': style['scale'],
+      });
+    }
+  }
+
+  void recordAnchor(Element node) {
+    final id = node.id.isEmpty ? node.attributes['name'] : node.id;
+    final pageBreak =
+        pageBreaks != null &&
+        (node.attributes['epub:type']
+                    ?.split(RegExp(r'\s+'))
+                    .contains('pagebreak') ==
+                true ||
+            node.attributes['role'] == 'doc-pagebreak');
+
+    if (id != null && id.isNotEmpty || pageBreak) {
+      final position = currentOffset();
+
+      if (id != null && id.isNotEmpty) anchors[id] = position;
+
+      if (pageBreak) {
+        final number =
+            parsePageNumber(node.attributes['title']) ??
+            parsePageNumber(node.attributes['aria-label']) ??
+            parsePageNumber(node.text);
+
+        if (number != null) pageBreaks[position] = number;
+      }
+    }
+  }
+
+  void addImage(Element node, Map<String, Object?> style) {
+    final src = node.attributes['src'];
+
+    final path = node.attributes['data-papyrus-image'];
+    if (src == null && path == null) {
+      return;
+    }
+
+    blocks.add({
+      'kind': 'image',
+      'offset': offset,
+      'length': 1,
+      'src': ?src,
+      'imagePath': ?path,
+      'href': ?style['href'],
+      'alt': node.attributes['alt'] ?? 'Illustration',
+      'aspect': _imageAspect(node),
+      if (properties != null)
+        'style': {
+          'align': style['align'] ?? 'center',
+          'boxes': _imageBoxes(node, properties, style),
+        },
+    });
+    offset += 2;
+  }
+
+  void addRule(Element node, Map<String, String>? declarations) {
+    final rule = epubRuleStyle(node, declarations);
+    if (rule == null) return;
+    final at = currentOffset();
+    final divider = <String, Object?>{
+      'kind': 'hr',
+      'offset': at,
+      'length': 0,
+      'imagePath': ?rule.remove('imagePath'),
+      'style': rule,
+    };
+
+    table?.recordRule(divider);
+
+    if (runs.isEmpty) {
+      blocks.add(divider);
+    } else {
+      (dividers[at] ??= []).add(divider);
+    }
+  }
+
+  // Coalesce adjacent CSS breaks, including empty divider paragraphs.
+  // Publisher page numbers are recorded independently in recordAnchor.
+  void pageBoundary() {
+    if (blocks.isNotEmpty && runs.isEmpty) {
+      blocks.last['breakAfter'] = true;
+    }
   }
 
   void visit(Node node, Map<String, Object?> inherited) {
@@ -157,63 +292,68 @@ Map<String, Object?> collectEpubContent(
       kind = tag;
       preformatted = tag == 'pre';
     }
-    final id = node.id.isEmpty ? node.attributes['name'] : node.id;
-    final pageBreak =
-        pageBreaks != null &&
-        (node.attributes['epub:type']
-                    ?.split(RegExp(r'\s+'))
-                    .contains('pagebreak') ==
-                true ||
-            node.attributes['role'] == 'doc-pagebreak');
 
-    if (id != null && id.isNotEmpty || pageBreak) {
-      final position =
-          offset +
-          runs.fold<int>(0, (sum, run) => sum + (run['text'] as String).length);
+    recordAnchor(node);
 
-      if (id != null && id.isNotEmpty) anchors[id] = position;
-
-      if (pageBreak) {
-        final number =
-            parsePageNumber(node.attributes['title']) ??
-            parsePageNumber(node.attributes['aria-label']) ??
-            parsePageNumber(node.text);
-
-        if (number != null) pageBreaks[position] = number;
-      }
-    }
-    final style = <String, Object?>{...inherited};
-    if (const {'strong', 'b', 'th'}.contains(tag)) style['bold'] = true;
-    if (const {'em', 'i'}.contains(tag)) style['italic'] = true;
-    if (tag == 'u' || (tag == 'a' && node.attributes['href'] != null)) {
-      style['underline'] = true;
-    }
-    if (tag == 'a' && node.attributes['href'] != null) style['link'] = true;
-    if (tag == 's' || tag == 'del') style['strike'] = true;
-    if (tag == 'code' || tag == 'pre') style['code'] = true;
-    if (tag == 'br') runs.add({'text': '\n', ...style});
-    if (tag == 'li') text(listMarker(node), style);
-    if (tag == 'td' || tag == 'th') {
-      if (runs.isNotEmpty) text('  |  ', style);
-    }
     if (tag == 'img') {
       flush();
-      final src = node.attributes['src'];
-      if (src != null) {
-        final width = double.tryParse(node.attributes['width'] ?? '');
-        final height = double.tryParse(node.attributes['height'] ?? '');
-        blocks.add({
-          'kind': 'image',
-          'offset': offset,
-          'length': 1,
-          'src': src,
-          'alt': node.attributes['alt'] ?? 'Illustration',
-          'aspect': width != null && height != null && width > 0 && height > 0
-              ? width / height
-              : 1.5,
-        });
-        offset += 2;
+    }
+
+    final declarations = properties?[node];
+
+    if (tag == 'hr' && _hiddenRule(node, properties)) {
+      return;
+    }
+
+    final canBreak =
+        isBlock ||
+        const {
+          'img',
+          'section',
+          'article',
+          'hr',
+          'header',
+          'footer',
+          'aside',
+        }.contains(tag);
+
+    if (canBreak && forcesEpubPage(declarations?['break-before'])) {
+      pageBoundary();
+    }
+
+    if (tag == 'hr') addRule(node, declarations);
+
+    final style = _elementStyle(node, inherited, declarations);
+    final previousParagraph = paragraph;
+
+    if (isBlock) {
+      paragraph = epubParagraphStyle(style, declarations);
+    }
+
+    if (tag == 'br') runs.add({'text': '\n', ...style});
+    if (tag == 'li') text(listMarker(node), style);
+
+    if (runs.isNotEmpty && (tag == 'td' || tag == 'th')) {
+      text('  |  ', style);
+    }
+
+    if (tag == 'table') {
+      if (table == null) {
+        table = EpubTable(tableId++);
+      } else {
+        nestedTables++;
       }
+    }
+    final row = nestedTables == 0 && tag == 'tr' ? table : null;
+    final cell = nestedTables == 0 && (tag == 'td' || tag == 'th')
+        ? table
+        : null;
+    final first = blocks.length;
+    final start = offset;
+    row?.startRow();
+    cell?.startCell(node, declarations, currentOffset());
+    if (tag == 'img') {
+      addImage(node, style);
     } else {
       for (final child in node.nodes) {
         visit(child, style);
@@ -221,16 +361,166 @@ Map<String, Object?> collectEpubContent(
     }
     if (isBlock) {
       flush();
+      paragraph = previousParagraph;
       kind = previousKind;
       preformatted = previousPre;
+    }
+
+    cell?.finishCell(currentOffset());
+    row?.finishRow(blocks, first, start, offset);
+    if (tag == 'table') {
+      if (nestedTables > 0) {
+        nestedTables--;
+      } else {
+        table = null;
+      }
+    }
+
+    if (canBreak && forcesEpubPage(declarations?['break-after'])) {
+      pageBoundary();
     }
   }
 
   if (body != null) {
+    final inherited = <String, Object?>{};
+
+    for (final element in [document.documentElement, body]) {
+      if (element != null) recordAnchor(element);
+      if (properties?[element] case final declarations?) {
+        applyEpubStyle(inherited, declarations);
+      }
+    }
+
+    paragraph = epubParagraphStyle(inherited, null);
+
     for (final node in body.nodes) {
-      visit(node, const {});
+      visit(node, inherited);
     }
   }
   flush();
-  return {'blocks': blocks, 'anchors': anchors, 'length': offset};
+  return {
+    'blocks': blocks,
+    'anchors': anchors,
+    'length': offset,
+    if (styles != null && styles.fonts.candidates.isNotEmpty)
+      'fonts': styles.fonts.candidates,
+  };
+}
+
+bool _hiddenRule(Element rule, Map<Element, Map<String, String>>? properties) {
+  for (Element? node = rule; node != null; node = node.parent) {
+    final css = properties?[node];
+
+    if (node.attributes.containsKey('hidden') ||
+        css?['display'] == 'none' ||
+        css?['visibility'] == 'hidden') {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+double? _imageAspect(Element node) {
+  final measured = double.tryParse(
+    node.attributes['data-papyrus-aspect'] ?? '',
+  );
+
+  if (measured != null && measured.isFinite && measured > 0) {
+    return measured;
+  }
+
+  final width = double.tryParse(node.attributes['width'] ?? '') ?? 0;
+  final height = double.tryParse(node.attributes['height'] ?? '') ?? 0;
+  final ratio = width / height;
+  return ratio.isFinite && ratio > 0 ? ratio : null;
+}
+
+// Preserve the containing boxes of an illustration. A full-width image
+// inside a narrow wrapper must be measured against that wrapper.
+List<Map<String, Object?>> _imageBoxes(
+  Element image,
+  Map<Element, Map<String, String>> properties,
+  Map<String, Object?> style,
+) {
+  final boxes = <Map<String, Object?>>[];
+  final scale = style['scale'] as double? ?? 1.0;
+  var first = true;
+  var last = true;
+
+  for (
+    Element? node = image;
+    node != null && node.localName != 'body';
+    node = node.parent
+  ) {
+    final box = epubImageBox(node, properties[node], scale);
+
+    if (!first) {
+      box.remove('top');
+      box.remove('padding-top');
+    }
+
+    if (!last) {
+      box.remove('bottom');
+      box.remove('padding-bottom');
+    }
+
+    if (box.isNotEmpty) boxes.add(box);
+    first = first && node.previousElementSibling == null;
+    last = last && node.nextElementSibling == null;
+  }
+
+  return boxes.reversed.toList();
+}
+
+Map<String, Object?> _elementStyle(
+  Element node,
+  Map<String, Object?> inherited,
+  Map<String, String>? declarations,
+) {
+  final tag = node.localName;
+  final link = tag == 'a' && node.attributes.containsKey('href');
+
+  final heading = const {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}.contains(tag);
+
+  final style = <String, Object?>{
+    ...inherited,
+    if (const {'strong', 'b', 'th'}.contains(tag)) 'bold': true,
+    if (const {'em', 'i'}.contains(tag)) 'italic': true,
+    if (tag == 'u' || link) 'underline': true,
+    if (link) ...{'link': true, 'href': node.attributes['href']},
+    if (tag == 's' || tag == 'del') 'strike': true,
+    if (tag == 'code' || tag == 'pre') 'code': true,
+  };
+
+  if (heading) {
+    // The renderer supplies heading defaults unless the heading overrides them.
+    style.remove('bold');
+
+    if (declarations?['font-size'] == null) {
+      style.remove('scale');
+    }
+  }
+
+  if (declarations != null) {
+    applyEpubStyle(style, declarations);
+  }
+
+  return style;
+}
+
+// Long paragraphs are split into worker blocks before pagination.
+Map<String, Object?> _paragraphFormatting(
+  Map<String, Object?> paragraph,
+  int start,
+) {
+  if (paragraph.isEmpty) {
+    return const {};
+  }
+
+  return {
+    'style': start == 0
+        ? paragraph
+        : {...paragraph, 'indent': 0.0, 'top': 0.0, 'padding-top': 0.0},
+  };
 }

@@ -22,8 +22,8 @@ final class _PreparedSpread {
       (layout.complete && index * columns < layout.pages.length);
 
   // The layout is unique to this spine, document revision and text geometry.
-  (EpubPageLayout, int) get key =>
-      (layout, layout.pages[index * columns].offset);
+  // A separator-only page can share its text offset with the next page.
+  (EpubPageLayout, int) get key => (layout, index);
 
   _PreparedSpread at(int index) =>
       _PreparedSpread(spine, index, layout, chapter, columns);
@@ -575,6 +575,7 @@ final class _PageDrag extends HorizontalDragGestureRecognizer {
   @override
   bool isPointerAllowed(PointerEvent event) =>
       host._selectedText.isEmpty &&
+      !host._overWideTable(event.position) &&
       (event.kind != PointerDeviceKind.mouse ||
           host._canStartMouseDrag(event.position)) &&
       super.isPointerAllowed(event);

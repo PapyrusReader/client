@@ -5,6 +5,7 @@ final class ReaderCapabilities {
     this.supportsPagination = false,
     this.supportsScrolling = false,
     this.supportsTextCustomization = false,
+    this.supportsPublisherFonts = false,
     this.supportsColumnMode = false,
     this.supportsPageTurnAnimation = false,
     this.supportsLinkHighlighting = false,
@@ -16,11 +17,13 @@ final class ReaderCapabilities {
   factory ReaderCapabilities.forFormat(
     ReaderFormat format, {
     bool linkTools = true,
+    bool publisherFonts = true,
     bool pageTurnAnimation = true,
   }) => ReaderCapabilities(
     supportsPagination: true,
     supportsScrolling: true,
     supportsTextCustomization: format.isReflowable,
+    supportsPublisherFonts: publisherFonts && format == ReaderFormat.epub,
     supportsColumnMode: true,
     supportsColumnsInScroll: !format.isReflowable,
     supportsPageTurnAnimation: pageTurnAnimation,
@@ -33,6 +36,7 @@ final class ReaderCapabilities {
   final bool supportsPagination;
   final bool supportsScrolling;
   final bool supportsTextCustomization;
+  final bool supportsPublisherFonts;
   final bool supportsColumnMode;
   final bool supportsPageTurnAnimation;
   final bool supportsLinkHighlighting;
@@ -46,6 +50,7 @@ final class ReaderCapabilities {
           supportsPagination == other.supportsPagination &&
           supportsScrolling == other.supportsScrolling &&
           supportsTextCustomization == other.supportsTextCustomization &&
+          supportsPublisherFonts == other.supportsPublisherFonts &&
           supportsColumnMode == other.supportsColumnMode &&
           supportsPageTurnAnimation == other.supportsPageTurnAnimation &&
           supportsLinkHighlighting == other.supportsLinkHighlighting;
@@ -57,6 +62,7 @@ final class ReaderCapabilities {
     supportsPagination,
     supportsScrolling,
     supportsTextCustomization,
+    supportsPublisherFonts,
     supportsColumnMode,
     supportsPageTurnAnimation,
     supportsLinkHighlighting,

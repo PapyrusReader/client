@@ -116,7 +116,7 @@ void main() {
         expect(restored.interfaceTextEnlargement, 2);
         expect(restored.boldInterfaceText, isTrue);
         expect(restored.dyslexiaFont, isTrue);
-        expect(restored.readerPreferences(ReaderFormat.epub, theme.colorScheme).fontFamily, 'Literata');
+        expect(restored.readerPreferences(ReaderFormat.epub, theme.colorScheme).usesPublisherFont, isTrue);
       });
     }
   }

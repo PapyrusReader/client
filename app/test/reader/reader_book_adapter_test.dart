@@ -178,6 +178,16 @@ void main() {
       expect(reopened.pdfView('server-a/user-a', 'another-book'), isEmpty);
     });
 
+    test('keeps an explicit Literata choice when migrating older book settings', () async {
+      SharedPreferences.setMockInitialValues({
+        'book_reader_preferences': jsonEncode({'font': 'Literata'}),
+        'default_font': 'sans-serif',
+      });
+      final provider = PreferencesProvider(await SharedPreferences.getInstance());
+      final preferences = provider.readerPreferences(ReaderFormat.epub, const ColorScheme.light());
+      expect(preferences.fontFamily, 'Literata');
+    });
+
     test('persists reader setting changes as application defaults', () async {
       SharedPreferences.setMockInitialValues({});
       final provider = PreferencesProvider(await SharedPreferences.getInstance());
@@ -240,11 +250,13 @@ void main() {
       const light = ColorScheme.light();
       const dark = ColorScheme.dark();
       final initial = provider.readerPreferences(ReaderFormat.epub, light);
+      expect(initial.usesPublisherFont, isTrue);
+      expect(initial.baseFontFamily, 'Literata');
       provider.saveReaderPreferences(ReaderFormat.epub, initial.copyWith(fontSize: 24));
       final updated = provider.readerPreferences(ReaderFormat.epub, dark);
       expect(updated.backgroundColor, dark.surface);
       expect(updated.foregroundColor, dark.onSurface);
-      expect(updated.fontFamily, 'Literata');
+      expect(updated.usesPublisherFont, isTrue);
       expect(updated.fontSize, 24);
     });
   });

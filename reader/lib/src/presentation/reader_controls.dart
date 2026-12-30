@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../domain/reader_document.dart';
 import '../domain/pdf_reader_tools.dart';
+import 'reader_history_controls.dart';
 import 'reader_pdf_controls.dart';
 import 'reader_theme_data.dart';
 
@@ -149,6 +150,7 @@ final class ReaderToolbar extends StatelessWidget {
     required this.isWide,
     this.actions = const [],
     this.pdfTools,
+    this.history,
     this.onSearch,
     this.compactPdf = false,
   });
@@ -163,6 +165,7 @@ final class ReaderToolbar extends StatelessWidget {
   final bool isWide;
   final List<Widget> actions;
   final PdfReaderTools? pdfTools;
+  final ReaderHistoryControls? history;
   final VoidCallback? onSearch;
   final bool compactPdf;
 
@@ -231,6 +234,17 @@ final class ReaderToolbar extends StatelessWidget {
         scrolledUnderElevation: 0,
         leading: leading,
         actions: [
+          if (history case final controls?)
+            if (isWide) ...[
+              controls.back(),
+              controls.forward(),
+            ] else
+              ReaderActionsMenu(
+                children: [
+                  controls.back(inMenu: true),
+                  controls.forward(inMenu: true),
+                ],
+              ),
           ...actions,
           ReaderIconButton(
             key: const ValueKey('reader-toc-button'),

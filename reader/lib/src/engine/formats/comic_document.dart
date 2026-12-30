@@ -7,7 +7,7 @@ import 'package:koni_archive_core/koni_archive_core.dart' as rar;
 import 'package:koni_rar/koni_rar.dart';
 import 'package:pdf/pdf.dart';
 
-import 'archive_image.dart';
+import 'archive_resource.dart';
 
 const _maxEntries = 4096;
 const _maxPages = 1500;
@@ -212,7 +212,7 @@ void _readZip(Uint8List bytes, _ComicDocument comic) {
   pages.sort((left, right) => compareComicPaths(left.filename, right.filename));
 
   for (final page in pages) {
-    comic.addPage(readArchiveImage(page, _maxPageBytes));
+    comic.addPage(readArchiveResource(page, _maxPageBytes));
   }
 }
 

@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'reader_history.dart';
+
 enum PdfFitMode { page, width, custom }
 
 /// Device-local viewing preferences, separate from the synchronized reading locator.
@@ -68,15 +70,13 @@ final class PdfSearchMatch {
 }
 
 /// Optional PDF tools. Custom facades need not expose these controls.
-abstract class PdfReaderTools extends ChangeNotifier {
+abstract class PdfReaderTools extends ChangeNotifier implements ReaderHistory {
   bool get isReady;
   int get pageCount;
   int get pageNumber;
   double get zoom;
   double get minimumZoom;
   double get maximumZoom;
-  bool get canReturn;
-  bool get canGoForward;
   bool get searching;
   String get query;
   List<PdfSearchMatch> get matches;
@@ -91,9 +91,11 @@ abstract class PdfReaderTools extends ChangeNotifier {
   Future<void> goToPage(int pageNumber);
 
   /// Restore the view before the last page, search, or internal-link jump.
+  @override
   Future<void> returnToPrevious();
 
   /// Revisit a location left via [returnToPrevious]. New jumps clear this stack.
+  @override
   Future<void> goForward();
   void search(String query);
   Future<void> selectMatch(int index);

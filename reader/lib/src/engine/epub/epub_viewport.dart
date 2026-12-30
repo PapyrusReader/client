@@ -69,6 +69,26 @@ final class _EpubViewportState extends State<_EpubViewport>
     return fragments;
   }
 
+  bool _overWideTable(Offset position) {
+    var found = false;
+    void visit(Element element) {
+      if (found) return;
+      final child = element.widget;
+      if (child is EpubSpreadSelection && !child.active) return;
+      if (child is EpubWideTable) {
+        final box = element.findRenderObject();
+        if (box is RenderBox && box.hasSize) {
+          found = box.size.contains(box.globalToLocal(position));
+        }
+        return;
+      }
+      if (child is! EpubSelectionFragment) element.visitChildElements(visit);
+    }
+
+    (_selectionKey.currentContext ?? context).visitChildElements(visit);
+    return found;
+  }
+
   bool _canStartMouseDrag(Offset position) {
     if (_selectedText.isNotEmpty) return false;
     final viewport =
@@ -309,6 +329,8 @@ final class _EpubViewportState extends State<_EpubViewport>
     _restoring = true;
     _pageIndex = target ~/ _columns;
 
+    revealEpubTableColumn(pages[target], engine.locator, engine._tableOffsets);
+
     if (_scrollLayout case final layout?) {
       _resetScrollController(layout, target);
     }
@@ -459,7 +481,7 @@ final class _EpubViewportState extends State<_EpubViewport>
 
     final pages = await _measure(
       spine,
-      EpubContentBlocks(chapter['blocks'] as List),
+      widget.engine._chapterBlocks(chapter),
       toEnd: direction < 0,
       cancelled: cancelled,
     );
@@ -1038,6 +1060,7 @@ final class _EpubViewportState extends State<_EpubViewport>
 
     final content = ReaderPageWheel(
       canTurn: (delta) => ready && _canTurnWithWheel(delta),
+      horizontalScrollAt: _overWideTable,
       onScroll: scrolling ? _scrollBy : null,
       onTurn: _turnWithWheel,
       child: _pageSurface(width, display, ready),
@@ -1097,7 +1120,7 @@ final class _EpubViewportState extends State<_EpubViewport>
           alignment: Alignment.topCenter,
           child: SizedBox(
             width: width,
-            child: _page(layout.pages[index], preferences, scroll: true),
+            child: _page(layout.pages[index], preferences),
           ),
         ),
         childCount: layout.pages.length,
@@ -1163,34 +1186,51 @@ final class _EpubViewportState extends State<_EpubViewport>
     ],
   );
 
-  Widget _page(
-    EpubRichPage page,
-    ReaderPreferences preferences, {
-    bool scroll = false,
-    int? spine,
-  }) {
+  Future<void> _followLink(String href) async {
+    if (_preparing || _selectedText.isNotEmpty) return;
+    final interactions = ReaderInteractionScope.maybeOf(context);
+    try {
+      await widget.engine.followLink(
+        href,
+        confirmNavigation: interactions?.confirmNavigation,
+      );
+    } on ReaderException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+  }
+
+  Widget _page(EpubRichPage page, ReaderPreferences preferences, {int? spine}) {
+    final chapter = spine ?? widget.engine.locator.spineIndex;
     final highlights =
         ReaderInteractionScope.maybeOf(context)?.highlights.where((highlight) {
           final start = highlight.selection.start;
-          return start is EpubReaderLocator &&
-              start.spineIndex == (spine ?? widget.engine.locator.spineIndex);
+          return start is EpubReaderLocator && start.spineIndex == chapter;
         }).toList() ??
         const <ReaderHighlight>[];
 
-    final children = [
-      for (final fragment in page.fragments)
-        Padding(
-          padding: EdgeInsets.only(bottom: fragment.spacing(preferences)),
-          child: buildEpubFragment(
-            fragment,
-            preferences,
-            highlights: highlights,
-          ),
+    final children = buildEpubPageChildren(
+      page,
+      preferences,
+      tableVisit: (spine: chapter, offsets: widget.engine._tableOffsets),
+      render: (fragment) => Padding(
+        padding: EdgeInsets.only(bottom: fragment.spacing(preferences)),
+        child: buildEpubFragment(
+          fragment,
+          preferences,
+          highlights: highlights,
+          worker: widget.engine._worker,
+          onLink: _followLink,
         ),
-    ];
+      ),
+    );
+
     return Padding(
       padding: preferences.pageMargins,
-      child: scroll
+      child: preferences.layoutMode == ReaderLayoutMode.scroll
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: children,

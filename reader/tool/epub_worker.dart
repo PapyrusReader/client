@@ -44,8 +44,13 @@ Map<String, Object?> _request(Map request, int id) {
   final argument = request['bytes'] ?? request['argument'];
   final command = request['command'];
 
-  if (command is! String ||
-      (command == 'chapter' ? argument is! int : argument is! Uint8List)) {
+  final validArgument = switch (command) {
+    'chapter' => argument is int,
+    'font' || 'image' => argument is String,
+    _ => argument is Uint8List,
+  };
+
+  if (command is! String || !validArgument) {
     throw const FormatException();
   }
 
@@ -61,7 +66,10 @@ void _send(Map<String, Object?> response) {
     scope.postMessage(
       {
         'id': response['id'],
-        'result': {'bytes': bytes.toJS},
+        'result': {
+          'bytes': bytes.toJS,
+          if (result['family'] case final String family) 'family': family,
+        },
       }.jsify(),
       [bytes.buffer.toJS].toJS,
     );

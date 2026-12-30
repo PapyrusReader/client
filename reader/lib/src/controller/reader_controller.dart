@@ -36,6 +36,12 @@ final class ReaderController extends ChangeNotifier {
 
   ReaderSnapshot get snapshot => _snapshot;
   PdfReaderTools? get pdfTools => _engine?.pdfTools;
+
+  ReaderHistory? get history => switch (_engine) {
+    final ReaderHistory history => history,
+    _ => pdfTools,
+  };
+
   ({Object token, ReaderNavigationCause cause})? _navigationCommand;
   ReaderNavigationCause navigationCause = ReaderNavigationCause.restore;
 
@@ -231,7 +237,9 @@ final class ReaderController extends ChangeNotifier {
     if (engine != null) {
       if (engine.snapshot.locator != _snapshot.locator) {
         navigationCause =
-            _navigationCommand?.cause ?? ReaderNavigationCause.viewport;
+            engine.snapshot.navigationCause ??
+            _navigationCommand?.cause ??
+            ReaderNavigationCause.viewport;
       }
       _publish(engine.snapshot);
     }
@@ -245,11 +253,9 @@ final class ReaderController extends ChangeNotifier {
     final previous = _snapshot;
     _snapshot = next;
 
-    if (next.locator != null && next.locator != previous.locator) {
-      _invokeObserver(
-        () => onLocatorChanged?.call(next.locator!),
-        'onLocatorChanged',
-      );
+    final resume = next.resumeLocator;
+    if (resume != null && resume != previous.resumeLocator) {
+      _invokeObserver(() => onLocatorChanged?.call(resume), 'onLocatorChanged');
     }
     if (next.preferences != previous.preferences) {
       _invokeObserver(

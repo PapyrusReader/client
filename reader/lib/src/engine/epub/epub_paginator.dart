@@ -46,7 +46,7 @@ class EpubPaginator {
     var usedHeight = 0.0;
     final style = TextStyle(
       color: preferences.foregroundColor,
-      fontFamily: preferences.fontFamily,
+      fontFamily: preferences.baseFontFamily,
       fontSize: preferences.fontSize,
       height: preferences.lineHeight,
       letterSpacing: preferences.letterSpacing,
