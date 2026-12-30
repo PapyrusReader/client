@@ -36,6 +36,7 @@ import 'package:papyrus/widgets/shared/app_motion_control.dart';
 class SettingsRow extends StatelessWidget {
   /// Primary label text.
   final String label;
+  final TextStyle? labelStyle;
 
   /// Optional value text displayed below or to the right of label.
   final String? value;
@@ -53,28 +54,36 @@ class SettingsRow extends StatelessWidget {
   final bool showChevron;
   final bool enabled;
 
+  /// Keep the row visually stable when a background operation briefly disables it.
+  final bool dimWhenDisabled;
+  final EdgeInsetsGeometry padding;
+
   /// Creates a settings row widget.
   const SettingsRow({
     super.key,
     required this.label,
+    this.labelStyle,
     this.value,
     this.leading,
     this.trailing,
     this.onTap,
     this.showChevron = true,
     this.enabled = true,
+    this.dimWhenDisabled = true,
+    this.padding = const EdgeInsets.all(Spacing.sm),
   });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final title = Text(label, style: labelStyle ?? textTheme.bodyLarge);
     final showsValueAsTrailing = value != null && !showChevron && trailing == null;
 
     return Semantics(
       enabled: enabled,
       child: Opacity(
-        opacity: enabled ? 1 : 0.38,
+        opacity: enabled || !dimWhenDisabled ? 1 : 0.38,
         child: Material(
           color: Colors.transparent,
           child: InkWell(
@@ -84,22 +93,22 @@ class SettingsRow extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: TouchTargets.mobileRecommended),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: Spacing.sm, vertical: Spacing.sm),
+                padding: padding,
                 child: Row(
                   children: [
                     if (leading != null) ...[leading!, const SizedBox(width: Spacing.md)],
                     Expanded(
                       child: switch (showsValueAsTrailing) {
-                        true => Text(label, style: textTheme.bodyLarge),
+                        true => title,
                         false when value != null => Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(label, style: textTheme.bodyLarge),
+                            title,
                             const SizedBox(height: 2),
                             Text(value!, style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant)),
                           ],
                         ),
-                        false => Text(label, style: textTheme.bodyLarge),
+                        false => title,
                       },
                     ),
                     if (trailing != null)
@@ -121,6 +130,40 @@ class SettingsRow extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// A full-width action separated from the settings it affects.
+class SettingsDestructiveAction extends StatelessWidget {
+  const SettingsDestructiveAction({super.key, this.icon, required this.label, required this.onTap});
+
+  final IconData? icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Column(
+      children: [
+        const Divider(height: Spacing.lg),
+        Material(
+          type: MaterialType.transparency,
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: Spacing.sm),
+            minLeadingWidth: IconSizes.listItem,
+            minTileHeight: TouchTargets.mobileRecommended,
+            leading: icon == null ? null : Icon(icon),
+            iconColor: colors.error,
+            textColor: colors.error,
+            title: Text(label),
+            enabled: onTap != null,
+            onTap: onTap,
+          ),
+        ),
+      ],
     );
   }
 }

@@ -134,9 +134,9 @@ e-book reader application. It provides endpoints for:
 
 ## Authentication
 
-Most endpoints require authentication via JWT Bearer token. Obtain tokens
-after email verification through `{auth_base_path}/login` or the
-browser-based `{auth_base_path}/oauth/google/start` flow.
+Sign in via `{auth_base_path}/login` or `{auth_base_path}/oauth/google/start`.
+For `TWO_FACTOR_REQUIRED`, submit the challenge and an authenticator or recovery code to
+`{auth_base_path}/two-factor/login` to obtain bearer tokens.
 
 ```
 Authorization: Bearer <access_token>

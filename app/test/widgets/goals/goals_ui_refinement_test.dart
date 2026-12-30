@@ -72,33 +72,14 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  GoalsProvider provider(DataStore store) {
+  GoalsProvider provider(DataStore store, {DateTime Function()? clock}) {
     addTearDown(store.dispose);
-    final value = GoalsProvider(watchClock: false)..attach(store);
+    final value = GoalsProvider(now: clock, watchClock: false)..attach(store);
     addTearDown(value.dispose);
     return value;
   }
 
-  testWidgets('clear dates aligns with the selected date range', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.dark.copyWith(materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
-        home: Scaffold(
-          body: GoalControls(
-            child: GoalDateFilter(
-              dates: DateTimeRange(start: DateTime(2026, 11, 24), end: DateTime(2026, 11, 25)),
-              onChanged: (_) {},
-            ),
-          ),
-        ),
-      ),
-    );
-
-    final dates = tester.getCenter(find.text('Nov 24 – Nov 25'));
-    final clear = tester.getCenter(find.text('Clear dates'));
-    expect(clear.dx, greaterThan(dates.dx));
-    expect(clear.dy, closeTo(dates.dy, 1));
-  });
+  testWidgets('the X inside the date range clears it without opening the picker', _checkClearDates);
 
   testWidgets('desktop rows align goal cards without reader launch controls', (tester) async {
     await size(tester);
@@ -159,13 +140,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('goal form uses device timezone without an advanced settings section', (tester) async {
+  testWidgets('goal form falls back to daily with the device timezone for an unknown preset', (tester) async {
     final store = DataStore()..loadData();
     final goals = provider(store);
 
     await showSheet(
       tester,
-      (context) => AddGoalSheet.show(context, provider: goals, preset: 0, initialTimezone: 'Europe/Vilnius'),
+      (context) => AddGoalSheet.show(context, provider: goals, preset: 5, initialTimezone: 'Europe/Vilnius'),
     );
 
     expect(find.text('Advanced settings'), findsNothing);
@@ -321,7 +302,7 @@ void main() {
     });
   }
 
-  for (final metric in ['Books finished', 'Pages read', 'Reading time', 'Reading days']) {
+  for (final metric in ['Books completed', 'Pages read', 'Reading time', 'Reading days']) {
     testWidgets('$metric starts with Daily selected', (tester) async {
       final store = DataStore()..loadData();
       final goals = provider(store);
@@ -367,7 +348,7 @@ void main() {
     expect(formRoute, isNot(same(chooserRoute)));
     expect(formRoute.transitionDuration, Duration.zero);
     expect(formRoute.reverseTransitionDuration, Duration.zero);
-    expect(find.widgetWithText(ListTile, 'Books finished'), findsNothing);
+    expect(find.widgetWithText(ListTile, 'Books completed'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -394,7 +375,7 @@ void main() {
     final store = DataStore()..loadData(books: [book, other]);
     final goals = provider(store);
     await showSheet(tester, (context) => AddGoalSheet.show(context, provider: goals, initialTimezone: 'UTC'));
-    await tester.tap(find.widgetWithText(ListTile, 'Books finished'));
+    await tester.tap(find.widgetWithText(ListTile, 'Books completed'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(DropdownButtonFormField<GoalScope>, 'Include'));
     await tester.pumpAndSettle();
@@ -589,11 +570,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  final noon = DateTime.utc(2026, 10, 10, 12);
+
   testWidgets('timeline summarizes raw intervals without gaps and keeps entry inspection', (tester) async {
     await size(tester);
     final store = DataStore()..loadData(books: [book]);
-    final goals = provider(store);
-    final date = now.subtract(const Duration(minutes: 10));
+    final goals = provider(store, clock: () => noon);
+    final date = noon.subtract(const Duration(minutes: 10));
 
     final entries = [
       for (var i = 0; i < 2; i++)
@@ -606,7 +589,7 @@ void main() {
           source: 'reader',
           startTime: date.add(Duration(minutes: i * 3)),
           endTime: date.add(Duration(minutes: i * 3 + 1)),
-          createdAt: now,
+          createdAt: noon,
         ),
     ];
 
@@ -627,17 +610,14 @@ void main() {
     expect(find.text(book.title), findsOneWidget);
     await tester.tap(find.widgetWithText(ListTile, '2 min').last);
     await tester.pumpAndSettle();
-    expect(find.text('Undo this entry'), findsOneWidget);
+    expect(find.text('Delete activity'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('a busy day pages by book and combines reader checkpoints without a session ID', (tester) async {
     await size(tester);
-    final noon = DateTime.utc(2026, 10, 10, 12);
     final store = DataStore()..loadData(books: [book]);
-    final goals = GoalsProvider(now: () => noon, watchClock: false)..attach(store);
-    addTearDown(store.dispose);
-    addTearDown(goals.dispose);
+    final goals = provider(store, clock: () => noon);
 
     await store.commitTracking(
       activities: [
@@ -705,7 +685,7 @@ void main() {
   testWidgets('activity groups repeated titles while preserving individual entries and audit actions', (tester) async {
     await size(tester);
     final store = DataStore()..loadData(books: [book]);
-    final goals = provider(store);
+    final goals = provider(store, clock: () => noon);
 
     final entries = [
       for (var i = 0; i < 3; i++)
@@ -713,9 +693,9 @@ void main() {
           id: '$i',
           bookId: book.id,
           bookTitle: book.title,
-          startTime: now.subtract(Duration(minutes: i + 1)),
-          endTime: now,
-          createdAt: now,
+          startTime: noon.subtract(Duration(minutes: i + 1)),
+          endTime: noon,
+          createdAt: noon,
           source: i == 2 ? 'manual' : 'reader',
           pages: i == 2 ? 10 : 0,
         ),
@@ -742,7 +722,37 @@ void main() {
     expect(find.text('2 min · Corrected'), findsOneWidget);
     await tester.tap(find.text('1 min'));
     await tester.pumpAndSettle();
-    expect(find.text('Undo this entry'), findsOneWidget);
+    expect(find.text('Delete activity'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+}
+
+Future<void> _checkClearDates(WidgetTester tester) async {
+  DateTimeRange? range = DateTimeRange(start: DateTime(2026, 11, 24), end: DateTime(2026, 11, 25));
+
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: AppTheme.dark.copyWith(materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
+      home: Scaffold(
+        body: GoalControls(
+          child: StatefulBuilder(
+            builder: (context, update) => GoalDateFilter(
+              dates: range,
+              onChanged: (value) => update(() => range = value),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  final button = find.widgetWithText(OutlinedButton, 'Nov 24 – Nov 25');
+  final clear = find.byTooltip('Clear dates');
+  expect(tester.getRect(button).contains(tester.getCenter(clear)), isTrue);
+  expect(find.text('Clear dates'), findsNothing);
+  await tester.tap(clear);
+  await tester.pumpAndSettle();
+  expect(find.widgetWithText(OutlinedButton, 'Custom range'), findsOneWidget);
+  expect(clear, findsNothing);
+  expect(find.byType(Dialog), findsNothing);
 }

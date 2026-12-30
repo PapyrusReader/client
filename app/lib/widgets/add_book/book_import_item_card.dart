@@ -1,273 +1,268 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
+import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/add_book/book_import_batch_item.dart';
 import 'package:papyrus/widgets/book/cover_loading_placeholder.dart';
-import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 
-enum BookImportItemCardPresentation { progress, summary }
-
-/// Displays an import item consistently in the processing and summary phases.
+/// Keeps the book and its status in the same positions throughout import.
 class BookImportItemCard extends StatelessWidget {
-  const BookImportItemCard({super.key, required this.item, required this.presentation, this.onRetry, this.onRemove});
+  const BookImportItemCard.selected({
+    super.key,
+    required this.file,
+    required this.onRemove,
+    this.showDivider = false,
+  }) : item = null,
+       onRetry = null;
 
-  final BookImportBatchItem item;
-  final BookImportItemCardPresentation presentation;
+  BookImportItemCard({
+    super.key,
+    required BookImportBatchItem item,
+    this.onRetry,
+    this.onRemove,
+    this.showDivider = false,
+  }) : item = item,
+       file = item.file;
+
+  static const _inlineStatusWidth = 420.0;
+
+  final SelectedBookFile file;
+  final BookImportBatchItem? item;
   final VoidCallback? onRetry;
   final VoidCallback? onRemove;
+  final bool showDivider;
 
-  bool get _failed =>
-      item.status == BookImportBatchStatus.processingFailed || item.status == BookImportBatchStatus.commitFailed;
-
-  bool get _added => item.status == BookImportBatchStatus.added;
-
-  String get _displayTitle {
-    final result = item.result;
-
-    if (result != null && result.title.isNotEmpty) {
-      return result.title;
-    }
-
-    return item.file.name;
+  String get _title {
+    final title = item?.result?.title.trim();
+    return title == null || title.isEmpty ? file.name : title;
   }
 
-  String get _displaySubtitle => switch (item.status) {
+  String? get _error => switch (item?.status) {
+    null when file.bytes == null => 'Could not read this file.',
+    BookImportBatchStatus.processingFailed => item?.errorMessage ?? 'Could not read this file.',
+    BookImportBatchStatus.commitFailed => item?.errorMessage ?? 'Could not save to library.',
+    _ => null,
+  };
+
+  String? get _stage => switch (item?.status) {
     BookImportBatchStatus.queued => 'Preparing…',
     BookImportBatchStatus.processing => 'Extracting metadata…',
-    BookImportBatchStatus.adding => 'Saving to library…',
     BookImportBatchStatus.ready => 'Ready',
-    BookImportBatchStatus.added => item.result?.author.isNotEmpty == true ? 'by ${item.result!.author}' : 'Added',
-    BookImportBatchStatus.processingFailed => item.errorMessage ?? 'Could not read this file.',
-    BookImportBatchStatus.commitFailed => item.errorMessage ?? 'Could not save to library.',
+    BookImportBatchStatus.adding => 'Saving to library…',
+    BookImportBatchStatus.added => 'Imported',
+    _ => null,
   };
+
+  String _detail(bool compact) {
+    final author = item?.result?.author.trim();
+    final stage = _stage;
+
+    if (compact && stage != null && item?.status != BookImportBatchStatus.added) {
+      return stage;
+    }
+
+    if (author != null && author.isNotEmpty) {
+      return author;
+    }
+
+    if (compact && stage != null) {
+      return stage;
+    }
+
+    final size = item?.result?.fileSize ?? file.bytes?.length;
+    return size == null ? 'Unreadable' : _formatSize(size);
+  }
 
   @override
-  Widget build(BuildContext context) => switch (presentation) {
-    BookImportItemCardPresentation.progress => _buildProgress(context),
-    BookImportItemCardPresentation.summary => _buildSummary(context),
-  };
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
 
-  Widget _buildProgress(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < _inlineStatusWidth * MediaQuery.textScalerOf(context).scale(1);
+        final detail = _detail(compact);
+        final error = _error;
 
-    return AnimatedContainer(
-      key: ValueKey('${item.id}-${item.status}-${AppMotion.disabled(context)}'),
-      duration: AppMotion.duration(context, const Duration(milliseconds: 250)),
-      margin: const EdgeInsets.only(bottom: Spacing.xs),
-      decoration: BoxDecoration(
-        color: switch (_added) {
-          true => colorScheme.primaryContainer.withValues(alpha: 0.15),
-          false when _failed => colorScheme.errorContainer.withValues(alpha: 0.15),
-          false => colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-        },
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(
-          color: switch (_added) {
-            true => colorScheme.primary.withValues(alpha: 0.3),
-            false when _failed => colorScheme.error.withValues(alpha: 0.3),
-            false => colorScheme.outlineVariant,
-          },
-        ),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.sm),
-      child: Row(
-        children: [
-          AnimatedSwitcher(
-            key: ValueKey(AppMotion.disabled(context)),
-            duration: AppMotion.duration(context, const Duration(milliseconds: 200)),
-            child: _statusWidget(colorScheme),
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            border: showDivider ? Border(top: BorderSide(color: colors.outlineVariant)) : null,
           ),
-          const SizedBox(width: Spacing.md),
-          Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(_displayTitle, style: textTheme.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-                const SizedBox(height: 2),
-                Text(
-                  _displaySubtitle,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: _failed ? colorScheme.error : colorScheme.onSurfaceVariant,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-          if (_failed && onRetry != null)
-            TextButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh, size: 18),
-              label: const Text('Retry'),
-              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-            )
-          else if (onRemove != null && (_failed || item.status == BookImportBatchStatus.ready))
-            IconButton(
-              tooltip: 'Remove ${item.file.name}',
-              onPressed: onRemove,
-              icon: const Icon(Icons.close, size: 20),
-              visualDensity: VisualDensity.compact,
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSummary(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final result = item.result;
-    final hasCover = result?.coverImage != null;
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: Spacing.sm),
-      padding: const EdgeInsets.all(Spacing.sm),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(
-          color: switch (_added) {
-            true => colorScheme.primary.withValues(alpha: 0.2),
-            false when _failed => colorScheme.error.withValues(alpha: 0.2),
-            false => colorScheme.outlineVariant,
-          },
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadius.sm),
-            child: hasCover
-                ? SizedBox(
-                    width: 40,
-                    height: 56,
-                    child: Image.memory(
-                      result!.coverImage!,
-                      fit: BoxFit.cover,
-                      frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
-                      errorBuilder: (_, _, _) => _fallbackIcon(colorScheme),
-                    ),
-                  )
-                : _fallbackIcon(colorScheme),
-          ),
-          const SizedBox(width: Spacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _displayTitle,
-                  style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (result?.author.isNotEmpty == true)
-                  Text(
-                    result!.author,
-                    style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                const SizedBox(height: 4),
                 Row(
                   children: [
-                    Icon(
-                      _added ? Icons.check_circle : Icons.error_outline,
-                      size: 16,
-                      color: _added ? colorScheme.primary : colorScheme.error,
-                    ),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        _added ? 'Imported' : (item.errorMessage ?? 'Failed'),
-                        style: textTheme.labelSmall?.copyWith(color: _added ? colorScheme.primary : colorScheme.error),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    _ImportCover(file: file, item: item),
+                    const SizedBox(width: Spacing.md),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: Spacing.xs,
+                        children: [
+                          Tooltip(
+                            message: _title,
+                            excludeFromSemantics: true,
+                            child: Text(
+                              _title,
+                              style: theme.textTheme.titleSmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (error != null && !compact)
+                            InlineError(error)
+                          else if (error == null || file.bytes != null)
+                            Tooltip(
+                              message: detail,
+                              excludeFromSemantics: true,
+                              child: Text(
+                                detail,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
+                    const SizedBox(width: Spacing.sm),
+                    _trailing(context, compact),
                   ],
                 ),
+                if (error != null && compact) ...[
+                  const SizedBox(height: Spacing.xs),
+                  InlineError(error),
+                ],
               ],
             ),
           ),
-          if (_failed && onRetry != null)
-            TextButton(
-              onPressed: onRetry,
-              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-              child: const Text('Retry'),
+        );
+      },
+    );
+  }
+
+  Widget _trailing(BuildContext context, bool compact) {
+    final theme = Theme.of(context);
+    final stage = _stage;
+
+    if (!compact && item?.canRetry == true && onRetry != null) {
+      return TextButton(onPressed: onRetry, child: const Text('Retry'));
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (!compact && stage != null)
+          Text(stage, style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.primary)),
+        SizedBox.square(
+          dimension: TouchTargets.mobileRecommended,
+          child: _control(context, compact),
+        ),
+      ],
+    );
+  }
+
+  Widget _control(BuildContext context, bool compact) {
+    final colors = Theme.of(context).colorScheme;
+    final status = item?.status;
+    final failed = item?.canRetry == true;
+
+    if (failed && onRetry != null) {
+      return IconButton(tooltip: 'Retry', onPressed: onRetry, color: colors.primary, icon: const Icon(Icons.refresh));
+    }
+
+    if (onRemove != null && (status == null || status == BookImportBatchStatus.ready || failed)) {
+      return IconButton(
+        onPressed: onRemove,
+        color: colors.onSurfaceVariant,
+        icon: Icon(Icons.close, size: 20, semanticLabel: 'Remove ${file.name}'),
+      );
+    }
+
+    final icon = switch (status) {
+      BookImportBatchStatus.queued => Icon(Icons.schedule, color: colors.onSurfaceVariant, size: 20),
+      BookImportBatchStatus.processing || BookImportBatchStatus.adding =>
+        AppMotion.disabled(context)
+            ? Icon(Icons.hourglass_empty_rounded, color: colors.primary, size: 20)
+            : const SizedBox.square(dimension: 18, child: AppCircularProgressIndicator(strokeWidth: 2)),
+      BookImportBatchStatus.ready => Icon(Icons.check_circle_outline, color: colors.primary, size: 20),
+      BookImportBatchStatus.added => Icon(Icons.check_circle, color: colors.primary, size: 20),
+      _ => Icon(Icons.error_outline, color: colors.error, size: 20),
+    };
+
+    return Center(
+      child: compact && status == BookImportBatchStatus.added ? Tooltip(message: 'Imported', child: icon) : icon,
+    );
+  }
+}
+
+class _ImportCover extends StatelessWidget {
+  const _ImportCover({required this.file, required this.item});
+
+  final SelectedBookFile file;
+  final BookImportBatchItem? item;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final bytes = item?.result?.coverImage;
+    final format = file.name.split('.').last.toUpperCase();
+
+    final fallback = ColoredBox(
+      color: colors.primaryContainer.withValues(alpha: 0.4),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        spacing: Spacing.xs,
+        children: [
+          Icon(Icons.menu_book_rounded, color: colors.primary, size: 20),
+          if (file.name.contains('.'))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Spacing.xs),
+              child: SizedBox(
+                height: Spacing.md,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(format, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: colors.primary)),
+                ),
+              ),
             ),
         ],
       ),
     );
-  }
 
-  Widget _statusWidget(ColorScheme colorScheme) => switch (item.status) {
-    BookImportBatchStatus.queued => SizedBox(
-      key: const ValueKey('queued-icon'),
-      width: 24,
-      height: 24,
-      child: AppCircularProgressIndicator(strokeWidth: 2, color: colorScheme.onSurfaceVariant),
-    ),
-    BookImportBatchStatus.processing => const SizedBox(
-      key: ValueKey('processing-icon'),
-      width: 24,
-      height: 24,
-      child: AppCircularProgressIndicator(strokeWidth: 2),
-    ),
-    BookImportBatchStatus.adding => const SizedBox(
-      key: ValueKey('adding-icon'),
-      width: 24,
-      height: 24,
-      child: AppCircularProgressIndicator(strokeWidth: 2),
-    ),
-    BookImportBatchStatus.ready => Icon(
-      Icons.check_circle_outline,
-      key: const ValueKey('ready-icon'),
-      color: colorScheme.primary,
-      size: 24,
-    ),
-    BookImportBatchStatus.added => Icon(
-      Icons.check_circle,
-      key: const ValueKey('added-icon'),
-      color: colorScheme.primary,
-      size: 24,
-    ),
-    BookImportBatchStatus.processingFailed => Icon(
-      Icons.error_outline,
-      key: const ValueKey('parse-failed-icon'),
-      color: colorScheme.error,
-      size: 24,
-    ),
-    BookImportBatchStatus.commitFailed => Icon(
-      Icons.error_outline,
-      key: const ValueKey('commit-failed-icon'),
-      color: colorScheme.error,
-      size: 24,
-    ),
-  };
-
-  Widget _fallbackIcon(ColorScheme colorScheme) {
-    return Container(
+    return SizedBox(
       width: 40,
       height: 56,
-      decoration: BoxDecoration(
-        color: switch (_added) {
-          true => colorScheme.primaryContainer.withValues(alpha: 0.3),
-          false when _failed => colorScheme.errorContainer.withValues(alpha: 0.3),
-          false => colorScheme.surfaceContainerHighest,
-        },
+      child: ClipRRect(
         borderRadius: BorderRadius.circular(AppRadius.sm),
-      ),
-      child: Icon(
-        _added ? Icons.menu_book : Icons.insert_drive_file,
-        size: 20,
-        color: _added ? colorScheme.primary : colorScheme.onSurfaceVariant,
+        child: bytes == null
+            ? fallback
+            : Image.memory(
+                bytes,
+                fit: BoxFit.cover,
+                frameBuilder: CoverLoadingPlaceholder.untilFirstFrame,
+                errorBuilder: (_, _, _) => fallback,
+              ),
       ),
     );
   }
+}
+
+String _formatSize(int bytes) {
+  if (bytes < 1024) {
+    return '$bytes B';
+  }
+
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
 }

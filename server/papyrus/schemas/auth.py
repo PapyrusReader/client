@@ -128,6 +128,7 @@ class ResetPasswordRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     """Password change request."""
 
+    code: str | None = Field(default=None, max_length=64)
     current_password: str
     new_password: str = Field(..., min_length=8)
 

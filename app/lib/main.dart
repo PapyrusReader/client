@@ -5,6 +5,7 @@ import 'package:papyrus/folders/directory_access_factory.dart';
 import 'package:papyrus/folders/folder_import_target.dart';
 import 'package:papyrus/folders/watched_folders.dart';
 import 'package:papyrus/updates/update_controller.dart';
+import 'package:papyrus/widgets/profile/sync_server_recovery.dart';
 import 'package:papyrus/services/reading_device_identity.dart';
 import 'dart:async';
 import 'package:papyrus/powersync/tracking_schema_version.dart';
@@ -33,6 +34,7 @@ import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_library.dart';
 import 'package:papyrus/opds/opds_resource_cache.dart';
 import 'package:papyrus/services/book_import_session.dart';
+import 'package:papyrus/services/library_backup.dart';
 import 'package:papyrus/services/guest_account_deletion_service.dart';
 import 'package:papyrus/platform/book_import_drop_registration.dart';
 import 'package:papyrus/powersync/powersync_service.dart';
@@ -176,11 +178,16 @@ class AcquisitionDownloadsComposition {
       return;
     }
 
+    if (!_authProvider.isSignedIn || _authProvider.isOfflineMode) {
+      _downloadsServerBaseUri = null;
+      provider.setServerManagedDownloadsReady(false);
+      provider.setGateway(null);
+      return;
+    }
+
     final config = _activeApiConfig();
     final serverBaseUri = config.serverBaseUri;
-
-    final available =
-        _authProvider.isSignedIn && !_authProvider.isOfflineMode && _availabilityProvider.isAvailableFor(serverBaseUri);
+    final available = _availabilityProvider.isAvailableFor(serverBaseUri);
 
     provider.setServerManagedDownloadsReady(_availabilityProvider.managedDownloadsReadyFor(serverBaseUri));
 
@@ -240,7 +247,9 @@ class _PapyrusState extends State<Papyrus> {
   late final PapyrusPowerSyncService _powerSyncService;
   late final BookStorageStatusController _bookStorageStatusController;
   late final PapyrusApiConfig _officialApiConfig;
-  late AuthRepository _authRepository;
+  AuthRepository? _connectedRepository;
+  AuthRepository get _authRepository =>
+      _connectedRepository ?? (throw const SyncSettingsException('Reconnect your server to sync.'));
   late String _activeProfileKey;
   late final SyncProfileSwitchQueue _profileSwitchQueue;
   late final AppRouter _appRouter;
@@ -255,10 +264,12 @@ class _PapyrusState extends State<Papyrus> {
     _officialApiConfig = PapyrusApiConfig.fromEnvironment();
     _syncSettingsProvider = SyncSettingsProvider(widget.prefs, officialConfig: _officialApiConfig);
     _activeProfileKey = _syncSettingsProvider.activeProfileKey;
-    _authRepository = _buildAuthRepository(_syncSettingsProvider.activeApiConfig, _activeProfileKey);
+    if (_syncSettingsProvider.activeCustomServer?.canConnect != false) {
+      _connectedRepository = _buildAuthRepository(_syncSettingsProvider.activeApiConfig, _activeProfileKey);
+    }
 
     _profileSwitchQueue = SyncProfileSwitchQueue(
-      initialProfileKey: _activeProfileKey,
+      initialProfileKey: _connectedRepository == null ? null : _activeProfileKey,
       onError: (error, stackTrace) {
         FlutterError.reportError(
           FlutterErrorDetails(exception: error, stack: stackTrace, library: 'papyrus sync profile lifecycle'),
@@ -277,7 +288,7 @@ class _PapyrusState extends State<Papyrus> {
     _updateController = UpdateController(preferences: widget.prefs)..start();
     _mediaUploadQueue = widget._uploads ?? MediaUploadQueue(widget.prefs, onWorkAvailable: _processMediaUploads);
     _bookImportService = widget._importer ?? BookImportService();
-    _authProvider = AuthProvider(widget.prefs, repository: _authRepository, profileKey: _activeProfileKey);
+    _authProvider = AuthProvider(widget.prefs, repository: _connectedRepository, profileKey: _activeProfileKey);
     _acquisitionAvailabilityProvider = AcquisitionAvailabilityProvider(authProvider: _authProvider);
 
     _acquisitionDownloadsComposition = AcquisitionDownloadsComposition(
@@ -289,9 +300,21 @@ class _PapyrusState extends State<Papyrus> {
     _powerSyncService =
         widget._database ??
         PapyrusPowerSyncService(
+          deleteCachedCover: _bookImportService.deleteCoverFile,
+          resolveRestore: _authProvider.resolveRestore,
+          clearReplacedDownloads: (scope, ids) async {
+            try {
+              await _bookImportService.clearCachedBookFiles(ids);
+              await _bookImportService.clearCachedCovers(scope);
+            } catch (_) {
+              throw const BackupFailure('Library restored. Some old downloads could not be removed from this device.');
+            }
+          },
+          recoverLocalFiles: (library) => LibraryBackup.recover(library, _bookImportService),
           trackingCapability: () => fetchTrackingCapability(_syncSettingsProvider.activeApiConfig),
           connectorFactory: () => PapyrusPowerSyncConnector(
             supportsStatisticsReset: () => _powerSyncService.supportsStatisticsReset,
+            supportsArchivedGoalDeletion: () => _powerSyncService.supportsArchivedGoalDeletion,
             supportsTracking: () => _powerSyncService.supportsTracking,
             trackingSchemaVersion: () => _powerSyncService.trackingSchemaVersion,
             authRepository: _authRepository,
@@ -306,7 +329,11 @@ class _PapyrusState extends State<Papyrus> {
     _watchedFolders = WatchedFolders(
       access: createDirectoryAccess(),
       deleteStagedFile: _bookImportService.deleteBookFile,
-      libraryReady: () => _dataStore.isLoaded && !_switchingSyncProfile && !_authProvider.isDeletingGuestAccount,
+      libraryReady: () =>
+          _dataStore.isLoaded &&
+          !_switchingSyncProfile &&
+          !_authProvider.isDeletingGuestAccount &&
+          _watchedFolders.scope == (_mediaUploadQueue.activeScope ?? MediaStorageScope.localGuest).persistenceKey,
       captureTarget: () => LibraryFolderImportTarget(
         store: _dataStore,
         queue: _mediaUploadQueue,
@@ -315,7 +342,7 @@ class _PapyrusState extends State<Papyrus> {
         database: _powerSyncService,
       ),
     );
-    _dataStore.beforeBookDelete = (book) => _watchedFolders.recordDeletion(book.id, book.fileHash);
+    _dataStore.withBookExclusions = _watchedFolders.withBookExclusions;
     _dataStore.addListener(_handleFolderLibraryReady);
 
     _bookStorageStatusController = BookStorageStatusController(
@@ -410,7 +437,8 @@ class _PapyrusState extends State<Papyrus> {
       return factory(config, profileKey);
     }
 
-    final tokenStore = TokenStore(SecureRefreshTokenStorage.scoped(profileKey));
+    final namespace = SyncSettingsProvider.credentialNamespace(config, profileKey);
+    final tokenStore = TokenStore(SecureRefreshTokenStorage.scoped(namespace));
 
     return AuthRepository(
       apiClient: AuthApiClient(config: config),
@@ -543,6 +571,10 @@ class _PapyrusState extends State<Papyrus> {
   }
 
   void _handleSyncSettingsChanged() {
+    if (_syncSettingsProvider.activeCustomServer?.canConnect == false) {
+      return;
+    }
+
     _acquisitionDownloadsComposition.handleServerChanged();
     final nextProfileKey = _syncSettingsProvider.activeProfileKey;
     final nextConfig = _syncSettingsProvider.activeApiConfig;
@@ -564,7 +596,7 @@ class _PapyrusState extends State<Papyrus> {
       await _mediaUploadQueue.activateScope(null);
       await _powerSyncService.deactivate(clearAuthenticated: false);
       _authSyncSuspended = false;
-      _authRepository = _buildAuthRepository(nextConfig, nextProfileKey);
+      _connectedRepository = _buildAuthRepository(nextConfig, nextProfileKey);
       _activeProfileKey = nextProfileKey;
       await _authProvider.replaceRepository(
         _authRepository,
@@ -703,6 +735,22 @@ class _PapyrusState extends State<Papyrus> {
     );
   }
 
+  Widget _withServerRecovery(BuildContext context, Widget? app) {
+    final recover = context.select((AuthProvider auth) => auth.needsServerRecovery && !auth.isOfflineMode);
+    final server = _syncSettingsProvider.activeCustomServer;
+
+    if (!recover || server == null) {
+      return app!;
+    }
+
+    return SyncServerRecovery(
+      settings: _syncSettingsProvider,
+      server: server,
+      eink: _preferencesProvider.isEinkMode,
+      onContinueOffline: () => _authProvider.setOfflineMode(true),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
@@ -746,6 +794,7 @@ class _PapyrusState extends State<Papyrus> {
         ChangeNotifierProvider.value(value: _preferencesProvider),
         ChangeNotifierProvider.value(value: _updateController),
       ],
+      builder: _withServerRecovery,
       child:
           widget._child ??
           Consumer<PreferencesProvider>(

@@ -1,9 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/goals/goal_progress.dart';
 import 'package:papyrus/models/reading_goal.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/library/collection_line_height.dart';
 
 IconData goalIcon(GoalType type) => switch (type) {
   GoalType.books => Icons.book_outlined,
@@ -32,6 +35,8 @@ String goalCount(GoalProgress progress) =>
     : '${progress.value} of ${progress.goal.targetValue} ${progress.goal.unitLabel(progress.goal.targetValue)}';
 
 class GoalProgressBar extends StatelessWidget {
+  static const _barHeight = 6.0;
+
   const GoalProgressBar({
     super.key,
     required this.goal,
@@ -85,7 +90,7 @@ class GoalProgressBar extends StatelessWidget {
         const SizedBox(height: Spacing.sm),
         LinearProgressIndicator(
           value: progress?.fraction ?? goal.progress,
-          minHeight: 6,
+          minHeight: _barHeight,
           borderRadius: BorderRadius.circular(AppRadius.full),
           semanticsLabel: '${goal.displayTitle}, $count',
         ),
@@ -94,7 +99,50 @@ class GoalProgressBar extends StatelessWidget {
   }
 }
 
+class GoalCardSurface extends StatelessWidget {
+  const GoalCardSurface({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+
+    return Card(
+      semanticContainer: false,
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.xl),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      child: child,
+    );
+  }
+}
+
 class GoalCard extends StatelessWidget {
+  static int columns(BuildContext context, double width) =>
+      width >= 760 && MediaQuery.textScalerOf(context).scale(16) <= 24 ? 2 : 1;
+
+  static const _iconSize = 22.0;
+  static const iconExtent = _iconSize + 2 * Spacing.sm;
+
+  /// Height of a card with one line each for title, count and metadata.
+  static double standardHeight(BuildContext context, {bool showMenu = true}) {
+    final theme = Theme.of(context);
+    final title = collectionLineHeight(context, theme.textTheme.titleMedium);
+    final metadata = collectionLineHeight(context, theme.textTheme.bodySmall);
+    final menu = theme.materialTapTargetSize == MaterialTapTargetSize.padded
+        ? TouchTargets.mobileRecommended
+        : TouchTargets.desktopRecommended;
+
+    final header = math.max(showMenu ? menu : iconExtent, title);
+    final progress = title + Spacing.sm + GoalProgressBar._barHeight;
+    return 2 * Spacing.lg + header + 2 * Spacing.md + progress + math.max(IconSizes.small, metadata);
+  }
+
   const GoalCard({
     super.key,
     required this.goal,
@@ -126,15 +174,7 @@ class GoalCard extends StatelessWidget {
     final today = GoalCalendar.midnight(DateTime.now(), goal.timezone);
     final expired = progress?.range.end.isAfter(DateTime.now().toUtc()) == false;
 
-    return Card(
-      semanticContainer: false,
-      margin: EdgeInsets.zero,
-      elevation: 0,
-      color: colors.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.xl),
-        side: BorderSide(color: colors.outlineVariant),
-      ),
+    return GoalCardSurface(
       child: InkWell(
         borderRadius: BorderRadius.circular(AppRadius.xl),
         onTap: onTap,
@@ -153,7 +193,7 @@ class GoalCard extends StatelessWidget {
                       color: colors.primaryContainer,
                       borderRadius: BorderRadius.circular(AppRadius.lg),
                     ),
-                    child: Icon(goalIcon(goal.type), color: colors.onPrimaryContainer, size: 22),
+                    child: Icon(goalIcon(goal.type), color: colors.onPrimaryContainer, size: _iconSize),
                   ),
                   const SizedBox(width: Spacing.sm),
                   Expanded(

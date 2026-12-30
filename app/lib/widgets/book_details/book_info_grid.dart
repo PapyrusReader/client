@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:papyrus/models/book.dart';
-import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/reader/reader_book_adapter.dart';
 import 'package:papyrus/widgets/book_details/book_details_sections.dart';
 
@@ -67,10 +66,7 @@ class BookInfoGrid extends StatelessWidget {
       entries.add(_InfoEntry('Rating', '${'★' * book.rating!}${'☆' * (5 - book.rating!)}'));
     }
 
-    // Reading status
-    if (book.readingStatus != LibraryReadingStatus.unread && book.readingStatus != LibraryReadingStatus.completed) {
-      entries.add(_InfoEntry('Status', book.readingStatus.label));
-    }
+    entries.add(_InfoEntry('Status', book.readingStatus.label));
 
     // Physical location
     if (book.isPhysical && book.physicalLocation != null && book.physicalLocation!.isNotEmpty) {

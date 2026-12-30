@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -74,6 +75,102 @@ class FakeAuthRepository extends AuthRepository {
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('a second factor is a sign-in page and Back discards the challenge', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 900);
+    addTearDown(tester.view.reset);
+    final prefs = await SharedPreferences.getInstance();
+    final repository = verification.repository((request) async {
+      if (request.url.path.endsWith('/two-factor/login')) {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['challenge'], 'challenge');
+        if (body['code'] == 'recovery') {
+          return verification.response({
+            'error': {'code': 'INVALID_RECOVERY_CODE', 'message': 'Use an unused code.'},
+          }, 400);
+        }
+
+        if (body['code'] == '654321') {
+          return verification.response({
+            'error': {'code': 'UNAVAILABLE', 'message': 'Try a new code.'},
+          }, 503);
+        }
+        expect(body['code'], '123456');
+        return verification.response({
+          'error': {'code': 'INVALID_AUTHENTICATOR_CODE', 'message': 'Try a new code.'},
+        }, 400);
+      }
+      expect(request.url.path, endsWith('/auth/login'));
+      return verification.response({
+        'error': {
+          'code': 'TWO_FACTOR_REQUIRED',
+          'message': 'Enter code',
+          'details': {'challenge': 'challenge'},
+        },
+      }, 403);
+    });
+    final auth = AuthProvider(prefs, repository: repository, bootstrapOnCreate: false);
+    await auth.bootstrap();
+    final appRouter = await _buildRouter(authProvider: auth, prefs: prefs);
+
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      appRouter.router.dispose();
+      auth.dispose();
+      appRouter.preferencesProvider.dispose();
+      appRouter.syncSettingsProvider.dispose();
+      appRouter.acquisitionAvailabilityProvider.dispose();
+    });
+
+    appRouter.router.go('/login/two-factor');
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: auth,
+        child: MaterialApp.router(theme: AppTheme.dark, routerConfig: appRouter.router),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginPage), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, 'Email address'), 'reader@example.com');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Password'), 'password');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(appRouter.router.routeInformationProvider.value.uri.path, '/login/two-factor');
+    await tester.enterText(find.byType(TextField), '123456');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    TextField field() => tester.widget<TextField>(find.byType(TextField));
+    expect(field().decoration!.errorText, 'Try a new code.');
+    expect(field().focusNode!.hasFocus, isTrue);
+    expect(find.text('Try a new code.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '654321');
+    await tester.pumpAndSettle();
+    expect(field().decoration!.errorText, isNull);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(field().controller!.text, '654321');
+    expect(field().decoration!.errorText, isNull);
+    expect(find.text('Try a new code.'), findsOneWidget);
+    await tester.tap(find.text('Use a recovery code'));
+    await tester.pumpAndSettle();
+    expect(find.text('Recovery code'), findsOneWidget);
+    expect(find.text('Try a new code.'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'recovery');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(field().decoration!.errorText, 'Use an unused code.');
+    await tester.tap(find.text('Use an authenticator code'));
+    await tester.pumpAndSettle();
+    expect(find.text('Use an unused code.'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(auth.needsFactor, isFalse);
+    expect(find.text('reader@example.com'), findsOneWidget);
+    expect(find.text('password'), findsNothing);
   });
 
   for (final (entry, firstPath, next, secondPath) in [
@@ -176,12 +273,14 @@ void main() {
 
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.text('Papyrus'), findsOneWidget);
+        expect(find.bySemanticsLabel('Loading Papyrus'), findsOneWidget);
         expect(find.byType(LoginPage), findsNothing);
         expect(find.byType(WelcomePage), findsNothing);
         expect(find.byType(AdaptiveAppShell), findsNothing);
         repository.bootstrapGate!.complete();
         await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel('Loading Papyrus'), findsNothing);
 
         if (signedIn) {
           expect(find.byType(AdaptiveAppShell), findsOneWidget);
@@ -408,6 +507,24 @@ void main() {
     expect(appRouter.redirectForPath('/library/books'), isNull);
   });
 
+  test('offline recovery allows reading and redirects server-only deep links', () async {
+    SharedPreferences.setMockInitialValues({
+      'offline_mode': true,
+      'sync_active_server_id': 'reader',
+      'sync_custom_servers':
+          '[{"id":"reader","url":"http://reader.test","label":"Reader","data_sync_url":"http://sync.test"}]',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final auth = AuthProvider(prefs, repository: null);
+    final router = await _buildRouter(authProvider: auth, prefs: prefs);
+    expect(router.redirectForPath('/'), '/library/books');
+    expect(router.redirectForPath('/library/books'), isNull);
+    expect(router.redirectForPath('/library/read/book-1'), isNull);
+    expect(router.redirectForPath('/startup?from=%2Facquisition'), '/library/books');
+    expect(router.redirectForPath('/verify-email'), '/library/books');
+    expect(router.redirectForPath('/auth/callback'), '/library/books');
+  });
+
   test('book edit has a stable reloadable URL', () async {
     final prefs = await SharedPreferences.getInstance();
     final provider = AuthProvider(prefs, repository: FakeAuthRepository(), bootstrapOnCreate: false);
@@ -429,16 +546,20 @@ void main() {
     final router = await _buildRouter(authProvider: auth, prefs: prefs);
     await auth.bootstrap();
     expect(router.redirectForPath('/admin/users'), '/');
+    expect(router.redirectForPath('/admin/storage'), '/');
 
     repository.bootstrapResult = _tokens();
     await auth.bootstrap();
     expect(router.redirectForPath('/admin/users'), '/profile');
+    expect(router.redirectForPath('/admin/storage'), '/profile');
 
     repository.bootstrapResult = _tokens(isAdmin: true);
     await auth.bootstrap();
     expect(router.redirectForPath('/admin/users'), isNull);
+    expect(router.redirectForPath('/admin/storage'), isNull);
     auth.setOfflineMode(true);
     expect(router.redirectForPath('/admin/users'), '/profile');
+    expect(router.redirectForPath('/admin/storage'), '/profile');
   });
 
   test('acquisition route requires explicit opt-in', () async {

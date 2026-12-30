@@ -223,7 +223,13 @@ class _ManageTopicsSheetState extends State<ManageTopicsSheet> with PersistentSa
       return placeholder;
     }
 
-    return CoverImage(bookId: book.id, imageUrl: book.coverUrl, mediaId: book.coverMediaId, placeholder: placeholder);
+    return CoverImage(
+      thumbnail: true,
+      bookId: book.id,
+      imageUrl: book.coverUrl,
+      mediaId: book.coverMediaId,
+      placeholder: placeholder,
+    );
   }
 
   Widget _buildEmptyState(BuildContext context) {

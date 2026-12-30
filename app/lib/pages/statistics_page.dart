@@ -1,19 +1,28 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
+import 'package:papyrus/providers/book_statistics.dart';
+import 'package:papyrus/widgets/statistics/book_statistics_sheet.dart';
 import 'package:papyrus/providers/statistics_provider.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/goals/goal_controls.dart';
 import 'package:papyrus/widgets/library/library_page_header.dart';
 import 'package:papyrus/widgets/shared/app_date_picker.dart';
-import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
+import 'package:papyrus/widgets/statistics/statistics_loading.dart';
+import 'package:papyrus/widgets/statistics/statistics_layout.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/widgets/statistics/reading_charts.dart';
 import 'package:papyrus/widgets/statistics/stat_card.dart';
+import 'package:papyrus/widgets/statistics/stat_detail_row.dart';
 import 'package:papyrus/widgets/statistics/statistics_activity_tab.dart';
-import 'package:papyrus/widgets/statistics/statistics_row.dart';
+import 'package:papyrus/widgets/statistics/statistics_date_range_button.dart';
+import 'package:papyrus/widgets/statistics/book_statistics_list.dart';
+import 'package:papyrus/widgets/statistics/reading_breakdown.dart';
+import 'package:papyrus/widgets/statistics/reading_patterns_card.dart';
 import 'package:provider/provider.dart';
 
 class StatisticsPage extends StatefulWidget {
@@ -26,8 +35,55 @@ class StatisticsPage extends StatefulWidget {
 }
 
 class _StatisticsPageState extends State<StatisticsPage> {
-  late final _provider = StatisticsProvider(now: widget.now);
+  late final _provider = StatisticsProvider(now: widget.now, deferLoading: true);
   bool _showPages = false;
+  Widget? _lastOverview;
+  StatsPeriod? _periodBeforeCustom;
+  ActivitySelection? _selection;
+  AppLifecycleListener? _lifecycle;
+  late DateTime _today = _scheduleMidnight();
+  Timer? _midnight;
+
+  DateTime _scheduleMidnight() {
+    final now = widget.now?.call().toLocal() ?? DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    _lifecycle ??= AppLifecycleListener(onResume: _checkDay);
+    _midnight?.cancel();
+    _midnight = Timer(tomorrow.difference(now), _checkDay);
+    return DateUtils.dateOnly(now);
+  }
+
+  void _checkDay() {
+    final today = _scheduleMidnight();
+
+    if (today != _today) {
+      setState(() => _today = today);
+      unawaited(_provider.refresh());
+    }
+  }
+
+  void _openActivity(BuildContext context, DateTime start, DateTime end, {String? bookId}) {
+    final last = end.subtract(const Duration(microseconds: 1)).toLocal();
+    final dates = DateTimeRange(start: DateUtils.dateOnly(start.toLocal()), end: DateUtils.dateOnly(last));
+    setState(() => _selection = ActivitySelection(dates, bookId));
+    DefaultTabController.of(context).animateTo(1);
+  }
+
+  Future<void> _openBook(BuildContext context, BookStatistics book) async {
+    final row = await showModalBottomSheet<BookStatistics>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 640),
+      sheetAnimationStyle: AppMotion.animationStyle(context),
+      builder: (_) => BookStatisticsSheet(book: book, statistics: _provider),
+    );
+
+    if (context.mounted && row != null) {
+      _openActivity(context, row.totals.range.start, row.totals.range.end, bookId: row.id);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -37,6 +93,8 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
   @override
   void dispose() {
+    _midnight?.cancel();
+    _lifecycle?.dispose();
     _provider.dispose();
     super.dispose();
   }
@@ -85,7 +143,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
                       child: TabBarView(
                         children: [
                           _statisticsOverview(padding),
-                          StatisticsActivityTab(now: widget.now),
+                          StatisticsActivityTab(now: widget.now, selection: _selection, today: _today),
                         ],
                       ),
                     ),
@@ -103,34 +161,40 @@ class _StatisticsPageState extends State<StatisticsPage> {
     listenable: _provider,
     builder: (context, _) => LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= Breakpoints.desktopSmall;
+        if (!_provider.hasResults) {
+          _lastOverview = null;
+        } else if (!_provider.isLoading) {
+          _lastOverview = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _overview(context),
+              const SizedBox(height: Spacing.xl),
+              _cards(context, constraints.maxWidth >= Breakpoints.desktopSmall),
+            ],
+          );
+        }
 
-        return RefreshIndicator(
-          onRefresh: _provider.refresh,
-          child: SingleChildScrollView(
-            key: const PageStorageKey('statistics-overview-scroll'),
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: EdgeInsets.all(padding),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _periodControls(context),
-                const SizedBox(height: Spacing.lg),
-                if (_provider.isLoading) const AppLinearProgressIndicator(),
-                if (_provider.error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: Spacing.md),
-                    child: Text(
-                      _provider.error!,
-                      style: TextStyle(color: Theme.of(context).colorScheme.error),
+        return StatisticsLoading(
+          loading: _provider.isLoading,
+          onRetry: _provider.error == null ? null : _provider.refresh,
+          child: !_provider.hasResults
+              ? null
+              : RefreshIndicator(
+                  onRefresh: _provider.refresh,
+                  child: SingleChildScrollView(
+                    key: const PageStorageKey('statistics-overview-scroll'),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.all(padding),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _periodControls(context),
+                        const SizedBox(height: Spacing.lg),
+                        IgnorePointer(ignoring: _provider.isLoading, child: _lastOverview),
+                      ],
                     ),
                   ),
-                _overview(context),
-                const SizedBox(height: Spacing.xl),
-                _cards(wide),
-              ],
-            ),
-          ),
+                ),
         );
       },
     ),
@@ -148,6 +212,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
               child: TextButton(
                 key: ValueKey('statistics-period-${period.name}'),
                 style: TextButton.styleFrom(
+                  animationDuration: Duration.zero,
                   minimumSize: const Size(48, 48),
                   padding: EdgeInsets.symmetric(horizontal: compact ? Spacing.sm : Spacing.md),
                   textStyle: Theme.of(context).textTheme.labelLarge,
@@ -166,42 +231,23 @@ class _StatisticsPageState extends State<StatisticsPage> {
       );
 
       final presets = SingleChildScrollView(scrollDirection: Axis.horizontal, child: controls);
-      final selected = _provider.hasCustomRange;
-      final picker = Semantics(
-        selected: selected,
-        child: compact && !selected
-            ? IconButton.outlined(
-                onPressed: _pickDates,
-                tooltip: 'Custom range',
-                icon: const Icon(Icons.date_range_outlined),
-              )
-            : GoalControls(
-                child: OutlinedButton.icon(
-                  onPressed: _pickDates,
-                  icon: const Icon(Icons.date_range_outlined),
-                  label: Text(
-                    selected
-                        ? formatDateRangeLabel(_provider.customStartDate!, _provider.customEndDate!)
-                        : 'Custom range',
-                  ),
-                ),
-              ),
-      );
-
-      if (selected) {
-        return OverflowBar(
-          alignment: MainAxisAlignment.spaceBetween,
-          spacing: Spacing.sm,
-          overflowSpacing: Spacing.sm,
-          children: [presets, picker],
-        );
-      }
-
       return Row(
         children: [
           Expanded(child: presets),
           const SizedBox(width: Spacing.sm),
-          picker,
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth - kMinInteractiveDimension - Spacing.sm),
+            child: GoalControls(
+              child: StatisticsDateRangeButton(
+                compact: compact,
+                dates: _provider.hasCustomRange
+                    ? DateTimeRange(start: _provider.customStartDate!, end: _provider.customEndDate!)
+                    : null,
+                onPressed: _pickDates,
+                onClear: () => _provider.setPeriod(_periodBeforeCustom ?? StatsPeriod.week),
+              ),
+            ),
+          ),
         ],
       );
     },
@@ -210,71 +256,73 @@ class _StatisticsPageState extends State<StatisticsPage> {
   Widget _overview(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
+    final previous = _provider.previous;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final minimumWidth = MediaQuery.textScalerOf(context).scale(140);
-        final columns = (constraints.maxWidth / minimumWidth).floor().clamp(1, 4);
-        final width = (constraints.maxWidth - Spacing.md * (columns - 1)) / columns;
-
-        return Wrap(
-          spacing: Spacing.md,
-          runSpacing: Spacing.lg,
+    return statisticsMetrics([
+      for (final metric in [
+        (_provider.totalReadingLabel, 'Reading time', _provider.totalReadingSeconds, previous?.seconds),
+        (_provider.pagesReadLabel, 'Pages read', _provider.pagesRead, previous?.pages),
+        ('${_provider.totalBooks}', 'Books completed', _provider.totalBooks, previous?.completed),
+        ('${_provider.daysRead}', 'Days read', _provider.daysRead, previous?.days),
+      ])
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final metric in [
-              (_provider.totalReadingLabel, 'Reading time'),
-              ('${_provider.pagesRead}', 'Pages read'),
-              ('${_provider.totalBooks}', 'Books finished'),
-              ('${_provider.daysRead}', 'Days read'),
-            ])
-              SizedBox(
-                width: width,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      metric.$1,
-                      style: textTheme.headlineMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-                    ),
-                    const SizedBox(height: Spacing.xs),
-                    if (metric.$2 == 'Days read')
-                      Tooltip(
-                        message: 'Days with at least 5 minutes of reading',
-                        child: Text(
-                          metric.$2,
-                          style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                      )
-                    else
-                      Text(metric.$2, style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
-                  ],
+            Text(
+              metric.$1,
+              style: textTheme.headlineMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            ),
+            const SizedBox(height: Spacing.xs),
+            if (metric.$2 == 'Days read')
+              Tooltip(
+                message: 'Days with at least 5 minutes of reading',
+                child: Text(
+                  metric.$2,
+                  style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
                 ),
-              ),
+              )
+            else
+              Text(metric.$2, style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+            if (previous != null) _comparison(context, metric.$3 - metric.$4!, metric.$2 == 'Reading time'),
           ],
-        );
-      },
+        ),
+    ]);
+  }
+
+  Widget _comparison(BuildContext context, int change, bool time) {
+    final range = _provider.previous!.range;
+    final date = DateFormat.yMMMd();
+    final end = range.end.subtract(const Duration(microseconds: 1));
+    final period = switch (_provider.selectedPeriod) {
+      StatsPeriod.week => 'last week',
+      StatsPeriod.month => 'last month',
+      StatsPeriod.year => 'last year',
+      _ => 'prior period',
+    };
+    final sign = change < 0 ? '−' : '+';
+    final value = time ? statisticsTime(change.abs()) : '${change.abs()}';
+    final label = change == 0 ? 'Same as $period' : '$sign$value vs $period';
+
+    return Tooltip(
+      message: 'Compared with ${date.format(range.start)} – ${date.format(end)}',
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.primary),
+      ),
     );
   }
 
-  Widget _cards(bool wide) => LayoutBuilder(
-    builder: (context, constraints) {
-      final stacked = constraints.maxWidth < 800 || MediaQuery.textScalerOf(context).scale(16) > 24;
-      final activity = _activity(context, wide);
-      final sessions = _sessions(context);
-      final consistency = _consistency(context);
-      final genres = _genres(context);
-
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: stacked ? Spacing.lg : Spacing.xl,
-        children: stacked
-            ? [activity, sessions, consistency, genres]
-            : [
-                StatisticsRow(main: activity, aside: sessions),
-                StatisticsRow(main: consistency, aside: genres),
-              ],
-      );
-    },
+  Widget _cards(BuildContext context, bool wide) => statisticsCards(
+    reading: (
+      activity: _activity(context, wide),
+      sessions: _sessions(context),
+      patterns: ReadingPatternsCard(patterns: _provider.patterns, isDesktop: wide),
+    ),
+    library: (
+      books: BookStatisticsList(books: _provider.bookStats, onSelected: (book) => _openBook(context, book)),
+      statuses: LibraryStatusCard(statistics: _provider),
+      genres: ReadingBreakdown(statistics: _provider, onSelected: (book) => _openBook(context, book)),
+    ),
   );
 
   String get _chartRange {
@@ -334,6 +382,12 @@ class _StatisticsPageState extends State<StatisticsPage> {
           else
             ReadingActivityBarChart(
               activities: activities,
+              onSelected: (index) {
+                final bucket = activities[index];
+                final now = widget.now?.call() ?? DateTime.now();
+                final tomorrow = DateTime(now.year, now.month, now.day + 1);
+                _openActivity(context, bucket.date, bucket.endDate.isAfter(tomorrow) ? tomorrow : bucket.endDate);
+              },
               metric: _showPages ? ReadingActivityMetric.pages : ReadingActivityMetric.time,
               isDesktop: wide,
             ),
@@ -344,10 +398,12 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
   Widget _sessions(BuildContext context) {
     final sessions = _provider.sessionStats;
+    final streak = _provider.streak;
+    String days(int count) => '$count ${count == 1 ? 'day' : 'days'}';
 
     return StatSectionCard(
-      title: 'Your reading rhythm',
-      subtitle: _periodTitle,
+      title: 'Reading habits',
+      headerBottomPadding: Spacing.md - Spacing.xs,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -358,116 +414,29 @@ class _StatisticsPageState extends State<StatisticsPage> {
             message: 'Reading time per elapsed calendar day in the selected period, including days without reading',
             child: _detail(context, 'Daily average', _provider.averageReadingLabel),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _consistency(BuildContext context) {
-    final streak = _provider.streak;
-    String days(int count) => '$count ${count == 1 ? 'day' : 'days'}';
-
-    return StatSectionCard(
-      title: 'Reading consistency',
-      subtitle: 'Lifetime streaks',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
           _detail(context, 'Current streak', days(streak.currentStreak)),
-          _detail(context, 'Best streak', days(streak.bestStreak)),
+          Tooltip(
+            message: 'Longest reading streak of all time',
+            child: _detail(context, 'Best streak', days(streak.bestStreak)),
+          ),
         ],
       ),
     );
   }
 
-  Widget _genres(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final genres = [..._provider.genreDistribution]..sort((left, right) => right.bookCount.compareTo(left.bookCount));
-
-    return StatSectionCard(
-      title: 'Reading by genre',
-      subtitle: switch (_provider.selectedPeriod) {
-        StatsPeriod.week => 'Books read this week',
-        StatsPeriod.month => 'Books read this month',
-        StatsPeriod.year => 'Books read this year',
-        StatsPeriod.allTime => 'All books read',
-        StatsPeriod.custom => 'Books read in this range',
-      },
-      child: genres.isEmpty
-          ? const EmptyState.compact(
-              icon: Icons.category_outlined,
-              title: 'No genre data in this range',
-            )
-          : Column(
-              children: [
-                for (final genre in genres)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: Spacing.sm),
-                    child: Semantics(
-                      label: '${genre.genre}, ${genre.bookCount} books, ${(genre.percentage * 100).round()} percent',
-                      child: ExcludeSemantics(
-                        child: Column(
-                          children: [
-                            _detail(context, genre.genre, '${(genre.percentage * 100).round()}%'),
-                            AppLinearProgressIndicator(
-                              value: genre.percentage.clamp(0, 1),
-                              minHeight: 4,
-                              color: colors.primary,
-                              backgroundColor: colors.surfaceContainerHighest,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+  Widget _detail(BuildContext context, String label, String value) {
+    final theme = Theme.of(context);
+    final style = theme.textTheme.bodyMedium;
+    return StatDetailRow(
+      stackWhenNarrow: true,
+      label: Text(label, style: style?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      value: Text(
+        value,
+        textAlign: TextAlign.end,
+        style: style?.copyWith(fontWeight: FontWeight.w600, fontFeatures: const [FontFeature.tabularFigures()]),
+      ),
     );
   }
-
-  Widget _detail(BuildContext context, String label, String value) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: Spacing.sm),
-    child: LayoutBuilder(
-      builder: (context, constraints) {
-        final textTheme = Theme.of(context).textTheme;
-        final labelWidget = Text(
-          label,
-          style: textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-        );
-        final valueWidget = Text(
-          value,
-          style: textTheme.bodyMedium?.copyWith(
-            fontWeight: FontWeight.w600,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        );
-
-        if (constraints.maxWidth < MediaQuery.textScalerOf(context).scale(240)) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              labelWidget,
-              const SizedBox(height: Spacing.xs),
-              valueWidget,
-            ],
-          );
-        }
-
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: labelWidget),
-            const SizedBox(width: Spacing.md),
-            Expanded(
-              child: Align(alignment: AlignmentDirectional.centerEnd, child: valueWidget),
-            ),
-          ],
-        );
-      },
-    ),
-  );
-
-  String get _periodTitle => _provider.hasCustomRange ? 'Custom range' : _provider.periodLabel;
 
   String _periodLabel(StatsPeriod period) => switch (period) {
     StatsPeriod.week => 'Week',
@@ -482,7 +451,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
     final picked = await showAppDateRangePicker(
       context: context,
-      useRootNavigator: false,
       initialDateRange: DateTimeRange(
         start: _provider.customStartDate ?? now.subtract(const Duration(days: 30)),
         end: _provider.customEndDate ?? now,
@@ -495,6 +463,10 @@ class _StatisticsPageState extends State<StatisticsPage> {
     );
 
     if (picked != null && mounted) {
+      if (!_provider.hasCustomRange) {
+        _periodBeforeCustom = _provider.selectedPeriod;
+      }
+
       _provider.setCustomDateRange(picked.start, picked.end);
     }
   }

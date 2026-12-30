@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:papyrus/opds/opds_models.dart';
+import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 abstract interface class OpdsSecretStorage {
@@ -33,6 +34,15 @@ class BuiltInCatalog extends OpdsCatalog {
     BuiltInCatalog._('ebooksgratuits', 'Ebooks libres et gratuits', 'https://www.ebooksgratuits.com/opds/'),
     BuiltInCatalog._('unglue', 'Unglue.it', 'https://unglue.it/api/opds/'),
     BuiltInCatalog._('emend', 'Modern Classics', 'https://emend.press/opds.atom'),
+    BuiltInCatalog._('margin', 'Margin Free Classics', 'https://marginpaper.com/opds.xml'),
+    BuiltInCatalog._(
+      'wikisource-en',
+      'English Wikisource',
+      'https://ws-export.wmcloud.org/opds/en/Ready_for_export.xml',
+    ),
+    BuiltInCatalog._('ebook-au', 'Australian Books', 'https://e-book.au/opds.xml'),
+    BuiltInCatalog._('common-weal-press', 'Common Weal Press', 'https://commonwealpress.org/opds.xml'),
+    BuiltInCatalog._('anarchist-library', 'The Anarchist Library', 'https://theanarchistlibrary.org/opds'),
   ]);
 
   bool _matches(Uri other) {
@@ -61,7 +71,10 @@ class _CatalogList {
           byId[source.id]!
         else if (!removed.contains(source.id) && !saved.any((catalog) => source._matches(catalog.uri)))
           source,
-    ];
+    ]..sort((left, right) {
+      final order = left.name.toLowerCase().compareTo(right.name.toLowerCase());
+      return order != 0 ? order : left.id.compareTo(right.id);
+    });
   }
 
   OpdsCatalog? upsert(OpdsCatalog catalog) {
@@ -112,6 +125,24 @@ class OpdsCatalogStore {
   Future<void> _pending = Future.value();
   String _key(String scope) => 'papyrus.opds.catalogs.${Uri.encodeComponent(scope)}';
   String _secretKey(String scope, String id) => '${_key(scope)}.${Uri.encodeComponent(id)}.credentials';
+  String _viewKey(String scope, String id) => '${_key(scope)}/view/${Uri.encodeComponent(id)}';
+
+  LibraryViewMode? viewMode(String scope, String id) => switch (_prefs.get(_viewKey(scope, id))) {
+    'grid' => LibraryViewMode.grid,
+    'list' => LibraryViewMode.list,
+    _ => null,
+  };
+
+  Future<bool> setViewMode(String scope, String id, LibraryViewMode? mode) async {
+    final key = _viewKey(scope, id);
+
+    try {
+      return mode == null ? await _prefs.remove(key) : await _prefs.setString(key, mode.name);
+    } catch (_) {
+      // The layout is optional. Its storage must not block browsing or catalog removal.
+      return false;
+    }
+  }
 
   List<OpdsCatalog> load(String scope) => _read(scope).saved;
 
@@ -165,6 +196,14 @@ class OpdsCatalogStore {
   Future<void> clearScope(String scope) => _serialize(() async {
     for (final catalog in load(scope)) {
       await _secrets.delete(_secretKey(scope, catalog.id));
+    }
+
+    final prefix = '${_key(scope)}/view/';
+
+    for (final key in _prefs.getKeys().where((key) => key.startsWith(prefix))) {
+      if (!await _prefs.remove(key)) {
+        throw const OpdsException('Could not remove saved catalog layouts.');
+      }
     }
 
     if (!await _prefs.remove(_key(scope))) {
@@ -223,12 +262,14 @@ class OpdsCatalogStore {
       await _secrets.delete(key);
 
       if (!await _prefs.setString(catalogKey, list.encode())) {
-        throw const OpdsException('Could not remove this catalog.');
+        throw const OpdsException('Could not delete this catalog.');
       }
     } catch (_) {
       await _restore(catalogKey, oldCatalogs, key, oldSecret);
       rethrow;
     }
+
+    await setViewMode(scope, id, null);
   });
 
   Future<void> _restore(String catalogKey, String? oldCatalogs, String secretKey, String? oldSecret) async {

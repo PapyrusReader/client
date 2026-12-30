@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
+import 'package:papyrus/admin/server_storage.dart';
 import 'package:papyrus/admin/user_directory.dart';
 import 'package:papyrus/auth/auth_models.dart';
 import 'package:papyrus/auth/papyrus_api_config.dart';
@@ -15,6 +16,7 @@ class AuthApiException implements Exception {
   final String? code;
   final Duration? retryAfter;
   final AccountDeletionAuthorization? recoveryAuthorization;
+  final String? factorChallenge;
   final PendingVerification? pendingVerification;
 
   const AuthApiException({
@@ -23,6 +25,7 @@ class AuthApiException implements Exception {
     this.code,
     this.retryAfter,
     this.recoveryAuthorization,
+    this.factorChallenge,
     this.pendingVerification,
   });
 
@@ -193,8 +196,31 @@ class AuthApiClient {
     throw const AuthApiException(statusCode: 0, message: 'Photo download failed');
   }
 
+  Future<Map<String, dynamic>> securityStatus(String token) {
+    return _getJson(config.endpoint('/auth/security'), accessToken: token);
+  }
+
+  Future<Map<String, dynamic>> securityAction(String token, String path, Map<String, Object?> body) {
+    return _postJson(config.endpoint(path), accessToken: token, body: body);
+  }
+
+  Future<AuthTokens> verifyLogin(String challenge, String code, String clientType, String? deviceLabel) async {
+    final json = await _postJson(
+      config.endpoint('/auth/two-factor/login'),
+      body: {
+        'challenge': challenge,
+        'code': code,
+        'client_type': clientType,
+        'device_label': deviceLabel,
+      },
+    );
+
+    return AuthTokens.fromJson(json);
+  }
+
   Future<AuthTokens> recoverAccount(
     AccountDeletionAuthorization authorization, {
+    String? code,
     required String clientType,
     String? deviceLabel,
   }) async {
@@ -202,6 +228,7 @@ class AuthApiClient {
       config.endpoint('/account-deletion/cancel'),
       body: {
         'authorization_token': authorization.token,
+        'code': ?code,
         'client_type': clientType,
         'device_label': deviceLabel,
       },
@@ -247,6 +274,10 @@ class AuthApiClient {
     });
   }
 
+  Future<ServerStorage> adminStorage(String accessToken) async {
+    return ServerStorage.fromJson(await _getJson(config.endpoint('/admin/storage'), accessToken: accessToken));
+  }
+
   Future<UserDirectory> adminUsers(String accessToken, int page, DirectoryColumn column, bool descending) async {
     final uri = config.endpoint('/admin/users', {
       'page': '$page',
@@ -256,6 +287,50 @@ class AuthApiClient {
     });
 
     return UserDirectory.fromJson(await _getJson(uri, accessToken: accessToken));
+  }
+
+  Future<Uint8List> exportBackup(String token, String owner) async {
+    final response = await _httpClient.get(
+      config.endpoint('/sync/backup/$owner'),
+      headers: {..._authHeaders(token), 'Accept': 'application/zip'},
+    );
+
+    if (response.statusCode == 200) return response.bodyBytes;
+    _decodeResponse(response);
+    throw const AuthApiException(statusCode: 0, message: 'Backup download failed');
+  }
+
+  /// A missing acknowledgement must be resolved before allowing further edits.
+  Future<bool> restoreBackup(String token, String owner, Uint8List bytes, String attempt) async {
+    final request = http.MultipartRequest('POST', config.endpoint('/sync/backup/$owner', {'attempt': attempt}))
+      ..headers.addAll(_authHeaders(token))
+      ..files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: 'papyrus.zip',
+          contentType: MediaType('application', 'zip'),
+        ),
+      );
+    final http.Response response;
+    try {
+      response = await http.Response.fromStream(await _httpClient.send(request));
+    } catch (_) {
+      return false;
+    }
+    if (response.statusCode == 204) return true;
+    if (response.statusCode >= 400 && response.statusCode < 500 && response.statusCode != 408) {
+      _decodeResponse(response);
+    }
+    return false;
+  }
+
+  Future<bool> resolveRestore(String token, String owner, String attempt) async {
+    final response = await _httpClient.post(
+      config.endpoint('/sync/backup/$owner/resolve/$attempt'),
+      headers: _authHeaders(token),
+    );
+    return _decodeResponse(response)['committed'] as bool;
   }
 
   Future<MediaStorageUsage> fetchMediaUsage(String accessToken) async {
@@ -390,6 +465,7 @@ class AuthApiClient {
         statusCode: response.statusCode,
         code: error['code'] as String?,
         retryAfter: response.headers.containsKey('retry-after') ? _retryAfter(response.headers['retry-after']) : null,
+        factorChallenge: error['code'] == 'TWO_FACTOR_REQUIRED' ? error['details']['challenge'] as String : null,
         pendingVerification: error['code'] == 'EMAIL_VERIFICATION_REQUIRED'
             ? PendingVerification.fromJson(error['details'] as Map<String, dynamic>)
             : null,

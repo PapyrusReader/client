@@ -87,7 +87,7 @@ void main() {
       await tester.tap(find.text('30 min').first);
       await tester.pumpAndSettle();
       expect(find.text('30m'), findsOneWidget);
-      expect(find.text('Correct entry'), findsOneWidget);
+      expect(find.text(width < 500 ? 'Update' : 'Update activity'), findsOneWidget);
       expect(store.readingActivities.every((entry) => entry.seconds == 1800), isTrue);
       expect(tester.takeException(), isNull);
     });

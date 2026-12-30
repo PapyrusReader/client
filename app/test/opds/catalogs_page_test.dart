@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:papyrus/models/collection_grid_size.dart';
 import 'package:papyrus/opds/opds_catalog_store.dart';
+import 'package:papyrus/opds/opds_catalogs.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/pages/catalogs_page.dart';
 import 'package:papyrus/providers/enums/library_view_mode.dart';
@@ -149,12 +150,26 @@ Future<void> _independentViewPreferences(WidgetTester tester) async {
   await chooseView(tester, 'List');
   expect(find.byType(SliverGrid), findsNothing);
   expect(books.viewMode, LibraryViewMode.grid);
-  await tester.tap(find.text('Clear all'));
-  await tester.pumpAndSettle();
-  expect(columns(), 4);
   expect(find.text('Clear all'), findsNothing);
+  expect(harness.store.viewMode('local--guest', 'one'), LibraryViewMode.list);
+  await chooseView(tester, 'Grid');
+  expect(columns(), 4);
   expect(harness.requests, hasLength(1));
   expect(downloadResets, 0);
+
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload();
+  final reopened = OpdsCatalogs(OpdsCatalogStore(prefs))..setScope('local--guest');
+  final catalog = reopened.find('one')!;
+  final feed = OpdsFeed(uri: catalog.uri, title: 'Books');
+  final width = ValueNotifier(375.0);
+  addTearDown(reopened.dispose);
+  addTearDown(width.dispose);
+  final view = CatalogViewControls(reopened, catalog, feed, width);
+  expect(view.viewMode, LibraryViewMode.grid);
+  reopened.setScope('another-profile');
+  view.setViewMode(LibraryViewMode.list);
+  expect(reopened.store.viewMode('another-profile', 'one'), isNull);
 }
 
 Future<void> _restoreSubsection(WidgetTester tester) async {
@@ -545,7 +560,7 @@ Future<void> _scrollPastAddButton(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(
     tester.widget<CatalogSourceTile>(find.byType(CatalogSourceTile).last).catalog.name,
-    BuiltInCatalog.defaults.last.name,
+    harness.catalogs.catalogs.last.name,
   );
 
   expect(
@@ -558,7 +573,7 @@ Future<void> _scrollPastAddButton(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.drag(find.byType(CatalogSourceTile).last, const Offset(-250, 0));
   await tester.pumpAndSettle();
-  expect(find.text('Remove catalog'), findsOneWidget);
+  expect(find.text('Delete catalog'), findsOneWidget);
   expect(tester.takeException(), isNull);
 }
 
@@ -596,7 +611,7 @@ Future<void> _swipeToEditAndDelete(WidgetTester tester) async {
   expect(find.text('Renamed catalog'), findsOneWidget);
   await tester.drag(source, const Offset(-300, 0));
   await tester.pumpAndSettle();
-  expect(find.text('Remove catalog'), findsOneWidget);
+  expect(find.text('Delete catalog'), findsOneWidget);
   expect(harness.catalogs.catalogs, hasLength(_defaultCount + 1));
   await tester.tap(find.text('Cancel'));
   await tester.pumpAndSettle();
@@ -609,7 +624,7 @@ Future<void> _swipeToEditAndDelete(WidgetTester tester) async {
   await settleNetwork(tester);
   await tester.drag(source, const Offset(-300, 0));
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+  await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
   await settleNetwork(tester);
   expect(find.text('Explore'), findsNothing);
   expect(harness.catalogs.find('builtin-gutenberg'), isNull);
@@ -630,7 +645,7 @@ Future<void> _cancelShortSwipe(WidgetTester tester) async {
 
   for (final distance in [-60.0, 60.0]) {
     await tester.timedDrag(
-      find.byType(CatalogSourceTile).first,
+      find.widgetWithText(CatalogSourceTile, 'My catalog'),
       Offset(distance, 0),
       const Duration(milliseconds: 500),
     );
@@ -730,12 +745,7 @@ Future<void> _manageBuiltInCatalogs(WidgetTester tester) async {
     initialLocation: '/library/catalogs',
   );
 
-  await tester.tap(
-    find.descendant(
-      of: find.widgetWithText(CatalogSourceTile, 'Project Gutenberg'),
-      matching: find.byTooltip('Catalog options'),
-    ),
-  );
+  await tester.tap(_catalogOptions('builtin-gutenberg'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Edit'));
   await tester.pumpAndSettle();
@@ -772,6 +782,9 @@ Future<void> _manageBuiltInCatalogs(WidgetTester tester) async {
   expect(find.text('Add catalog'), findsOneWidget);
 }
 
+Finder _catalogOptions(String id) =>
+    find.descendant(of: find.byKey(ValueKey(id)), matching: find.byTooltip('Catalog options'));
+
 Future<void> _retryFailedEdits(WidgetTester tester) async {
   final harness = await CatalogPageHarness.mount(
     tester,
@@ -780,7 +793,7 @@ Future<void> _retryFailedEdits(WidgetTester tester) async {
   );
 
   harness.store.saveFailure = 'Catalog save failed.';
-  await tester.tap(find.byTooltip('Catalog options').first);
+  await tester.tap(_catalogOptions('one'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Edit'));
   await tester.pumpAndSettle();
@@ -796,21 +809,21 @@ Future<void> _retryFailedEdits(WidgetTester tester) async {
   expect(find.byKey(const Key('opds-name')), findsNothing);
   expect(find.text('Renamed catalog'), findsOneWidget);
   harness.store.removeFailure = 'Catalog removal failed.';
-  await tester.tap(find.byTooltip('Catalog options').first);
+  await tester.tap(_catalogOptions('one'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Remove'));
+  await tester.tap(find.text('Delete'));
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+  await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
   await settleNetwork(tester);
   expect(find.text('Catalog removal failed.'), findsOneWidget);
   expect(find.text('Renamed catalog'), findsOneWidget);
   expect(harness.catalogs.catalogs, hasLength(_defaultCount + 1));
   harness.store.removeFailure = null;
-  await tester.tap(find.byTooltip('Catalog options').first);
+  await tester.tap(_catalogOptions('one'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Remove'));
+  await tester.tap(find.text('Delete'));
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+  await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
   await settleNetwork(tester);
   expect(find.text('Explore'), findsNothing);
 
@@ -900,7 +913,7 @@ Future<void> _isolateEditor(WidgetTester tester) async {
     initialLocation: '/library/catalogs',
   );
 
-  await tester.tap(find.byTooltip('Catalog options').first);
+  await tester.tap(_catalogOptions('one'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Edit'));
   await tester.pumpAndSettle();

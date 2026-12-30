@@ -26,6 +26,43 @@ const _authResponse = {
 };
 
 void main() {
+  test('account backup transfers the ZIP through the selected server and owner', () async {
+    final client = AuthApiClient(
+      config: PapyrusApiConfig(serverBaseUri: Uri.parse('https://server.test'), apiPrefix: '/api/v2'),
+      httpClient: MockClient((request) async {
+        expect(request.headers['Authorization'], 'Bearer access');
+        const url = 'https://server.test/api/v2/sync/backup/owner';
+        if (request.method == 'GET') {
+          expect(request.url.toString(), url);
+          return http.Response.bytes([80, 75, 0, 255], 200);
+        }
+        expect(request.url.toString(), '$url?attempt=test');
+        final payload = latin1.decode(request.bodyBytes);
+        expect(request.method, 'POST');
+        expect(request.headers['content-type'], startsWith('multipart/form-data'));
+        expect(payload, allOf(contains('name="file"'), contains('PK\x00\xff')));
+        return http.Response('', 204);
+      }),
+    );
+    final zip = await client.exportBackup('access', 'owner');
+    expect(zip, [80, 75, 0, 255]);
+    expect(await client.restoreBackup('access', 'owner', zip, 'test'), isTrue);
+  });
+
+  test('a lost backup response can be resolved without posting the ZIP again', () async {
+    final client = AuthApiClient(
+      config: PapyrusApiConfig(serverBaseUri: Uri.parse('https://server.test')),
+      httpClient: MockClient((request) async {
+        if (request.url.queryParameters['attempt'] == 'lost') return http.Response('', 502);
+        expect(request.url.path, '/v1/sync/backup/owner/resolve/lost');
+        expect(request.bodyBytes, isEmpty);
+        return http.Response('{"committed":true}', 200);
+      }),
+    );
+    expect(await client.restoreBackup('access', 'owner', Uint8List(0), 'lost'), isFalse);
+    expect(await client.resolveRestore('access', 'owner', 'lost'), isTrue);
+  });
+
   test('profile photos upload with the name and download only from the configured server', () async {
     const avatarUrl = '/users/me/avatar/11111111-1111-1111-1111-111111111111';
     var calls = 0;

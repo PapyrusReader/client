@@ -14,6 +14,7 @@ import 'package:papyrus/services/book_import_result.dart';
 import 'package:papyrus/services/book_import_session.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/app_theme.dart';
+import 'package:papyrus/widgets/opds/opds_download_actions.dart';
 import 'package:papyrus/widgets/opds/opds_download_panel.dart';
 import 'package:papyrus/widgets/opds/opds_feed_view.dart';
 import 'package:papyrus/widgets/opds/opds_publication_tile.dart';
@@ -100,6 +101,7 @@ BookImportSession _unusedSession() => BookImportSession(
 
 class _PendingHttp extends OpdsHttpClient {
   final response = Completer<OpdsResponse>();
+  void Function(int, int?)? reportProgress;
 
   @override
   Future<OpdsResponse> get(
@@ -110,6 +112,8 @@ class _PendingHttp extends OpdsHttpClient {
     void Function(int, int?)? onProgress,
     int maxBytes = 8 * 1024 * 1024,
   }) {
+    reportProgress = onProgress;
+
     cancellation?.addListener(() {
       if (!response.isCompleted) {
         response.completeError(const OpdsCancelled());
@@ -468,7 +472,7 @@ void main() {
     expect(selected, [_epub]);
   });
 
-  testWidgets('choosing another format keeps the details in place during download and cancellation', (tester) async {
+  testWidgets('choosing another format keeps the details in place as progress arrives', (tester) async {
     final gateway = _PendingHttp();
     final downloads = OpdsDownloads(httpClient: gateway, captureImport: _unusedSession);
     final book = _publication();
@@ -494,23 +498,36 @@ void main() {
     expect(find.byType(MenuItemButton), findsNothing);
     expect(downloads.jobs.single.link, _pdf);
     expect(tester.getRect(information), before);
-    final cancel = find.byTooltip('Cancel download');
+    final progress = find.byType(OpdsTransferProgress);
     final author = find.text('Jane Austen');
-    expect(tester.getCenter(cancel).dx, tester.getCenter(author).dx);
+    expect(tester.getCenter(progress).dx, tester.getCenter(author).dx);
 
     tester.view.physicalSize = const Size(1200, 900);
     await _settle(tester);
-    expect(tester.getTopLeft(cancel).dx, tester.getTopLeft(author).dx);
+    expect(tester.getTopLeft(progress).dx, tester.getTopLeft(author).dx);
 
     tester.view.physicalSize = const Size(360, 900);
     await _settle(tester);
-    await tester.tap(cancel);
+    final position = tester.getRect(progress);
+    gateway.reportProgress!(25, null);
+    await tester.pump();
+    final ring = find.byType(AppCircularProgressIndicator);
+    expect(tester.widget<AppCircularProgressIndicator>(ring).value, isNull);
+
+    gateway.reportProgress!(37, 100);
+    await tester.pump();
+    expect(tester.getRect(progress), position);
+    expect(tester.getCenter(find.text('37%')), position.center);
+    expect(tester.widget<AppCircularProgressIndicator>(ring).value, 0.37);
+    expect(tester.getRect(information), before);
+
+    expect(find.descendant(of: progress, matching: find.byType(IconButton)), findsNothing);
+    await downloads.cancelAndWait();
     await _settle(tester);
     expect(tester.getRect(information), before);
-    expect(downloads.jobs.single.status, OpdsDownloadStatus.cancelled);
   });
 
-  testWidgets('360 download panel stays compact and protects active transfers until cancelled', (tester) async {
+  testWidgets('360 download panel stays compact and protects active transfers', (tester) async {
     final gateway = _PendingHttp();
     final downloads = OpdsDownloads(httpClient: gateway, captureImport: _unusedSession);
     final operation = downloads.start(_catalog, _publication(), _epub);
@@ -522,18 +539,18 @@ void main() {
     expect(downloads.jobs, hasLength(1));
     await tester.tap(find.byTooltip('Downloads'));
     await tester.pumpAndSettle();
-    expect(find.text('Adding to library…'), findsOneWidget);
+    expect(find.text('Downloading…'), findsOneWidget);
     final ring = find.byType(AppCircularProgressIndicator);
-    expect(tester.widget<AppCircularProgressIndicator>(ring).value, isNull);
-    expect(tester.getCenter(find.byIcon(Icons.stop_rounded)), tester.getCenter(ring));
+    expect(find.text('0%'), findsOneWidget);
+    gateway.reportProgress!(_epub.length! ~/ 2, null);
+    await tester.pump();
+    expect(find.text('50%'), findsOneWidget);
+    expect(tester.widget<AppCircularProgressIndicator>(ring).value, 0.5);
+    expect(tester.getCenter(find.text('50%')), tester.getCenter(ring));
     expect(find.byTooltip('Dismiss download'), findsNothing);
-    expect(find.byTooltip('Cancel download'), findsOneWidget);
-    await tester.tap(find.byTooltip('Cancel download'));
-    await operation;
-    await _settle(tester);
-    expect(find.text('Cancelled'), findsOneWidget);
     expect(find.byTooltip('Cancel download'), findsNothing);
-    await tester.tap(find.byTooltip('Dismiss download'));
+    downloads.reset();
+    await operation;
     await tester.pumpAndSettle();
     expect(downloads.jobs, isEmpty);
     expect(find.textContaining('Downloads ·'), findsNothing);

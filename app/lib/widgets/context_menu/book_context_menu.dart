@@ -5,6 +5,7 @@ import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
 import 'package:papyrus/themes/app_motion.dart';
+import 'package:papyrus/widgets/book/book_delete_confirmation.dart';
 
 /// Context menu for book actions.
 class BookContextMenu {
@@ -32,7 +33,7 @@ class BookContextMenu {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.bottomSheet)),
       ),
-      builder: (context) => _BookContextBottomSheet(
+      builder: (_) => _BookContextBottomSheet(
         book: book,
         isFavorite: isFavorite,
         onSelect: onSelect,
@@ -42,33 +43,12 @@ class BookContextMenu {
         onManageTopics: onManageTopics,
         onStatusChange: onStatusChange,
         onDownload: onDownload,
-        onDelete: onDelete,
+        onDelete: () async {
+          if (context.mounted && await confirmBookDeletion(context, book)) {
+            onDelete?.call();
+          }
+        },
         onRemoveFromShelf: onRemoveFromShelf,
-      ),
-    );
-  }
-
-  static void _confirmDelete(BuildContext context, Book book, VoidCallback? onDelete) {
-    showDialog(
-      animationStyle: AppMotion.animationStyle(context),
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete book?'),
-        content: Text(
-          'Are you sure you want to delete "${book.title}"? '
-          'This action cannot be undone.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(context);
-              onDelete?.call();
-            },
-            style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-            child: const Text('Delete'),
-          ),
-        ],
       ),
     );
   }
@@ -193,33 +173,16 @@ class _BookContextBottomSheet extends StatelessWidget {
               style: Theme.of(context).textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
           ),
-          _BottomSheetItem(
-            icon: Icons.auto_stories,
-            label: 'Reading',
-            isSelected: book.readingStatus == LibraryReadingStatus.inProgress,
-            onTap: () {
-              Navigator.pop(context);
-              onStatusChange?.call(LibraryReadingStatus.inProgress);
-            },
-          ),
-          _BottomSheetItem(
-            icon: Icons.check_circle_outline,
-            label: 'Completed',
-            isSelected: book.readingStatus == LibraryReadingStatus.completed,
-            onTap: () {
-              Navigator.pop(context);
-              onStatusChange?.call(LibraryReadingStatus.completed);
-            },
-          ),
-          _BottomSheetItem(
-            icon: Icons.bookmark_outline,
-            label: 'Unread',
-            isSelected: book.readingStatus == LibraryReadingStatus.unread,
-            onTap: () {
-              Navigator.pop(context);
-              onStatusChange?.call(LibraryReadingStatus.unread);
-            },
-          ),
+          for (final status in LibraryReadingStatus.values)
+            _BottomSheetItem(
+              icon: status.icon,
+              label: status.label,
+              isSelected: book.readingStatus == status,
+              onTap: () {
+                Navigator.pop(context);
+                onStatusChange?.call(status);
+              },
+            ),
 
           const Divider(),
 
@@ -248,15 +211,7 @@ class _BookContextBottomSheet extends StatelessWidget {
               isDestructive: true,
               onTap: () {
                 Navigator.pop(context);
-                // Use a post-frame callback to ensure context is valid
-
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (!context.mounted) {
-                    return;
-                  }
-
-                  BookContextMenu._confirmDelete(context, book, onDelete);
-                });
+                onDelete?.call();
               },
             ),
 

@@ -31,7 +31,11 @@ async def list_users(
 ) -> UserDirectory:
     total = (await session.scalar(select(func.count()).select_from(User))) or 0
     pages = (total + limit - 1) // limit
-    books = select(func.count()).select_from(SyncBook).where(SyncBook.owner_user_id == User.user_id)
+    books = (
+        select(func.count())
+        .select_from(SyncBook)
+        .where(SyncBook.owner_user_id == User.user_id, SyncBook.deleted_at.is_(None))
+    )
     login = select(func.max(AuthSession.created_at)).where(AuthSession.user_id == User.user_id)
     usage = select(func.coalesce(func.sum(MediaAsset.size_bytes), 0)).where(MediaAsset.owner_user_id == User.user_id)
 

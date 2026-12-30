@@ -6,6 +6,7 @@ import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/topics/add_topic_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:papyrus/themes/app_motion.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 
 /// Bottom sheet showing topic details with edit and delete actions.
 ///
@@ -121,43 +122,16 @@ class TopicDetailSheet extends StatelessWidget {
   void _confirmDeleteTag(BuildContext context, int bookCount) {
     final dataStore = context.read<DataStore>();
     final repository = dataStore.libraryRepository?.tags;
-    final colorScheme = Theme.of(context).colorScheme;
 
-    showDialog(
-      animationStyle: AppMotion.animationStyle(context),
+    showDestructiveConfirmation(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete topic?'),
-        content: Text(
-          bookCount > 0
-              ? 'The topic "${tag.name}" is assigned to $bookCount ${bookCount == 1 ? 'book' : 'books'}. '
-                    'It will be removed from all of them.'
-              : 'The topic "${tag.name}" will be permanently deleted.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              try {
-                await dataStore.deleteTag(tag.id, repository: repository);
-
-                if (dialogContext.mounted) {
-                  Navigator.pop(dialogContext);
-                }
-              } catch (_) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    snackBarAnimationStyle: AppMotion.animationStyle(context),
-                    const SnackBar(content: Text('Could not delete topic. Please try again.')),
-                  );
-                }
-              }
-            },
-            style: FilledButton.styleFrom(backgroundColor: colorScheme.error),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      title: 'Delete topic?',
+      message: bookCount > 0
+          ? 'The topic "${tag.name}" is assigned to $bookCount ${bookCount == 1 ? 'book' : 'books'}. '
+                'It will be removed from all of them.'
+          : 'The topic "${tag.name}" will be permanently deleted.',
+      onConfirm: () => dataStore.deleteTag(tag.id, repository: repository),
+      failureMessage: 'Could not delete topic. Please try again.',
     );
   }
 }

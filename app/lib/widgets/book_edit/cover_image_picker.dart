@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/themes/card_shadow.dart';
+import 'package:papyrus/utils/image_utils.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/book/cover_loading_placeholder.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
@@ -168,11 +170,7 @@ class _CoverImagePickerState extends State<CoverImagePicker> {
         // Error message
         if (_error != null) ...[
           const SizedBox(height: Spacing.sm),
-          Text(
-            _error!,
-            style: TextStyle(color: colorScheme.error, fontSize: 12),
-            textAlign: TextAlign.center,
-          ),
+          InlineError(_error!),
         ],
       ],
     );
@@ -324,18 +322,26 @@ class _CoverImagePickerState extends State<CoverImagePicker> {
         return;
       }
 
-      final bytes = await file.readAsBytes();
+      const tooLarge = FormatException('Choose an image up to 5 MB.');
 
-      if (!mounted) {
-        return;
+      if ((file.lengthSync() ?? 0) > maxCoverBytes) {
+        throw tooLarge;
       }
 
-      if (bytes.length > 5 * 1024 * 1024) {
-        setState(() {
-          _error = 'Image must be less than 5MB';
-          _isLoading = false;
-        });
+      final builder = BytesBuilder(copy: false);
 
+      await for (final chunk in file.readAsByteStream()) {
+        if (builder.length + chunk.length > maxCoverBytes) {
+          throw tooLarge;
+        }
+
+        builder.add(chunk);
+      }
+
+      final bytes = builder.takeBytes();
+      await validateCoverImage(bytes);
+
+      if (!mounted) {
         return;
       }
 
@@ -354,7 +360,7 @@ class _CoverImagePickerState extends State<CoverImagePicker> {
       }
 
       setState(() {
-        _error = 'Failed to pick image';
+        _error = error is FormatException ? error.message : 'Could not open this image. Choose a different cover.';
         _isLoading = false;
       });
     }
@@ -364,6 +370,7 @@ class _CoverImagePickerState extends State<CoverImagePicker> {
     final url = value.trim();
 
     setState(() {
+      _error = null;
       _imageUrl = url.isEmpty ? null : url;
 
       if (url.isNotEmpty) {

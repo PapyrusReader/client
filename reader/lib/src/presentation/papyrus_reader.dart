@@ -18,6 +18,7 @@ import '../domain/reader_types.dart';
 import '../engine/reader_engine_registry.dart';
 import 'reader_material_theme.dart';
 import 'reader_controls.dart';
+import 'reader_history_controls.dart';
 import 'reader_chrome_insets.dart';
 import 'reader_pdf_search_panel.dart';
 import 'reader_surface.dart';
@@ -234,6 +235,22 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
     _reportActivity();
   }
 
+  ReaderHistoryControls? get _historyControls {
+    final history = _controller.history;
+    if (history == null || (!history.canReturn && !history.canGoForward)) {
+      return null;
+    }
+
+    return ReaderHistoryControls(
+      history: history,
+      run: (command) => _enqueueCommand(
+        (_) => command(),
+        navigation: true,
+        context: 'while returning to a reading location',
+      ),
+    );
+  }
+
   void _zoomPdf(double change) {
     _enqueueCommand((controller) async {
       final tools = controller.pdfTools;
@@ -427,9 +444,10 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
       _scheduleThemeUpdate();
     }
 
-    if (next.locator != null && next.locator != previous?.locator) {
+    final resume = next.resumeLocator;
+    if (resume != null && resume != previous?.resumeLocator) {
       _invokeHostCallback(
-        () => widget.onLocatorChanged?.call(next.locator!),
+        () => widget.onLocatorChanged?.call(resume),
         'onLocatorChanged',
       );
     }
@@ -469,8 +487,12 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
           _compactPanelRoute == null &&
           (ModalRoute.of(context)?.isCurrent ?? true),
       cause: _controller.navigationCause,
-      locator: snapshot.locator,
-      coverage: snapshot.coverage,
+      locator: snapshot.resumeLocator,
+      // Coverage fractions belong to the displayed chapter. A temporary
+      // reference contributes reading time without advancing its origin.
+      coverage: snapshot.resumeLocator == snapshot.locator
+          ? snapshot.coverage
+          : const [],
       atEnd: snapshot.atEnd,
     );
     if (event == _lastActivity || widget.onActivity == null) return;
@@ -816,6 +838,7 @@ final class _PapyrusReaderState extends State<PapyrusReader> {
                                           document: widget.document,
                                           actions: actions,
                                           pdfTools: _controller.pdfTools,
+                                          history: _historyControls,
                                           compactPdf: compactPdf,
                                           onSearch: _openPdfSearch,
                                           onBack: widget.onBack,

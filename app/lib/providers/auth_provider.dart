@@ -1,16 +1,24 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:papyrus/admin/server_storage.dart';
 import 'package:papyrus/admin/user_directory.dart';
+import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/auth/auth_models.dart';
 import 'package:papyrus/auth/auth_repository.dart';
+import 'package:papyrus/media/media_models.dart';
+import 'package:papyrus/media/media_storage_scope.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
 import 'package:papyrus/services/guest_profile_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AuthProvider extends ChangeNotifier {
-  AuthRepository _repository;
+  AuthRepository? _connectedRepository;
+  bool get needsServerRecovery => _connectedRepository == null;
+  AuthRepository get _repository =>
+      _connectedRepository ?? (throw const SyncSettingsException('Reconnect your server to sign in.'));
+
   String _profileKey;
   final SharedPreferences _prefs;
   final GuestProfileStore _guestProfile;
@@ -18,6 +26,34 @@ class AuthProvider extends ChangeNotifier {
   // Starting or cancelling authentication invalidates earlier work. Replacing
   // the repository always cancels authentication before changing profiles.
   int _operation = 0;
+  AuthApiException? _factorChallenge;
+  bool get needsFactor => _factorChallenge != null;
+  bool get factorExpired => _errorCode == 'FACTOR_CHALLENGE_EXPIRED';
+
+  AccountSecurity? _security;
+
+  AccountSecurity get security => _security ??= _accountSecurity();
+
+  AccountSecurity _accountSecurity() {
+    final repository = _repository;
+    final userId = _signedInUser?.userId;
+    late final AccountSecurity security;
+    bool active() => identical(security, _security) && userId != null && userId == _signedInUser?.userId;
+
+    security = AccountSecurity(repository, withFreshAccessToken, active);
+    return security;
+  }
+
+  Future<bool> verifyLogin(String code) async {
+    final challenge = _factorChallenge?.factorChallenge;
+    if (challenge == null) return false;
+
+    return _runTokenAction(
+      () => _repository.verifyLogin(challenge, code, _clientType, _deviceLabel),
+      challenge: _factorChallenge,
+    );
+  }
+
   PendingVerification? _pendingVerification;
   PendingVerification? get pendingVerification => _pendingVerification;
   DateTime? _resendAt;
@@ -31,6 +67,13 @@ class AuthProvider extends ChangeNotifier {
 
   void _bindRepository() {
     final repository = _repository;
+
+    repository.onSessionEnded = () {
+      if (identical(repository, _connectedRepository) && isSignedIn) {
+        _user = null;
+        _setStatus(AuthStatus.signedOut);
+      }
+    };
 
     repository.onVerificationRequired = (error) {
       if (identical(repository, _repository)) {
@@ -49,7 +92,9 @@ class AuthProvider extends ChangeNotifier {
 
   void cancelAuthentication({bool notify = true}) {
     _operation += 1;
-    _repository.cancelPendingAuthentication();
+    _connectedRepository?.cancelPendingAuthentication();
+    _factorChallenge = null;
+    _security = null;
     _pendingRecovery = null;
     _pendingVerification = null;
     _resendAt = null;
@@ -65,9 +110,11 @@ class AuthProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _security = null;
     _operation += 1;
-    _repository.cancelPendingAuthentication();
-    _repository.onVerificationRequired = null;
+    _connectedRepository?.cancelPendingAuthentication();
+    _connectedRepository?.onVerificationRequired = null;
+    _connectedRepository?.onSessionEnded = null;
     super.dispose();
   }
 
@@ -101,18 +148,24 @@ class AuthProvider extends ChangeNotifier {
 
   bool _isCurrentAdmin(int operation) => operation == _operation && _user?.isAdmin == true;
 
-  Future<UserDirectory> adminUsers(int page, DirectoryColumn column, bool descending) async {
+  Future<ServerStorage> adminStorage() => _adminRequest(_repository.apiClient.adminStorage);
+
+  Future<UserDirectory> adminUsers(int page, DirectoryColumn column, bool descending) {
     final api = _repository.apiClient;
+    return _adminRequest((token) => api.adminUsers(token, page, column, descending));
+  }
+
+  Future<T> _adminRequest<T>(Future<T> Function(String) request) async {
     final operation = _operation;
 
     try {
-      final directory = await withFreshAccessToken((token) => api.adminUsers(token, page, column, descending));
+      final result = await withFreshAccessToken(request);
 
       if (!isSignedIn || !_isCurrentAdmin(operation)) {
         throw StateError('The active account changed.');
       }
 
-      return directory;
+      return result;
     } on AuthApiException catch (error) {
       if (error.statusCode == 403 && _isCurrentAdmin(operation)) {
         _user = _user!.withoutAdminAccess();
@@ -151,14 +204,16 @@ class AuthProvider extends ChangeNotifier {
 
   AuthProvider(
     this._prefs, {
-    required AuthRepository repository,
+    required AuthRepository? repository,
     String profileKey = SyncSettingsProvider.officialServerId,
     bool bootstrapOnCreate = true,
     GuestProfileStore? guestProfileStore,
   }) : _profileKey = profileKey,
-       _repository = repository,
+       _connectedRepository = repository,
        _guestProfile = guestProfileStore ?? GuestProfileStore(_prefs) {
-    _bindRepository();
+    if (repository != null) {
+      _bindRepository();
+    }
     _isOfflineMode = _prefs.getBool(_keyOfflineMode) ?? false;
 
     if (bootstrapOnCreate) {
@@ -172,9 +227,10 @@ class AuthProvider extends ChangeNotifier {
     bool bootstrapNewRepository = true,
   }) async {
     cancelAuthentication();
-    _repository.onVerificationRequired = null;
+    _connectedRepository?.onVerificationRequired = null;
+    _connectedRepository?.onSessionEnded = null;
     _profileKey = profileKey;
-    _repository = repository;
+    _connectedRepository = repository;
     _bindRepository();
     _pendingRecovery = null;
     _user = null;
@@ -189,7 +245,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> bootstrap() async {
-    if (_isOfflineMode) {
+    if (_isOfflineMode || needsServerRecovery) {
       _user = null;
       _setStatus(AuthStatus.signedOut);
       return;
@@ -319,12 +375,12 @@ class AuthProvider extends ChangeNotifier {
   Future<void> signOut() async {
     cancelAuthentication();
     final operation = _operation;
-    final repository = _repository;
+    final repository = _connectedRepository;
     _user = null;
     _isOfflineMode = false;
 
     final cleanup = Future.wait([
-      repository.logout(),
+      if (repository != null) repository.logout(),
       _prefs.setBool(_keyOfflineMode, false),
     ]);
 
@@ -497,7 +553,7 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> recoverAccount(AccountDeletionAuthorization authorization) async {
+  Future<bool> recoverAccount(AccountDeletionAuthorization authorization, {String? code}) async {
     final operation = ++_operation;
 
     if (_user != null && _user!.userId != authorization.userId) {
@@ -509,6 +565,7 @@ class AuthProvider extends ChangeNotifier {
     try {
       tokens = await _repository.recoverAccount(
         authorization,
+        code: code,
         clientType: _clientType,
         deviceLabel: _deviceLabel,
       );
@@ -540,6 +597,7 @@ class AuthProvider extends ChangeNotifier {
     }
 
     _user = tokens.user;
+    _factorChallenge = null;
     _isOfflineMode = false;
     _error = null;
     _pendingRecovery = null;
@@ -552,8 +610,20 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<String?> resetPassword({required String token, required String password}) {
-    return _runMessageAction(() {
-      return _repository.resetPassword(token: token, password: password);
+    final operation = _operation;
+
+    return _runMessageAction(() async {
+      final result = await _repository.resetPassword(token: token, password: password);
+
+      if (operation == _operation && isSignedIn) {
+        try {
+          await withFreshAccessToken(_repository.apiClient.currentUser);
+        } catch (_) {
+          // A reset can revoke this session. Keep the successful reset result.
+        }
+      }
+
+      return result;
     });
   }
 
@@ -583,6 +653,30 @@ class AuthProvider extends ChangeNotifier {
     });
   }
 
+  AuthApiClient _backupClient(MediaStorageScope scope) {
+    if (scope.profileKey != _profileKey || scope.userId != _signedInUser?.userId) {
+      throw StateError('The active account changed.');
+    }
+    return _repository.apiClient;
+  }
+
+  Future<Uint8List> exportBackup(MediaStorageScope scope) {
+    final api = _backupClient(scope);
+    return withFreshAccessToken((token) => api.exportBackup(token, scope.userId));
+  }
+
+  Future<bool> restoreBackup(MediaStorageScope scope, Uint8List bytes, String attempt) {
+    final api = _backupClient(scope);
+    return withFreshAccessToken((token) => api.restoreBackup(token, scope.userId, bytes, attempt));
+  }
+
+  Future<bool> resolveRestore(MediaStorageScope scope, String attempt) {
+    final api = _backupClient(scope);
+    return withFreshAccessToken((token) => api.resolveRestore(token, scope.userId, attempt));
+  }
+
+  Future<MediaStorageUsage> fetchMediaUsage() => _repository.fetchMediaUsage();
+
   Future<Uint8List> downloadMedia(String assetId) {
     if (hasOfflineAccount) {
       return Future.error(StateError('Verify your email and sign in to download uncached media.'));
@@ -608,6 +702,8 @@ class AuthProvider extends ChangeNotifier {
   }
 
   bool _sessionEnded(AuthApiException error) {
+    if (_user == null) return false;
+
     if (error.statusCode == 401) {
       return true;
     }
@@ -623,7 +719,7 @@ class AuthProvider extends ChangeNotifier {
 
     if (value) {
       _user = null;
-      unawaited(_repository.clearTokens());
+      unawaited(_connectedRepository?.clearTokens());
       _setStatus(AuthStatus.signedOut);
     }
 
@@ -632,10 +728,13 @@ class AuthProvider extends ChangeNotifier {
 
   void clearError() {
     _error = null;
+    _errorCode = null;
     notifyListeners();
   }
 
-  Future<bool> _runTokenAction(Future<AuthTokens?> Function() action) async {
+  Future<bool> _runTokenAction(Future<AuthTokens?> Function() action, {AuthApiException? challenge}) async {
+    _factorChallenge = challenge;
+
     if (_retryAt?.isAfter(DateTime.now()) == true) {
       return false;
     }
@@ -660,17 +759,30 @@ class AuthProvider extends ChangeNotifier {
         return false;
       }
 
-      _pendingRecovery = error is AuthApiException ? error.recoveryAuthorization : null;
-
-      if (error is AuthApiException && error.code == 'EMAIL_VERIFICATION_REQUIRED') {
-        _acceptVerification(error);
-      } else {
-        _recordError(error);
-        _setStatus(AuthStatus.authError);
-      }
-
+      _handleSignInFailure(error, challenge);
       return false;
     }
+  }
+
+  void _handleSignInFailure(Object error, AuthApiException? challenge) {
+    final failure = error is AuthApiException ? error : null;
+    _pendingRecovery = failure?.recoveryAuthorization;
+    _factorChallenge = failure?.factorChallenge != null ? failure : challenge;
+
+    if (failure?.statusCode == 401) _factorChallenge = null;
+
+    if (failure != null && failure.code == 'EMAIL_VERIFICATION_REQUIRED') {
+      _acceptVerification(failure);
+      return;
+    }
+
+    _recordError(error);
+    if (challenge != null && failure?.statusCode == 401) {
+      _errorCode = 'FACTOR_CHALLENGE_EXPIRED';
+      _error = 'Sign-in expired. Start again.';
+    }
+
+    _setStatus(AuthStatus.authError);
   }
 
   Future<String?> _runMessageAction(Future<String> Function() action) async {
@@ -739,6 +851,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   void _setStatus(AuthStatus status) {
+    if (!isSignedIn || status != AuthStatus.signedIn) _security = null;
     _status = status;
     notifyListeners();
   }

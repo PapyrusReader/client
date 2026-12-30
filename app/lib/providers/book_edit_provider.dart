@@ -112,8 +112,8 @@ class BookEditProvider extends ChangeNotifier {
         _originalBook = book;
         _editedBook = book;
       }
-    } catch (error) {
-      _error = 'Failed to load book: $error';
+    } catch (_) {
+      _error = 'Failed to load book. Please try again.';
     } finally {
       _isLoading = false;
       notifyListeners();
@@ -138,8 +138,8 @@ class BookEditProvider extends ChangeNotifier {
       _isSaving = false;
       notifyListeners();
       return true;
-    } catch (error) {
-      _error = 'Failed to save book: $error';
+    } catch (_) {
+      _error = 'Failed to save book. Please try again.';
       _isSaving = false;
       notifyListeners();
       return false;

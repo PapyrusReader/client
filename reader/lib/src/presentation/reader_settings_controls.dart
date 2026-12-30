@@ -69,8 +69,11 @@ final class ReaderSettingsControls extends StatelessWidget {
     final showColumns =
         capabilities.supportsColumnMode &&
         (paginated || capabilities.supportsColumnsInScroll);
-    final family = preferences.fontFamily;
-    final families = {...fontFamilies, ?family}..remove('system');
+    final family = capabilities.supportsPublisherFonts
+        ? preferences.fontFamily
+        : preferences.baseFontFamily;
+    final families = {...fontFamilies, ?family}
+      ..removeAll(['system', ReaderPreferences.publisherFont]);
     final appearance = switch (preferences) {
       _ when preferences.followAppTheme => _PageAppearance.app,
       _ when preferences.brightness == Brightness.dark => _PageAppearance.night,
@@ -96,6 +99,11 @@ final class ReaderSettingsControls extends StatelessWidget {
               border: OutlineInputBorder(),
             ),
             items: [
+              if (capabilities.supportsPublisherFonts)
+                const DropdownMenuItem(
+                  value: ReaderPreferences.publisherFont,
+                  child: Text('Default'),
+                ),
               const DropdownMenuItem(value: 'system', child: Text('System')),
               for (final font in families)
                 DropdownMenuItem(

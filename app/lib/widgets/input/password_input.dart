@@ -5,6 +5,7 @@ import 'package:papyrus/widgets/input/validated_text_form_field.dart';
 class PasswordInput extends StatefulWidget {
   /// Label text displayed for the input field
   final String labelText;
+  final String? errorText;
   final Listenable? validationDependency;
   final Iterable<String> autofillHints;
 
@@ -29,6 +30,7 @@ class PasswordInput extends StatefulWidget {
   const PasswordInput({
     super.key,
     this.controller,
+    this.errorText,
     this.extraValidator,
     required this.labelText,
     this.validationDependency,
@@ -72,6 +74,7 @@ class _PasswordInputState extends State<PasswordInput> {
       enableSuggestions: false,
       autocorrect: false,
       controller: widget.controller,
+      forceErrorText: widget.errorText,
       focusNode: widget.focusNode,
       textInputAction: widget.textInputAction ?? TextInputAction.done,
       onEditingComplete: widget.onEditingComplete,

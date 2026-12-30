@@ -186,6 +186,22 @@ def test_maps_upstream_errors_without_exposing_response_content(transport, statu
     assert connections[0].close.called
 
 
+@pytest.mark.parametrize(
+    ("header", "seconds"),
+    [("17", 17), ("Thu, 01 Jan 1970 00:01:00 GMT", 50), ("invalid", None)],
+)
+def test_rate_limit_reports_only_the_retry_delay(transport, monkeypatch, header: str, seconds: int | None) -> None:
+    responses, _ = transport
+    monkeypatch.setattr(opds.time, "time", lambda: 10.25)
+    responses.append(upstream(status=429, Retry_After=header))
+
+    with pytest.raises(opds.OpdsRelayError) as error:
+        opds.open_resource(request())
+
+    assert error.value.status_code == 429
+    assert error.value.details.get("retry_after") == seconds
+
+
 @pytest.mark.parametrize("headers", [{"Content_Length": "5"}, {}])
 def test_limits_known_and_unknown_length_streams_and_closes(transport, headers: dict[str, str]) -> None:
     responses, connections = transport

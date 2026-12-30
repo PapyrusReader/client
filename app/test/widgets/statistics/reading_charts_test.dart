@@ -8,6 +8,18 @@ import 'package:papyrus/providers/statistics_provider.dart';
 import 'package:papyrus/themes/app_theme.dart';
 import 'package:papyrus/widgets/statistics/reading_charts.dart';
 
+// Capture only the space above the bars, excluding the Y-axis labels.
+Future<Uint8List> _pixelsAbovePlot(WidgetTester tester, GlobalKey boundaryKey) async {
+  final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(boundaryKey));
+  final layer = boundary.debugLayer! as OffsetLayer;
+  return (await tester.runAsync(() async {
+    final image = await layer.toImage(Rect.fromLTRB(60, 0, boundary.size.width, 39));
+    final bytes = await image.toByteData();
+    image.dispose();
+    return bytes!.buffer.asUint8List();
+  }))!;
+}
+
 void main() {
   final activities = List.generate(11, (index) {
     final date = DateTime(2026, 10, 23 + index);
@@ -58,7 +70,7 @@ void main() {
   });
 
   for (final metric in ReadingActivityMetric.values) {
-    testWidgets('range transitions keep ${metric.name} bars below the top grid line', (tester) async {
+    testWidgets('range changes immediately replace ${metric.name} bars within the plot', (tester) async {
       List<DailyActivity> range(int days, int peak) => List.generate(days, (index) {
         final value = index == days - 1 ? peak : 0;
         return DailyActivity(date: DateTime(2026, 11, index + 1), readingMinutes: value, pagesRead: value);
@@ -88,27 +100,18 @@ void main() {
         ),
       );
 
-      // Capture only the space above the bars, excluding the Y-axis labels.
-      Future<Uint8List> pixelsAbovePlot() async {
-        final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(boundaryKey));
-        final layer = boundary.debugLayer! as OffsetLayer;
-        return (await tester.runAsync(() async {
-          final image = await layer.toImage(Rect.fromLTRB(60, 0, boundary.size.width, 39));
-          final bytes = await image.toByteData();
-          image.dispose();
-          return bytes!.buffer.asUint8List();
-        }))!;
-      }
-
-      final clear = await pixelsAbovePlot();
+      final clear = await _pixelsAbovePlot(tester, boundaryKey);
       for (final next in [month, week, month]) {
         selected.value = next;
         await tester.pump();
+        final chart = tester.widget<BarChart>(find.byType(BarChart));
+        expect(chart.duration, Duration.zero);
+        expect(chart.data.barGroups, hasLength(next.length));
         await tester.pump(const Duration(milliseconds: 40));
         expect(
-          listEquals(await pixelsAbovePlot(), clear),
+          listEquals(await _pixelsAbovePlot(tester, boundaryKey), clear),
           isTrue,
-          reason: 'Bars painted above the plot mid-transition',
+          reason: 'Bars painted above the plot after a range change',
         );
       }
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/config/page_history.dart';
 import 'package:papyrus/opds/opds_browser.dart';
 import 'package:papyrus/opds/opds_catalogs.dart';
@@ -23,9 +24,9 @@ import 'package:papyrus/widgets/opds/opds_download_actions.dart';
 import 'package:papyrus/widgets/opds/opds_download_panel.dart';
 import 'package:papyrus/widgets/opds/opds_feed_view.dart';
 import 'package:papyrus/widgets/opds/opds_filter_row.dart';
-import 'package:papyrus/widgets/opds/opds_sheet.dart';
 import 'package:papyrus/widgets/shared/app_drawer.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:provider/provider.dart';
 
@@ -93,12 +94,13 @@ class _CatalogsPageState extends State<CatalogsPage> {
   OpdsCredentials? _credentials;
   Object? _loadKey;
   bool _reloadRequested = false;
+  bool _manualRefresh = false;
   OpdsFeed? _feedForHeader;
   String? _pendingQuery;
   String _pageFilter = '';
   OpdsPageOrder _pageOrder = OpdsPageOrder.original;
 
-  final _feedScroll = ScrollController();
+  final _feedScroll = CollectionScrollController();
   final _gridAvailableWidth = ValueNotifier(0.0);
 
   void _scheduleLoad(OpdsCatalogs catalogs) {
@@ -134,6 +136,7 @@ class _CatalogsPageState extends State<CatalogsPage> {
       _feedForHeader = _browser.feed ?? _feedForHeader;
     }
 
+    _manualRefresh = sameFeed && _reloadRequested;
     _reloadRequested = false;
     _loadKey = key;
     _credentials = null;
@@ -169,7 +172,13 @@ class _CatalogsPageState extends State<CatalogsPage> {
           }
           _filters = restored;
         }
-        await _browser.load(catalog, _filters?.firstPage.first ?? uri, credentials: credentials, filters: _filters);
+        await _browser.load(
+          catalog,
+          _filters?.firstPage.first ?? uri,
+          credentials: credentials,
+          filters: _filters,
+          forceRefresh: _manualRefresh,
+        );
 
         if (mounted && _loadKey == key && widget.feedUri == null && _browser.feed != null) {
           catalogs.rememberRoot(catalog, _browser.feed!);
@@ -203,7 +212,7 @@ class _CatalogsPageState extends State<CatalogsPage> {
             popAppPage(context);
             return;
           }
-          setState(() => _browser.error = opdsErrorMessage(error));
+          setState(() => _browser.recordFailure(error));
         }
       }
     });
@@ -216,24 +225,28 @@ class _CatalogsPageState extends State<CatalogsPage> {
     final scope = catalogs.scope;
     ScaffoldMessenger.of(context).clearSnackBars();
 
-    final confirmed = await showOpdsSheet<bool>(
-      context,
-      title: 'Remove catalog',
-      cancelLabel: 'Cancel',
-      saveLabel: 'Remove',
-      onSave: () => Navigator.of(context, rootNavigator: true).pop(true),
-      child: Text(
-        'This will remove “${catalog.name}” and its saved credentials. '
-        'Downloaded books will remain in your library.',
-      ),
+    final confirmed = await showDestructiveConfirmation(
+      context: context,
+      title: 'Delete catalog',
+      message:
+          'This will delete “${catalog.name}” and its saved credentials. '
+          'Downloaded books will remain in your library.',
     );
 
-    if (confirmed != true || !mounted || catalogs.scope != scope) {
+    if (!confirmed || !mounted || catalogs.scope != scope) {
       return;
     }
 
     try {
       await catalogs.remove(catalog.id);
+
+      if (!mounted || catalogs.scope != scope) {
+        return;
+      }
+
+      if (widget.catalogId == catalog.id && ModalRoute.isCurrentOf(context) == true) {
+        context.go('/library/catalogs');
+      }
     } catch (error) {
       if (mounted) {
         _message(opdsErrorMessage(error));
@@ -421,7 +434,7 @@ class _CatalogsPageState extends State<CatalogsPage> {
               Expanded(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(gutter, gutter, gutter, 0),
-                  child: _catalogContent(catalogs),
+                  child: CollectionScrollView(child: _catalogContent(catalogs)),
                 ),
               ),
             ],
@@ -533,17 +546,22 @@ class _CatalogsPageState extends State<CatalogsPage> {
     );
   }
 
-  Widget _refreshButton() => IconButton(
-    key: const Key('opds-refresh'),
-    tooltip: 'Refresh catalog',
-    onPressed: _browser.loading || (_browser.feed == null && _browser.error == null) ? null : _reloadFeed,
-    icon: _browser.loading && _browser.feed != null
-        ? const SizedBox.square(
-            dimension: 24,
-            child: AppCircularProgressIndicator(strokeWidth: 2, semanticsLabel: 'Refreshing catalog'),
-          )
-        : const Icon(Icons.refresh),
-  );
+  Widget _refreshButton() {
+    final refreshing = _manualRefresh && _browser.loading;
+    final unavailable = _browser.feed == null && _browser.error == null;
+
+    return IconButton(
+      key: const Key('opds-refresh'),
+      tooltip: _waitingToRetry && _browser.feed != null ? _retryLabel : 'Refresh catalog',
+      onPressed: refreshing || unavailable ? null : _retryAction,
+      icon: refreshing && _browser.feed != null
+          ? const SizedBox.square(
+              dimension: 24,
+              child: AppCircularProgressIndicator(strokeWidth: 2, semanticsLabel: 'Refreshing catalog'),
+            )
+          : const Icon(Icons.refresh),
+    );
+  }
 
   Widget _header(OpdsCatalogs catalogs, OpdsCatalog? catalog, {String? section}) {
     final mobile = MediaQuery.sizeOf(context).width < Breakpoints.desktopSmall;
@@ -555,7 +573,8 @@ class _CatalogsPageState extends State<CatalogsPage> {
       onRetry: (job) => unawaited(retryOpdsDownload(context, job)),
       menuItems: mobile && catalog != null
           ? [
-              PopupMenuItem(value: () => _edit(catalogs, catalog), child: const Text('Edit catalog')),
+              PopupMenuItem(value: () => _edit(catalogs, catalog), child: const Text('Edit')),
+              PopupMenuItem(value: () => _remove(catalogs, catalog), child: const Text('Delete')),
             ]
           : null,
     );
@@ -648,19 +667,35 @@ class _CatalogsPageState extends State<CatalogsPage> {
     );
   }
 
+  bool get _waitingToRetry => (_browser.retrySeconds ?? 0) > 0;
+
+  String get _retryLabel => _waitingToRetry ? 'Retry in ${_browser.retrySeconds}s' : 'Retry';
+
+  VoidCallback? get _retryAction => _waitingToRetry ? null : _reloadFeed;
+
   void _reloadFeed() => setState(() => _reloadRequested = true);
+
+  Widget _feedError() {
+    final limited = _browser.retrySeconds != null;
+
+    return _empty(
+      limited ? 'Too many requests' : 'Could not open this catalog',
+      detail: switch (_browser.retrySeconds) {
+        null => _browser.error,
+        0 => 'You can retry this page now.',
+        _ => 'Please wait before retrying.',
+      },
+      action: _retryLabel,
+      onAction: _retryAction,
+      icon: limited ? Icons.schedule_outlined : Icons.cloud_off_outlined,
+    );
+  }
 
   Widget _feedView(OpdsCatalog catalog, OpdsFeed? feed, String? pageFilter) {
     Widget? status;
 
     if (_browser.error != null && _browser.feed == null) {
-      status = _empty(
-        'Could not open this catalog',
-        detail: _browser.error,
-        action: 'Retry',
-        onAction: _reloadFeed,
-        icon: Icons.cloud_off_outlined,
-      );
+      status = _feedError();
     } else if (_browser.feed == null) {
       status = const Center(child: AppCircularProgressIndicator());
     }
@@ -701,15 +736,19 @@ class _CatalogsPageState extends State<CatalogsPage> {
 
     return OpdsFeedView(
       libraryBookId: (publication) => context.read<OpdsDownloads>().libraryBookId(catalog, publication),
-      status: _browser.feed != null && _browser.error != null
+      status: _manualRefresh && _browser.feed != null && _browser.error != null
           ? Padding(
               padding: const EdgeInsets.only(bottom: Spacing.sm),
               child: Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: Spacing.sm,
                 children: [
-                  const Text('Showing saved content. Could not refresh this catalog.'),
-                  TextButton(onPressed: _reloadFeed, child: const Text('Retry')),
+                  Text(
+                    _browser.retrySeconds != null
+                        ? 'Too many requests. Showing saved content.'
+                        : 'Showing saved content. Could not refresh this catalog.',
+                  ),
+                  TextButton(onPressed: _retryAction, child: Text(_retryLabel)),
                 ],
               ),
             )
@@ -772,7 +811,7 @@ class _CatalogsPageState extends State<CatalogsPage> {
     String title, {
     String? detail,
     required String action,
-    required VoidCallback onAction,
+    required VoidCallback? onAction,
     IconData? actionIcon,
     IconData icon = Icons.local_library_outlined,
   }) => EmptyState(

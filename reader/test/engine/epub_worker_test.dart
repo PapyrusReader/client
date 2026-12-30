@@ -11,6 +11,81 @@ import '../support/synthetic_epub.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('stale TOC links preserve reachable children and spine order', () async {
+    final worker = await createEpubWorker();
+    addTearDown(worker.dispose);
+    final metadata = await worker.open(
+      syntheticEpub(firstTarget: 'text/old.xhtml', packageVersion: '1.0'),
+    );
+    expect(metadata['count'], 3);
+    final toc = metadata['toc'] as List;
+    expect(toc.map((entry) => entry['index']), [1, 2]);
+    expect(toc.first['anchor'], 'part-a');
+    expect((await worker.chapter(0))['html'], contains('Chapter One'));
+  });
+
+  test(
+    'large chapters request bounded local images without embedding them',
+    () async {
+      final worker = await createEpubWorker();
+      addTearDown(worker.dispose);
+      final metadata = await worker.open(
+        syntheticEpub(
+          firstChapterBody:
+              '<img src="../images/pixel.png" data-papyrus-image="spoof"/>' *
+              100,
+          imageBytes: Uint8List(256 * 1024),
+        ),
+      );
+      final chapter = await worker.chapter(0);
+      expect(chapter['length'], (metadata['lengths'] as List).first);
+      expect(chapter['html'], isNot(contains('base64')));
+      final blocks = chapter['blocks'] as List;
+      expect(blocks, hasLength(100));
+      expect(blocks.last['imagePath'], 'images/pixel.png');
+      final response = await worker.request('image', blocks.last['imagePath']);
+      expect(response['bytes'], hasLength(256 * 1024));
+      await expectLater(
+        worker.request('image', 'text/chapter1.xhtml'),
+        throwsA(isA<ReaderException>()),
+      );
+      expect((await worker.chapter(2))['html'], contains('Chapter Three'));
+    },
+  );
+
+  test(
+    'rejects deeply nested chapters without losing access to siblings',
+    () async {
+      final body = '${'<div>' * 140}Text${'</div>' * 140}';
+      expect(() => collectEpubContent(body), throwsFormatException);
+      final worker = await createEpubWorker();
+      addTearDown(worker.dispose);
+      await worker.open(syntheticEpub(firstChapterBody: body));
+      await expectLater(worker.chapter(0), throwsA(isA<ReaderException>()));
+      expect(
+        (await worker.chapter(1))['html'],
+        contains('Second chapter body.'),
+      );
+    },
+  );
+
+  test(
+    'checks the declared image size before embedding in EPUB chapters',
+    () async {
+      final bytes = syntheticEpub();
+      final data = ByteData.sublistView(bytes);
+      // The pixel image is the final entry in this fixture.
+      final header = bytes.length - 22 - 'OEBPS/images/pixel.png'.length - 46;
+      expect(data.getUint32(header, Endian.little), 0x02014b50);
+      data.setUint32(header + 24, 24 * 1024 * 1024, Endian.little);
+      final worker = await createEpubWorker();
+      addTearDown(worker.dispose);
+      await worker.open(bytes);
+      await expectLater(worker.chapter(0), throwsA(isA<ReaderException>()));
+    },
+  );
+
   test('a non-linear cover does not hide explicitly linear chapters', () async {
     final worker = await createEpubWorker();
     addTearDown(worker.dispose);

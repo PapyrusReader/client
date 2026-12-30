@@ -9,6 +9,7 @@ import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/providers/enums/library_sort_option.dart';
 import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:papyrus/providers/library_provider.dart';
+import 'package:papyrus/widgets/library/collection_filter_row.dart';
 import 'package:papyrus/widgets/library/library_filter_chips.dart';
 import 'package:papyrus/widgets/library/collection_grid_layout.dart';
 
@@ -224,7 +225,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('view selection sheet updates the shared view mode', (tester) async {
+    testWidgets('List changes the layout without activating a filter', (tester) async {
       await pumpChips(tester);
       await tester.tap(find.text(LibraryViewMode.grid.label));
       await tester.pumpAndSettle();
@@ -232,6 +233,11 @@ void main() {
       await tester.tap(find.text(LibraryViewMode.list.label).last);
       await tester.pumpAndSettle();
       expect(libraryProvider.viewMode, LibraryViewMode.list);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      final view = find.widgetWithText(CollectionFilterChip, 'List');
+      expect(tester.widget<CollectionFilterChip>(view).isSelected, isFalse);
+      expect(find.text('Clear all'), findsNothing);
     });
 
     testWidgets('dragging the column slider updates density and retains it across list view', (tester) async {
@@ -335,7 +341,7 @@ void main() {
       expect(tester.widget<Slider>(slider).divisions, collectionGridSizeOptions(400 - 48).length - 1);
     });
 
-    testWidgets('Clear all leads the row and resets filters, sort, and view', (tester) async {
+    testWidgets('Clear all leads the row and resets filters and sort while keeping List', (tester) async {
       libraryProvider.setStatusFilters({LibraryReadingStatus.inProgress});
       libraryProvider.setSortOption(LibrarySortOption.dateAddedNewest);
       libraryProvider.setViewMode(LibraryViewMode.list);
@@ -347,7 +353,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(libraryProvider.filters.isEmpty, isTrue);
       expect(libraryProvider.sortOption, LibrarySortOption.lastRead);
-      expect(libraryProvider.viewMode, LibraryViewMode.grid);
+      expect(libraryProvider.viewMode, LibraryViewMode.list);
       expect(find.text('Clear all'), findsNothing);
     });
   });

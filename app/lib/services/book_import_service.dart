@@ -28,11 +28,20 @@ class BookImportService {
   final Map<String, Completer<JSObject>> _pending = {};
 
   web.Worker _createWorker() {
-    final worker = web.Worker('book_worker.js?v=8'.toJS);
+    final worker = web.Worker('book_worker.js?v=10'.toJS);
 
     // Keep web.Event at the JS boundary. dart2wasm can drop callbacks typed
     // with a more specific event subclass.
-    worker.addEventListener('error', ((web.Event _) => _failPending(Exception('Worker error'))).toJS);
+    worker.addEventListener(
+      'error',
+      ((web.Event _) {
+        if (identical(worker, _worker)) {
+          worker.terminate();
+          _worker = null;
+          _failPending(Exception('Worker error'));
+        }
+      }).toJS,
+    );
     worker.addEventListener('message', _handleMessage.toJS);
     return worker;
   }
@@ -198,6 +207,18 @@ class BookImportService {
     return (result['bytes'] as JSNumber).toDartInt;
   }
 
+  Future<void> deleteBookFiles(Set<String> bookIds, {bool Function()? isCurrent}) async {
+    if (bookIds.isEmpty || (isCurrent != null && !isCurrent())) {
+      return;
+    }
+
+    if (bookIds.length == 1) {
+      return deleteBookFile(bookIds.single);
+    }
+
+    await clearCachedBookFiles(bookIds);
+  }
+
   Future<void> clearCachedBookFiles(Set<String> bookIds) async {
     if (bookIds.isNotEmpty) {
       await _bookFilesRequest('clearCachedBookFiles', bookIds);
@@ -207,7 +228,18 @@ class BookImportService {
   Future<JSObject> _bookFilesRequest(String type, Set<String> bookIds) {
     final message = JSObject();
     message['bookIds'] = [for (final id in bookIds) id.toJS].toJS;
-    return _sendRequest(type, message, bulk: true);
+    return _sendRequest(type, message);
+  }
+
+  Future<int> backupCrc32(Uint8List bytes, int previous) async {
+    final request = JSObject()..['crc'] = previous.toJS;
+    final result = await _sendRequest('backupCrc32', request, bytes: bytes);
+    return (result['crc'] as JSNumber).toDartInt;
+  }
+
+  Future<String> backupHash(Uint8List bytes) async {
+    final result = await _sendRequest('backupHash', JSObject(), bytes: bytes);
+    return (result['fileHash'] as JSString).toDart;
   }
 
   /// Stores raw book bytes in OPFS for [bookId].
@@ -293,11 +325,11 @@ class BookImportService {
   }
 
   Future<void> clearCachedCovers(MediaStorageScope scope) async {
-    await _sendRequest('clearCachedCovers', _coverMessage(scope, CoverStorageBucket.cached), bulk: true);
+    await _sendRequest('clearCachedCovers', _coverMessage(scope, CoverStorageBucket.cached));
   }
 
   Future<void> clearCoverFiles(MediaStorageScope scope) async {
-    await _sendRequest('clearCovers', _coverMessage(scope, CoverStorageBucket.cached), bulk: true);
+    await _sendRequest('clearCovers', _coverMessage(scope, CoverStorageBucket.cached));
   }
 
   /// Terminates the Web Worker and releases resources.
@@ -319,15 +351,17 @@ class BookImportService {
     return message;
   }
 
+  // Only time out individual reads and computations. A timed-out mutation could
+  // finish after rollback or after imports resume.
   static const _timeoutLabels = {
-    'process': 'Book import',
-    'delete': 'Delete',
+    'getCover': 'Get cover',
+    'backupHash': 'Backup file hash',
+    'backupCrc32': 'Backup checksum',
     'getFile': 'Get file',
     'hasFile': 'File check',
-    'storeFile': 'Store file',
   };
 
-  Future<JSObject> _sendRequest(String type, JSObject message, {Uint8List? bytes, bool bulk = false}) async {
+  Future<JSObject> _sendRequest(String type, JSObject message, {Uint8List? bytes}) async {
     final worker = _worker ??= _createWorker();
     final requestId = const Uuid().v4();
     final completer = Completer<JSObject>();
@@ -345,15 +379,15 @@ class BookImportService {
         worker.postMessage(message, [buffer].toJS);
       }
 
-      // A timeout cannot stop an OPFS scan or deletion. Wait before resuming imports.
-      if (bulk) {
+      final timeoutLabel = _timeoutLabels[type];
+
+      if (timeoutLabel == null) {
         return await completer.future;
       }
 
       return await completer.future.timeout(
         _timeout,
-        onTimeout: () =>
-            throw TimeoutException('${_timeoutLabels[type] ?? type} timed out after ${_timeout.inSeconds}s', _timeout),
+        onTimeout: () => throw TimeoutException('$timeoutLabel timed out after ${_timeout.inSeconds}s', _timeout),
       );
     } finally {
       _pending.remove(requestId);

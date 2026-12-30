@@ -13,6 +13,7 @@ import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/library_filters.dart';
 import 'package:papyrus/pages/library_page.dart';
 import 'package:papyrus/providers/acquisition_downloads_provider.dart';
+import 'package:papyrus/providers/book_storage_status_controller.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:papyrus/providers/library_provider.dart';
@@ -68,7 +69,7 @@ void main() {
       );
     }
 
-    testWidgets('create, switch and update a view from one compact Books chip', (tester) async {
+    testWidgets('a compact Books view stays selected and saves edits without a menu action', (tester) async {
       const size = Size(320, 800);
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = size;
@@ -96,29 +97,30 @@ void main() {
       await tester.pumpAndSettle();
       const name = 'Reading on my commute with a very long view name';
       await tester.enterText(find.byType(TextFormField), name);
-      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
       await tester.pumpAndSettle();
       expect(provider.activeViewName, name);
       expect(tester.getSize(find.byType(LibraryFilterChips)).height, height);
       expect(provider.selectedFormats, {'epub'});
       provider.setFormatFilters({'pdf'});
       await tester.pumpAndSettle();
+      expect(provider.activeViewName, name);
+      expect(store.read('guest').saved[name]!.filters.formats, {'pdf'});
+      await tester.tap(find.text('Clear all'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Switch view'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ListTile, name));
       await tester.pumpAndSettle();
       expect(provider.activeViewName, name);
-      expect(provider.selectedFormats, {'epub'});
-      provider.setFormatFilters({'pdf'});
-      await tester.pumpAndSettle();
+      expect(provider.selectedFormats, {'pdf'});
       await tester.tap(find.byTooltip('Switch view'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Manage $name'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Save'));
-      await tester.pumpAndSettle();
-      expect(provider.activeViewName, name);
-      expect(store.read('guest').saved[name]!.filters.formats, {'pdf'});
+      expect(find.text('Save'), findsNothing);
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Delete'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -181,6 +183,67 @@ void main() {
 
     List<Book> renderedGridBooks(WidgetTester tester) {
       return tester.widget<BookGrid>(find.byType(BookGrid)).books;
+    }
+
+    for (final mode in LibraryViewMode.values) {
+      testWidgets('$mode keeps file checks and idle download polls local to visible books', (tester) async {
+        final books = List.generate(1000, (index) => buildTestBook(id: 'book-$index'));
+        final checked = <String>{};
+
+        final storage = BookStorageStatusController.detached(
+          hasBookFile: (id) async {
+            checked.add(id);
+            return false;
+          },
+        );
+
+        final downloads = AcquisitionDownloadsProvider(
+          gateway: _LibraryAcquisitionGateway(),
+          pollingInterval: Duration.zero,
+        );
+
+        addTearDown(storage.dispose);
+        addTearDown(downloads.dispose);
+        libraryProvider.setViewMode(mode);
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider.value(
+            value: storage,
+            child: buildPage(
+              store: createTestDataStore(books: books),
+              downloadsProvider: downloads,
+            ),
+          ),
+        );
+
+        await tester.pumpAndSettle();
+        expect(checked, contains('book-0'));
+        expect(checked.length, lessThan(50));
+        final items = find.byType(mode == LibraryViewMode.grid ? BookCard : BookListItem);
+        final second = tester.widget(items.at(1));
+        final missing = find.byKey(const ValueKey('book-unavailable-tint-book-0'));
+        expect(missing, findsOneWidget);
+        storage.markAvailable('book-0');
+        await tester.pumpAndSettle();
+        expect(missing, findsNothing);
+        expect(tester.widget(items.at(1)), same(second));
+        await downloads.refreshJobs();
+        await tester.pumpAndSettle();
+        expect(tester.widget(items.at(1)), same(second));
+        final beforeScroll = checked.length;
+        await tester.drag(items.first, const Offset(0, -600));
+        await tester.pumpAndSettle();
+        expect(checked.length, greaterThan(beforeScroll));
+        expect(checked.length, lessThan(100));
+
+        final position = Scrollable.of(tester.element(items.first)).position;
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(checked, contains('book-999'));
+        position.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(checked.length, lessThan(150), reason: 'Scrollbar jumps must skip intermediate books');
+      });
     }
 
     for (final (width, viewMode) in [(320.0, LibraryViewMode.grid), (1200.0, LibraryViewMode.list)]) {
@@ -1721,7 +1784,41 @@ void main() {
         expect(renderedGridBooks(tester).map((book) => book.title), unorderedEquals(['The Hobbit', 'Foundation']));
       });
 
-      testWidgets('filters to finished books', (tester) async {
+      testWidgets('single and bulk status changes can be filtered without losing progress', (tester) async {
+        const size = Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(buildPage(screenSize: size));
+        await tester.pumpAndSettle();
+        await tester.longPress(find.byWidgetPredicate((widget) => widget is BookCard && widget.book.id == 'book-1'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Paused'));
+        await tester.tap(find.text('Paused'));
+        await tester.pumpAndSettle();
+        expect(dataStore.getBook('book-1')!.readingStatus, LibraryReadingStatus.paused);
+
+        libraryProvider
+          ..enterSelectionMode('book-1')
+          ..toggleBookSelection('book-4');
+
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Change reading status'));
+        await tester.pumpAndSettle();
+        expect(find.text('Change reading status for 2 books'), findsOneWidget);
+        await tester.ensureVisible(find.text('Abandoned'));
+        await tester.tap(find.text('Abandoned'));
+        await tester.pumpAndSettle();
+        expect(dataStore.getBook('book-1')!.currentPosition, 0.5);
+        await tester.tap(find.text('Status'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Abandoned'));
+        await tester.tap(find.text('Apply'));
+        await tester.pumpAndSettle();
+        expect(renderedGridBooks(tester).map((book) => book.id), unorderedEquals(['book-1', 'book-4']));
+      });
+
+      testWidgets('filters to completed books', (tester) async {
         libraryProvider.setStatusFilters({LibraryReadingStatus.completed});
         await tester.pumpWidget(buildPage());
         await tester.pumpAndSettle();

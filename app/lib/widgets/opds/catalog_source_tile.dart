@@ -34,7 +34,7 @@ class CatalogSourceTile extends StatelessWidget {
               onSelected: (value) => value == 'edit' ? onEdit() : onRemove(),
               itemBuilder: (_) => const [
                 PopupMenuItem(value: 'edit', child: Text('Edit')),
-                PopupMenuItem(value: 'remove', child: Text('Remove')),
+                PopupMenuItem(value: 'remove', child: Text('Delete')),
               ],
             ),
     );

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import secrets
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
@@ -191,6 +193,25 @@ def build_google_login_authorization_url(redirect_uri: str, callback_uri: str) -
     return google_oauth_client.build_authorization_url(callback_uri, state)
 
 
+def build_google_security_url(redirect_uri: str, callback_uri: str, owner: UUID, session_id: UUID) -> str:
+    _validate_oauth_redirect_uri(redirect_uri)
+    challenge = secrets.token_urlsafe(32)
+
+    state = create_state_token(
+        {
+            "mode": "google_security",
+            "challenge": challenge,
+            "redirect_uri": redirect_uri,
+            "user_id": str(owner),
+            "session_id": str(session_id),
+        }
+    )
+    url = urlsplit(google_oauth_client.build_authorization_url(callback_uri, state))
+    query = dict(parse_qsl(url.query))
+    query.update({"prompt": "select_account consent", "nonce": challenge})
+    return urlunsplit((url.scheme, url.netloc, url.path, urlencode(query), url.fragment))
+
+
 def build_google_account_authorization_url(
     redirect_uri: str,
     callback_uri: str,
@@ -310,6 +331,47 @@ async def _resolve_google_login_user(session: AsyncSession, identity: GoogleIden
     return user, None
 
 
+async def _confirm_google_identity(
+    session: AsyncSession,
+    identity: GoogleIdentity,
+    state: dict[str, Any],
+) -> str:
+    redirect_uri = state["redirect_uri"]
+    security = state["mode"] == "google_security"
+    challenge = state.get("challenge")
+
+    if not isinstance(challenge, str) or identity.nonce != challenge:
+        raise ValidationError("Google authorization does not match this request")
+
+    linked_account = select(UserIdentity.user_id).where(
+        UserIdentity.provider == GOOGLE_PROVIDER,
+        UserIdentity.provider_subject == identity.subject,
+    )
+
+    if (expected_user_id := state.get("user_id")) is not None:
+        linked_account = linked_account.where(UserIdentity.user_id == UUID(expected_user_id))
+
+    user_id = await session.scalar(linked_account)
+
+    if user_id is None:
+        return _build_redirect_uri(redirect_uri, {"error": "Use the Google account linked to your Papyrus account"})
+
+    from papyrus.services.account_deletion import GOOGLE_HANDOFF_PURPOSE, _lock_user
+
+    await _lock_user(session, user_id)
+
+    exchange_code = await _create_exchange_code(
+        session,
+        purpose="google_security" if security else GOOGLE_HANDOFF_PURPOSE,
+        redirect_uri=redirect_uri,
+        user_id=user_id,
+        code_challenge=state["session_id"] if security else challenge,
+    )
+
+    await session.commit()
+    return _build_redirect_uri(redirect_uri, {"code": exchange_code})
+
+
 async def handle_google_callback(
     session: AsyncSession,
     *,
@@ -334,38 +396,8 @@ async def handle_google_callback(
     identity = google_oauth_client.exchange_code_for_identity(code, callback_uri)
     mode = state.get("mode")
 
-    if mode == "account_deletion":
-        challenge = state.get("challenge")
-
-        if not isinstance(challenge, str) or identity.nonce != challenge:
-            raise ValidationError("Google authorization does not match this request")
-
-        user_id = await session.scalar(
-            select(UserIdentity.user_id).where(
-                UserIdentity.provider == GOOGLE_PROVIDER,
-                UserIdentity.provider_subject == identity.subject,
-            )
-        )
-
-        expected_user_id = state.get("user_id")
-
-        if user_id is None or (expected_user_id is not None and str(user_id) != expected_user_id):
-            return _build_redirect_uri(redirect_uri, {"error": "Use the Google account linked to your Papyrus account"})
-
-        from papyrus.services.account_deletion import GOOGLE_HANDOFF_PURPOSE, _lock_user
-
-        await _lock_user(session, user_id)
-
-        exchange_code = await _create_exchange_code(
-            session,
-            purpose=GOOGLE_HANDOFF_PURPOSE,
-            redirect_uri=redirect_uri,
-            user_id=user_id,
-            code_challenge=challenge,
-        )
-
-        await session.commit()
-        return _build_redirect_uri(redirect_uri, {"code": exchange_code})
+    if mode in ("account_deletion", "google_security"):
+        return await _confirm_google_identity(session, identity, state)
 
     if mode == "login":
         try:

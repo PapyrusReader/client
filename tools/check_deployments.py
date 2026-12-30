@@ -10,23 +10,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def compose(source: Path, sample: Path | None = None) -> dict:
+def sample_environment(sample: Path) -> dict[str, str]:
+    values = {}
+    for line in sample.read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            key, value = line.split("=", 1)
+            values[key] = value
+
+    for key in ("POSTGRES_PASSWORD", "POWERSYNC_SOURCE_PASSWORD", "POWERSYNC_STORAGE_PASSWORD", "SECRET_KEY"):
+        if key in values:
+            values[key] = "a" * 64
+    if "ACME_EMAIL" in values:
+        values["ACME_EMAIL"] = "deployment@example.org"
+    if "FORWARDED_ALLOW_IPS" in values:
+        values["FORWARDED_ALLOW_IPS"] = "172.20.0.2"
+    return values
+
+
+def compose(source: Path, sample: Path) -> dict:
     with tempfile.TemporaryDirectory() as directory:
         target = Path(directory)
         shutil.copyfile(source, target / "compose.yml")
-        values = {}
-        if sample:
-            for line in sample.read_text().splitlines():
-                if line.strip() and not line.startswith("#"):
-                    key, value = line.split("=", 1)
-                    values[key] = value
-        for key in ("POSTGRES_PASSWORD", "POWERSYNC_SOURCE_PASSWORD", "POWERSYNC_STORAGE_PASSWORD", "SECRET_KEY"):
-            if key in values:
-                values[key] = "a" * 64
-        if "ACME_EMAIL" in values:
-            values["ACME_EMAIL"] = "deployment@example.org"
-        if "FORWARDED_ALLOW_IPS" in values:
-            values["FORWARDED_ALLOW_IPS"] = "172.20.0.2"
+        values = sample_environment(sample)
         environment = target / "production.env"
         environment.write_text("".join(f"{key}={value}\n" for key, value in values.items()))
         output = subprocess.check_output([
@@ -36,37 +41,106 @@ def compose(source: Path, sample: Path | None = None) -> dict:
         return json.loads(output)
 
 
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)
+
+
 def main() -> None:
     edge = compose(ROOT / "observability/edge/compose.yml", ROOT / "observability/edge/edge.env.example")
     app = compose(ROOT / "server/deploy/compose.yml", ROOT / "server/deploy/production.env.example")
     monitoring = compose(ROOT / "observability/monitoring/compose.yml", ROOT / "observability/monitoring/monitoring.env.example")
-    assert {edge["name"], app["name"], monitoring["name"]} == {
-        "papyrus-edge", "papyrus-production", "papyrus-observability",
-    }, "Each deployment must have its own Compose project"
-    for project in (edge, app):
-        assert project["networks"]["edge"]["external"]
-        assert project["networks"]["edge"]["name"] == "papyrus-edge"
-    assert set(edge["services"]) == {"proxy"}
-    proxy = edge["services"]["proxy"]
-    assert {int(port["published"]) for port in proxy["ports"]} == {80, 443}
-    assert {volume["target"] for volume in proxy["volumes"]} == {
-        "/etc/caddy/Caddyfile", "/data", "/config",
-    }, "The edge proxy must not mount app or website content"
-    for project in (app, monitoring):
-        for service in project["services"].values():
-            assert not service.get("ports"), "Only the edge project may publish ports"
-    for database in ("database", "powersync-storage"):
-        assert set(app["services"][database]["networks"]) == {"default"}
-    for name, alias in (("api", "papyrus-api"), ("powersync", "papyrus-sync"), ("web", "papyrus-app")):
-        assert alias in app["services"][name]["networks"]["edge"]["aliases"]
-    assert any(volume["target"] == "/srv/web" and volume["read_only"] for volume in app["services"]["web"]["volumes"]), (
-        "Mount the web parent directory so atomic current symlink replacements are visible"
+
+    require(
+        {edge["name"], app["name"], monitoring["name"]} == {"papyrus-edge", "papyrus-production", "papyrus-observability"},
+        "Each deployment must have its own Compose project",
     )
-    assert set(monitoring["services"]) == {"grafana", "prometheus", "loki", "alloy"}
-    assert set(monitoring["services"]["prometheus"]["networks"]) == {"monitoring"}
-    assert set(monitoring["services"]["loki"]["networks"]) == {"monitoring"}
-    assert monitoring["networks"]["application"]["name"] == "papyrus-production_default"
-    print("Three independent Compose projects validated; only the edge publishes ports and databases stay private")
+
+    for project in (edge, app):
+        network = project["networks"]["edge"]
+        require(network["external"] and network["name"] == "papyrus-edge", "Unexpected edge network")
+
+    validate_proxy(edge["services"])
+    validate_private_ports(app, monitoring)
+    validate_app(app["services"])
+    validate_monitoring(monitoring)
+    print("Three independent Compose projects validated. Only the edge publishes public ports.")
+
+
+def validate_private_ports(app: dict, monitoring: dict) -> None:
+    bindings = [
+        (project["name"], name, port.get("host_ip"), port["published"], port["target"], port["protocol"])
+        for project in (app, monitoring)
+        for name, service in project["services"].items()
+        for port in service.get("ports", [])
+    ]
+
+    require(
+        bindings == [("papyrus-production", "database", "127.0.0.1", "5432", 5432, "tcp")],
+        "Only PostgreSQL may publish a port outside the edge project, on 127.0.0.1:5432 over TCP",
+    )
+
+
+def validate_proxy(services: dict) -> None:
+    require(set(services) == {"proxy"}, "Only the proxy belongs in the edge project")
+    proxy = services["proxy"]
+    ports = {int(port["published"]) for port in proxy["ports"]}
+    require(ports == {80, 443}, "The edge proxy must publish only HTTP and HTTPS")
+
+    require(
+        {volume["target"] for volume in proxy["volumes"]} == {"/etc/caddy/Caddyfile", "/data", "/config"},
+        "The edge proxy must not mount app or website content",
+    )
+
+
+def validate_tls_volume(services: dict, volume: str, reader: str) -> None:
+    mounts = [
+        (name, mount.get("read_only", False))
+        for name, service in services.items()
+        for mount in service.get("volumes", [])
+        if mount.get("source") == volume
+    ]
+    require(
+        sorted(mounts) == sorted([("database-tls", False), (reader, True)]),
+        f"Only the issuer and {reader} may mount {volume}",
+    )
+
+
+def validate_database_tls(services: dict) -> None:
+    issuer = services["database-tls"]
+    require(issuer["image"] == services["api"]["image"], "Issue certificates with the released server image")
+    require(issuer.get("network_mode") == "none", "Keep certificate issuance offline")
+    require("/tmp" in issuer.get("tmpfs", []), "Keep the signing key on tmpfs")
+    validate_tls_volume(services, "database-tls", "database")
+    validate_tls_volume(services, "storage-tls", "powersync-storage")
+    validate_tls_volume(services, "database-ca", "powersync")
+
+
+def validate_app(services: dict) -> None:
+    validate_database_tls(services)
+    for database in ("database", "powersync-storage"):
+        require(set(services[database]["networks"]) == {"default"}, f"{database} must stay on the private network")
+
+    for name, alias in (("api", "papyrus-api"), ("powersync", "papyrus-sync"), ("web", "papyrus-app")):
+        require(alias in services[name]["networks"]["edge"]["aliases"], f"{name} must use the edge alias {alias}")
+
+    require(
+        any(volume["target"] == "/srv/web" and volume["read_only"] for volume in services["web"]["volumes"]),
+        "Mount the web parent directory read-only so atomic symlink replacements are visible",
+    )
+
+
+def validate_monitoring(monitoring: dict) -> None:
+    services = monitoring["services"]
+    require(set(services) == {"grafana", "prometheus", "loki", "alloy"}, "Unexpected monitoring services")
+
+    for service in ("prometheus", "loki"):
+        require(set(services[service]["networks"]) == {"monitoring"}, f"{service} must stay on the monitoring network")
+
+    require(
+        monitoring["networks"]["application"]["name"] == "papyrus-production_default",
+        "Monitoring must use the production application network",
+    )
 
 
 if __name__ == "__main__":

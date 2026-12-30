@@ -95,7 +95,13 @@ BookDeleteScope? captureBookDeleteScope(BuildContext context) {
   }
 }
 
-Future<Set<String>> deleteLibraryBooks(BuildContext context, BookDeleteScope? deleteScope, Set<String> bookIds) async {
+Future<Set<String>> deleteLibraryBooks(
+  BuildContext context,
+  BookDeleteScope? deleteScope,
+  Set<String> bookIds, {
+  void Function(int current)? onProgress,
+  ValueChanged<Set<String>>? onRetry,
+}) async {
   if (deleteScope == null) {
     ScaffoldMessenger.of(context).showSnackBar(
       snackBarAnimationStyle: AppMotion.animationStyle(context),
@@ -109,35 +115,38 @@ Future<Set<String>> deleteLibraryBooks(BuildContext context, BookDeleteScope? de
   final queue = context.read<MediaUploadQueue>();
   final importService = context.read<BookImportService>();
   final scope = deleteScope.mediaScope;
-  final deleted = <String>{};
-
   bool isCurrent() => dataStore.isBookRepositoryCurrent(deleteScope.repository) && queue.activeScope == scope;
-
-  for (final bookId in bookIds) {
-    if (!isCurrent()) {
-      return {};
-    }
-
-    try {
-      await deleteBookWithMediaCleanup(
-        dataStore: dataStore,
-        mediaUploadQueue: queue,
-        bookId: bookId,
-        coverMediaId: dataStore.getBook(bookId)?.coverMediaId,
-        deleteBookFile: importService.deleteBookFile,
-        deletePendingCover: scope == null ? null : (id) => importService.deletePendingCoverFile(scope, id),
-        deleteGuestCover: scope == null ? importService.deleteGuestCoverFile : null,
-        deleteCoverFile: scope == null ? null : (id) => importService.deleteCoverFile(scope, id),
-      );
-
-      deleted.add(bookId);
-    } catch (_) {
-      // Continue deleting the other books and report failures together.
-    }
-  }
 
   if (!isCurrent()) {
     return {};
+  }
+
+  final deleted = await deleteBooksWithMediaCleanup(
+    dataStore: dataStore,
+    mediaUploadQueue: queue,
+    bookIds: bookIds,
+    onProgress: onProgress,
+    loadCover: (bookId, coverId) async {
+      if (scope == null) {
+        return importService.getGuestCoverFile(bookId);
+      }
+
+      final pending = await importService.getPendingCoverFile(scope, bookId);
+
+      if (pending != null || coverId == null) {
+        return pending;
+      }
+
+      return importService.getCoverFile(scope, coverId);
+    },
+    deleteBookFiles: (ids, isCurrent) => importService.deleteBookFiles(ids, isCurrent: isCurrent),
+    deletePendingCover: scope == null ? null : (id) => importService.deletePendingCoverFile(scope, id),
+    deleteGuestCover: scope == null ? importService.deleteGuestCoverFile : null,
+    deleteCoverFile: scope == null ? null : (id) => importService.deleteCoverFile(scope, id),
+  );
+
+  if (!isCurrent()) {
+    return deleted;
   }
 
   final failed = bookIds.length - deleted.length;
@@ -147,7 +156,12 @@ Future<Set<String>> deleteLibraryBooks(BuildContext context, BookDeleteScope? de
 
     ScaffoldMessenger.of(context).showSnackBar(
       snackBarAnimationStyle: AppMotion.animationStyle(context),
-      SnackBar(content: Text('Could not delete $description. Please try again.')),
+      SnackBar(
+        content: Text('Could not delete $description. Please try again.'),
+        action: onRetry == null
+            ? null
+            : SnackBarAction(label: 'Retry', onPressed: () => onRetry(bookIds.difference(deleted))),
+      ),
     );
   }
 

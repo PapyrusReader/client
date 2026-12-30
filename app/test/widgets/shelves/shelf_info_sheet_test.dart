@@ -50,9 +50,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No description yet.'), findsOneWidget);
     expect(find.text('3 books'), findsOneWidget);
-    expect(find.text('1 completed'), findsOneWidget);
-    expect(find.text('1 reading'), findsOneWidget);
-    expect(find.text('1 not started'), findsOneWidget);
+    expect(find.text('Completed · 1'), findsOneWidget);
+    expect(find.text('Reading · 1'), findsOneWidget);
+    expect(find.text('Unread · 1'), findsOneWidget);
     expect(find.text('Jan 1, 2025'), findsOneWidget);
 
     store.loadData(
@@ -64,8 +64,8 @@ void main() {
       ],
     );
     await tester.pumpAndSettle();
-    expect(find.text('2 completed'), findsOneWidget);
-    expect(find.text('1 reading'), findsNothing);
+    expect(find.text('Completed · 2'), findsOneWidget);
+    expect(find.text('Reading · 1'), findsNothing);
     expect(find.text('3 books'), findsOneWidget);
 
     store.loadData(

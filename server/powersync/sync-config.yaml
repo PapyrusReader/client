@@ -45,7 +45,7 @@ streams:
         completed_at::text AS completed_at,
         last_read_at::text AS last_read_at
       FROM books
-      WHERE owner_user_id::text = auth.user_id()
+      WHERE owner_user_id::text = auth.user_id() AND deleted_at IS NULL
 
   shelves:
     auto_subscribe: true
@@ -187,6 +187,15 @@ streams:
         created_at::text AS created_at, updated_at::text AS updated_at
       FROM reading_activities
       WHERE owner_user_id::text = auth.user_id()
+
+  removed_books:
+    auto_subscribe: true
+    query: |
+      SELECT book_id AS id, title, author, co_authors::text AS co_authors,
+        cover_image_url, cover_media_id::text AS cover_media_id,
+        custom_metadata::text AS custom_metadata, file_format, is_physical, completed_at::text AS completed_at
+      FROM books AS removed_books
+      WHERE owner_user_id::text = auth.user_id() AND deleted_at IS NOT NULL
 
   statistics_resets:
     auto_subscribe: true

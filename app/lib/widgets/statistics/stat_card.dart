@@ -172,6 +172,8 @@ class StatSectionCard extends StatelessWidget {
   /// The section title.
   final String title;
   final String? subtitle;
+  final Widget? titleTrailing;
+  final double headerBottomPadding;
 
   /// Optional action widget (e.g., button).
   final Widget? action;
@@ -187,19 +189,58 @@ class StatSectionCard extends StatelessWidget {
     required this.title,
     this.action,
     this.subtitle,
+    this.titleTrailing,
+    this.headerBottomPadding = Spacing.md,
     required this.child,
     this.isDesktop = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
 
+    return StatSectionFrame(
+      title: Text(title, style: theme.textTheme.titleMedium),
+      subtitle: subtitle == null
+          ? null
+          : Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      titleTrailing: titleTrailing,
+      action: action,
+      headerBottomPadding: headerBottomPadding,
+      isDesktop: isDesktop,
+      child: child,
+    );
+  }
+}
+
+class StatSectionFrame extends StatelessWidget {
+  const StatSectionFrame({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.titleTrailing,
+    this.action,
+    this.headerBottomPadding = Spacing.md,
+    this.isDesktop = false,
+    required this.child,
+  });
+
+  final Widget title;
+  final Widget? subtitle;
+  final Widget? titleTrailing;
+  final Widget? action;
+  final double headerBottomPadding;
+  final bool isDesktop;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     final shape = Theme.of(context).cardTheme.shape;
+    final inset = isDesktop ? Spacing.lg : Spacing.md;
 
     return Container(
-      padding: EdgeInsets.all(isDesktop ? Spacing.lg : Spacing.md),
+      padding: EdgeInsets.fromLTRB(inset, inset - Spacing.md, inset, inset),
       decoration: ShapeDecoration(
         color: colorScheme.surfaceContainerLow,
         shape: (shape is OutlinedBorder ? shape : const RoundedRectangleBorder()).copyWith(
@@ -209,35 +250,65 @@ class StatSectionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                flex: 1,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: textTheme.titleMedium),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: Spacing.xs),
-                      Text(subtitle!, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
-                    ],
-                  ],
-                ),
-              ),
-              if (action != null) ...[
-                const SizedBox(width: Spacing.sm),
-                Expanded(
-                  flex: 1,
-                  child: Align(alignment: AlignmentDirectional.centerEnd, child: action!),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: Spacing.md),
+          _header(),
           child,
         ],
       ),
+    );
+  }
+
+  Widget _header() {
+    final padding = EdgeInsets.only(top: Spacing.md, bottom: headerBottomPadding);
+    final heading = Padding(
+      padding: padding,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          title,
+          if (subtitle != null) ...[
+            const SizedBox(height: Spacing.xs),
+            subtitle!,
+          ],
+        ],
+      ),
+    );
+
+    if (titleTrailing != null) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.only(bottom: Spacing.sm),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: heading),
+                titleTrailing!,
+              ],
+            ),
+            ?action,
+          ],
+        ),
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: subtitle == null ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+      children: [
+        Expanded(child: heading),
+        if (action != null) ...[
+          const SizedBox(width: Spacing.sm),
+          Expanded(
+            child: Padding(
+              padding: subtitle == null ? EdgeInsets.zero : padding,
+              child: Align(alignment: AlignmentDirectional.centerEnd, child: action!),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

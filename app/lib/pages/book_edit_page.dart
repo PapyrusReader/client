@@ -1,3 +1,8 @@
+import 'dart:typed_data';
+
+import 'package:papyrus/models/book.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
+import 'package:papyrus/widgets/input/validated_text_form_field.dart';
 import 'package:papyrus/config/page_history.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
 import 'package:flutter/material.dart';
@@ -79,6 +84,9 @@ class _BookEditPageState extends State<BookEditPage> {
 
   late BookEditProvider _provider;
   bool _confirmingExit = false;
+  bool _saving = false;
+  String? _saveError;
+  (Book?, Uint8List?)? _failedDraft;
   final _formKey = GlobalKey<FormState>();
   final _metadataResultsKey = GlobalKey();
 
@@ -106,7 +114,7 @@ class _BookEditPageState extends State<BookEditPage> {
   @override
   void initState() {
     super.initState();
-    _provider = BookEditProvider(metadataService: context.read<MetadataService?>());
+    _provider = BookEditProvider(metadataService: context.read<MetadataService?>())..addListener(_clearSaveErrorOnEdit);
   }
 
   @override
@@ -116,11 +124,16 @@ class _BookEditPageState extends State<BookEditPage> {
     _provider.setDataStore(dataStore);
 
     if (widget.id != null && !_provider.hasBook && !_provider.isLoading) {
-      _provider.loadBook(widget.id!).then((_) => _populateControllers());
+      _loadBook();
     }
   }
 
-  void _populateControllers() {
+  Future<void> _loadBook() async {
+    await _provider.loadBook(widget.id!);
+    if (!mounted) {
+      return;
+    }
+
     final book = _provider.editedBook;
 
     if (book == null) {
@@ -195,26 +208,14 @@ class _BookEditPageState extends State<BookEditPage> {
             );
           }
 
-          if (provider.error != null || !provider.hasBook) {
+          if (!provider.hasBook) {
             return Scaffold(
               appBar: AppPageBar(context: context, title: const Text('Edit book')),
-              body: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.error_outline, size: 64, color: Theme.of(context).colorScheme.error),
-                    const SizedBox(height: Spacing.md),
-                    Text(provider.error ?? 'Book not found'),
-                    const SizedBox(height: Spacing.lg),
-                    FilledButton(
-                      onPressed: () {
-                        if (widget.id != null) {
-                          _provider.loadBook(widget.id!);
-                        }
-                      },
-                      child: const Text('Retry'),
-                    ),
-                  ],
+              body: ErrorState(
+                provider.error ?? 'Book not found',
+                action: FilledButton(
+                  onPressed: widget.id == null ? () => _closeEditor(context) : _loadBook,
+                  child: Text(widget.id == null ? 'Back' : 'Retry'),
                 ),
               ),
             );
@@ -235,13 +236,20 @@ class _BookEditPageState extends State<BookEditPage> {
                       Padding(
                         padding: const EdgeInsets.only(right: Spacing.sm),
                         child: FilledButton(
-                          onPressed: provider.canSave ? () => _handleSave(context) : null,
+                          onPressed: provider.canSave && !_saving ? () => _handleSave(context) : null,
                           child: const Text('Save'),
                         ),
                       ),
                     ],
                   ),
-                  body: Form(key: _formKey, child: _buildMobileLayout(context, provider)),
+                  body: Column(
+                    children: [
+                      if (_saveError != null) _saveFeedback(),
+                      Expanded(
+                        child: Form(key: _formKey, child: _buildMobileLayout(context, provider)),
+                      ),
+                    ],
+                  ),
                 );
         },
       ),
@@ -256,6 +264,7 @@ class _BookEditPageState extends State<BookEditPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (_saveError != null) _saveFeedback(),
             _buildDesktopPageHeader(context, provider),
             const Divider(height: 1),
             Expanded(child: _buildDesktopLayout(context, provider)),
@@ -285,7 +294,10 @@ class _BookEditPageState extends State<BookEditPage> {
               child: Text('Edit book', style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
             ),
             const SizedBox(width: Spacing.lg),
-            FilledButton(onPressed: provider.canSave ? () => _handleSave(context) : null, child: const Text('Save')),
+            FilledButton(
+              onPressed: provider.canSave && !_saving ? () => _handleSave(context) : null,
+              child: const Text('Save'),
+            ),
           ],
         ),
       ),
@@ -293,15 +305,18 @@ class _BookEditPageState extends State<BookEditPage> {
   }
 
   Widget _buildMobileLayout(BuildContext context, BookEditProvider provider) {
-    return ListView(
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(Spacing.md),
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: Spacing.md, bottom: Spacing.md + Spacing.xs),
-          child: _buildCoverSection(context, provider, isDesktop: false),
-        ),
-        ..._buildFormSections(context, provider),
-      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: Spacing.md, bottom: Spacing.md + Spacing.xs),
+            child: _buildCoverSection(context, provider, isDesktop: false),
+          ),
+          ..._buildFormSections(context, provider),
+        ],
+      ),
     );
   }
 
@@ -587,8 +602,6 @@ class _BookEditPageState extends State<BookEditPage> {
   }
 
   Widget _buildMetadataSection(BuildContext context, BookEditProvider provider) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     final searchField = SearchField(
       controller: _metadataSearchController,
       labelText: 'Search',
@@ -612,25 +625,7 @@ class _BookEditPageState extends State<BookEditPage> {
         // Error message
         if (provider.fetchState == MetadataFetchState.error && provider.fetchedResults.isEmpty) ...[
           const SizedBox(height: Spacing.md),
-          Container(
-            padding: const EdgeInsets.all(Spacing.md),
-            decoration: BoxDecoration(
-              color: colorScheme.errorContainer,
-              borderRadius: BorderRadius.circular(AppRadius.md),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.error_outline, color: colorScheme.onErrorContainer),
-                const SizedBox(width: Spacing.sm),
-                Expanded(
-                  child: Text(
-                    provider.fetchError ?? 'Search failed',
-                    style: TextStyle(color: colorScheme.onErrorContainer),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          InlineError(provider.fetchError ?? 'Search failed'),
         ],
 
         // Results
@@ -672,10 +667,7 @@ class _BookEditPageState extends State<BookEditPage> {
           ),
           if (provider.fetchError case final error?) ...[
             const SizedBox(height: Spacing.sm),
-            Semantics(
-              liveRegion: true,
-              child: Text(error, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.error)),
-            ),
+            InlineError(error),
           ],
         ],
       ],
@@ -890,25 +882,56 @@ class _BookEditPageState extends State<BookEditPage> {
     }
   }
 
-  Future<void> _handleSave(BuildContext context) async {
-    if (!_formKey.currentState!.validate()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        snackBarAnimationStyle: AppMotion.animationStyle(context),
-        const SnackBar(content: Text('Please fix the errors before saving'), behavior: SnackBarBehavior.floating),
-      );
+  void _clearSaveErrorOnEdit() {
+    if (_saveError != null && _failedDraft != (_provider.editedBook, _provider.coverImageBytes)) {
+      setState(() {
+        _saveError = null;
+        _failedDraft = null;
+      });
+    }
+  }
 
+  void _showSaveError(String message) {
+    _failedDraft = (_provider.editedBook, _provider.coverImageBytes);
+    setState(() => _saveError = message);
+  }
+
+  Widget _saveFeedback() => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.sm),
+    child: InlineError(_saveError!),
+  );
+
+  Future<void> _handleSave(BuildContext context) async {
+    if (_saving || !validateAndFocusForm(_formKey.currentState!)) {
       return;
     }
 
+    setState(() {
+      _saveError = null;
+      _failedDraft = null;
+      _saving = true;
+    });
+
+    try {
+      await _saveBook(context);
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
+    }
+  }
+
+  Future<void> _saveBook(BuildContext context) async {
     final coverBytes = _provider.coverImageBytes;
-    final queue = context.read<MediaUploadQueue>();
-    final authProvider = context.read<AuthProvider>();
-    final powerSyncService = context.read<PapyrusPowerSyncService>();
-    final isOnlineAccount = authProvider.isSignedIn && powerSyncService.mode == LibraryDatabaseMode.authenticated;
-    final scope = isOnlineAccount ? queue.activeScope : null;
+    final queue = coverBytes == null ? null : context.read<MediaUploadQueue>();
+    final isOnlineAccount =
+        coverBytes != null &&
+        context.read<AuthProvider>().isSignedIn &&
+        context.read<PapyrusPowerSyncService>().mode == LibraryDatabaseMode.authenticated;
+    final scope = isOnlineAccount ? queue?.activeScope : null;
 
     if (isOnlineAccount && scope == null) {
-      _showSaveError(context, 'Cannot upload the cover without an active media storage scope');
+      _showSaveError('Couldn’t save the cover. Reconnect and try again.');
       return;
     }
 
@@ -940,7 +963,7 @@ class _BookEditPageState extends State<BookEditPage> {
 
       if (!success) {
         if (mounted && context.mounted) {
-          _showSaveError(context, _provider.error ?? 'Failed to save');
+          _showSaveError(_provider.error ?? 'Failed to save');
         }
 
         return;
@@ -949,15 +972,19 @@ class _BookEditPageState extends State<BookEditPage> {
       if (coverBytes != null && scope != null) {
         final book = _provider.editedBook!;
 
-        await queue.enqueueCover(
+        await queue!.enqueueCover(
           book: book,
           filename: '${book.id}-cover.${imageFileExtension(coverBytes)}',
           contentType: imageMimeType(coverBytes),
         );
       }
-    } catch (error) {
+    } catch (_) {
       if (mounted && context.mounted) {
-        _showSaveError(context, 'Failed to save cover: $error');
+        if (coverBytes != null && !_provider.hasLocalCoverImage) {
+          _provider.updateCoverFromFile(coverBytes);
+        }
+
+        _showSaveError('Failed to save the cover. Please try again.');
       }
 
       return;
@@ -968,16 +995,5 @@ class _BookEditPageState extends State<BookEditPage> {
     }
 
     _closeEditor(context);
-  }
-
-  void _showSaveError(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      snackBarAnimationStyle: AppMotion.animationStyle(context),
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: Theme.of(context).colorScheme.error,
-      ),
-    );
   }
 }

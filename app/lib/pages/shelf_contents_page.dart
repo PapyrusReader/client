@@ -25,13 +25,16 @@ class ShelfContentsPage extends StatelessWidget {
       return _buildNotFound(context);
     }
 
-    final favoriteState = context.read<LibraryProvider>();
+    final library = context.read<LibraryProvider>();
+    final scope = context.select<LibraryProvider, String?>((provider) => provider.viewScope);
 
     return ChangeNotifierProvider(
-      key: ValueKey('shelf-library-${shelf.id}-$selectBooks'),
-      create: (_) =>
-          LibraryProvider(favoriteDelegate: favoriteState, selectionOnly: selectBooks)
-            ..setViewMode(favoriteState.viewMode),
+      key: ValueKey((scope, shelf.id, selectBooks)),
+      create: (_) => LibraryProvider(
+        favoriteDelegate: library,
+        selectionOnly: selectBooks,
+        viewStore: library.viewStore?.forShelf(shelf.id),
+      )..setViewScope(selectBooks ? null : scope),
       child: LibraryPage(
         shelf: shelf,
         selectBooksForShelf: selectBooks,

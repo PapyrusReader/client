@@ -122,7 +122,7 @@ void main() {
     downloads.dispose();
   });
 
-  test('the final commit phase does not offer cancellation', () async {
+  test('the final commit phase keeps the job active until the book is saved', () async {
     final committing = Completer<void>();
     final finish = Completer<Book>();
 
@@ -141,8 +141,9 @@ void main() {
 
     final operation = downloads.start(catalog, publication, link);
     await committing.future;
-    expect(downloads.jobs.single.isCancellable, isFalse);
-    downloads.cancel(downloads.jobs.single.key);
+    expect(downloads.jobs.single.isActive, isTrue);
+    downloads.dismiss(downloads.jobs.single.key);
+    expect(downloads.jobs.single.status, OpdsDownloadStatus.committing);
     finish.complete(Book(id: 'imported', title: 'Title', author: 'Author', addedAt: DateTime.now()));
     await operation;
     expect(downloads.jobs.single.status, OpdsDownloadStatus.complete);

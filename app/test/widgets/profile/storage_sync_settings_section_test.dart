@@ -116,29 +116,31 @@ void main() {
       );
     }
 
-    testWidgets('desktop shows local storage without offering unavailable backup actions', (tester) async {
+    testWidgets('desktop offers local backup and restore', (tester) async {
       await tester.pumpWidget(buildSection(isDesktop: true));
       await tester.pumpAndSettle();
-      expect(find.text('Library storage'), findsOneWidget);
-      expect(find.text('0 books'), findsOneWidget);
-      expect(find.text('Backups unavailable'), findsOneWidget);
-      expect(find.text('Export backup'), findsNothing);
-      expect(find.text('Import backup'), findsNothing);
-      expect(find.text('Clear local library'), findsOneWidget);
+      expect(find.text('File storage'), findsOneWidget);
+      expect(find.text('0 B on this device'), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right), findsNWidgets(2));
+      expect(find.byType(Icon), findsNWidgets(2));
+      expect(find.text('Export backup'), findsOneWidget);
+      expect(find.text('Restore backup'), findsOneWidget);
+      expect(find.text('Clear local data'), findsOneWidget);
     });
 
     testWidgets('mobile lets readers cancel before clearing their local library', (tester) async {
       await tester.pumpWidget(buildSection());
       expect(find.text('Storage'), findsOneWidget);
-      expect(find.text('Stored only on this device'), findsOneWidget);
-      expect(find.text('Backups unavailable'), findsOneWidget);
-      await tester.tap(find.text('Clear local library'));
+      expect(find.text('File storage'), findsOneWidget);
+      expect(find.text('Export backup'), findsOneWidget);
+      expect(find.text('Restore backup'), findsOneWidget);
+      await tester.tap(find.text('Clear local data'));
       await tester.pumpAndSettle();
       expect(find.textContaining('You can’t undo this.'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);
-      expect(find.text('Clear local library'), findsOneWidget);
+      expect(find.text('Clear local data'), findsOneWidget);
     });
   });
 }

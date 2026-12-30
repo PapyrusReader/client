@@ -23,7 +23,7 @@ class DelayedSecrets extends MemorySecrets {
 void main() {
   final defaultCount = BuiltInCatalog.defaults.length;
 
-  test('updated defaults keep edited former sources and avoid duplicate Emend feeds', () async {
+  test('catalogs sort by title across saved and built-in sources without duplicating Emend', () async {
     SharedPreferences.setMockInitialValues({});
     final store = OpdsCatalogStore(await SharedPreferences.getInstance(), secrets: MemorySecrets());
     final saved = OpdsCatalog(
@@ -34,21 +34,20 @@ void main() {
     await store.save('existing', saved);
     await store.save(
       'existing',
-      OpdsCatalog(id: 'mine', name: 'My classics', uri: Uri.parse('https://emend.press/opds.xml')),
+      OpdsCatalog(id: 'mine', name: 'my classics', uri: Uri.parse('https://emend.press/opds.xml')),
     );
-    expect(store.available('existing').map((item) => item.name), [
-      saved.name,
-      'My classics',
-      'Project Gutenberg',
+
+    const first = [
+      'Australian Books',
+      'Common Weal Press',
       'Ebooks libres et gratuits',
-      'Unglue.it',
-    ]);
-    expect(store.available('new').map((item) => item.name), [
-      'Project Gutenberg',
-      'Ebooks libres et gratuits',
-      'Unglue.it',
-      'Modern Classics',
-    ]);
+      'English Wikisource',
+      'Margin Free Classics',
+    ];
+
+    const last = ['Project Gutenberg', 'The Anarchist Library', 'Unglue.it'];
+    expect(store.available('new').map((item) => item.name), [...first, 'Modern Classics', ...last]);
+    expect(store.available('existing').map((item) => item.name), [...first, 'my classics', saved.name, ...last]);
   });
 
   test('preloaded catalogs can be edited and removed independently per profile', () async {
@@ -70,7 +69,7 @@ void main() {
     expect(secrets.nextRead, isNotNull);
     secrets.nextRead = null;
 
-    final edited = OpdsCatalog(id: source.id, name: 'Private', uri: Uri.parse('https://my.test/feed'));
+    final edited = OpdsCatalog(id: source.id, name: 'Zebra', uri: Uri.parse('https://my.test/feed'));
     await catalogs.save(
       edited,
       credentials: const OpdsCredentials(username: 'user', password: 'secret'),
@@ -78,8 +77,8 @@ void main() {
     await prefs.reload();
     final restored = open()..setScope('first');
     expect(restored.catalogs, hasLength(defaultCount));
-    expect(restored.catalogs.first.name, edited.name);
-    expect(restored.catalogs.first.uri, edited.uri);
+    expect(restored.catalogs.last.name, edited.name);
+    expect(restored.catalogs.last.uri, edited.uri);
     expect((await restored.credentials(source.id))?.username, 'user');
 
     await restored.remove(source.id);
@@ -106,7 +105,7 @@ void main() {
     final catalogs = OpdsCatalogs(store)..setScope('first');
     addTearDown(catalogs.dispose);
     expect(catalogs.catalogs, hasLength(defaultCount));
-    expect(catalogs.catalogs.first.name, 'Custom');
+    expect(catalogs.find('saved')!.name, 'Custom');
     expect(catalogs.find('builtin-gutenberg'), isNull);
     await catalogs.remove('saved');
     catalogs.reload();

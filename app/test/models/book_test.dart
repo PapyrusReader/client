@@ -282,12 +282,14 @@ void main() {
   });
 
   group('ReadingStatus', () {
-    test('label returns display text', () {
-      expect(LibraryReadingStatus.unread.label, 'Not started');
-      expect(LibraryReadingStatus.inProgress.label, 'Reading');
-      expect(LibraryReadingStatus.completed.label, 'Completed');
-      expect(LibraryReadingStatus.paused.label, 'Paused');
-      expect(LibraryReadingStatus.abandoned.label, 'Abandoned');
+    test('reading statuses follow the display order', () {
+      expect(LibraryReadingStatus.values.map((status) => status.label), [
+        'Unread',
+        'Reading',
+        'Paused',
+        'Completed',
+        'Abandoned',
+      ]);
     });
   });
 

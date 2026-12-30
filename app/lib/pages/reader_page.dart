@@ -254,8 +254,10 @@ class _ReaderPageState extends State<ReaderPage> {
             }
           },
           onOpenLink: (uri) async {
-            if (!{'https', 'http', 'mailto'}.contains(uri.scheme.toLowerCase()) ||
-                !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+            final webLink = uri.isScheme('https') && uri.host.isNotEmpty && uri.userInfo.isEmpty;
+            final email = uri.isScheme('mailto') && !uri.hasAuthority && uri.path.isNotEmpty;
+
+            if (!(webLink || email) || !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
               throw StateError('This link could not be opened.');
             }
           },

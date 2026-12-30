@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../domain/pdf_reader_tools.dart';
+import 'reader_history_controls.dart';
 
 /// A single toolbar row. Compact layouts move secondary actions into a menu.
 final class ReaderPdfControls extends StatefulWidget {
@@ -74,6 +75,12 @@ final class _ReaderPdfControlsState extends State<ReaderPdfControls> {
         final tools = widget.tools;
         final ready = tools.isReady;
         final compact = widget.compact;
+        final history = ReaderHistoryControls(
+          history: tools,
+          enabled: ready,
+          run: _run,
+        );
+
         // Reserve the back slot, four icon buttons and the zoom percentage.
         final leadingWidth =
             AppBarTheme.of(context).leadingWidth ?? kToolbarHeight;
@@ -95,13 +102,7 @@ final class _ReaderPdfControlsState extends State<ReaderPdfControls> {
             ?widget.leading,
             const Spacer(),
             if (!compact) ...[
-              IconButton(
-                tooltip: 'Return to previous location',
-                onPressed: ready && tools.canReturn
-                    ? () => _run(tools.returnToPrevious)
-                    : null,
-                icon: const Icon(Icons.undo),
-              ),
+              history.back(),
               TextButton(
                 onPressed: ready ? () => _enterNumber(zoom: false) : null,
                 child: Text(
@@ -110,13 +111,7 @@ final class _ReaderPdfControlsState extends State<ReaderPdfControls> {
                       'Page ${tools.pageNumber} of ${tools.pageCount}. Go to page',
                 ),
               ),
-              IconButton(
-                tooltip: 'Go forward to next location',
-                onPressed: ready && tools.canGoForward
-                    ? () => _run(tools.goForward)
-                    : null,
-                icon: const Icon(Icons.redo),
-              ),
+              history.forward(),
               const SizedBox(
                 height: 24,
                 child: VerticalDivider(width: 8, thickness: 1),
@@ -173,17 +168,8 @@ final class _ReaderPdfControlsState extends State<ReaderPdfControls> {
             ),
             if (!compact) ...widget.actions,
             if (compact)
-              MenuAnchor(
-                crossAxisUnconstrained: false,
-                style: MenuStyle(
-                  maximumSize: WidgetStatePropertyAll(
-                    Size(
-                      MediaQuery.sizeOf(context).width - 16,
-                      double.infinity,
-                    ),
-                  ),
-                ),
-                menuChildren: [
+              ReaderActionsMenu(
+                children: [
                   MenuItemButton(
                     leadingIcon: const Icon(Icons.find_in_page_outlined),
                     onPressed: ready ? () => _enterNumber(zoom: false) : null,
@@ -213,30 +199,11 @@ final class _ReaderPdfControlsState extends State<ReaderPdfControls> {
                     leadingIcon: const Icon(Icons.width_normal),
                     child: const Text('Fit width'),
                   ),
-                  MenuItemButton(
-                    onPressed: ready && tools.canReturn
-                        ? () => _run(tools.returnToPrevious)
-                        : null,
-                    leadingIcon: const Icon(Icons.undo),
-                    child: const Text('Return to previous location'),
-                  ),
-                  MenuItemButton(
-                    onPressed: ready && tools.canGoForward
-                        ? () => _run(tools.goForward)
-                        : null,
-                    leadingIcon: const Icon(Icons.redo),
-                    child: const Text('Go forward to next location'),
-                  ),
+                  history.back(inMenu: true),
+                  history.forward(inMenu: true),
                   const Divider(),
                   ...widget.actions,
                 ],
-                builder: (context, controller, child) => IconButton(
-                  tooltip: 'More reader actions',
-                  icon: const Icon(Icons.more_vert),
-                  onPressed: () => controller.isOpen
-                      ? controller.close()
-                      : controller.open(),
-                ),
               ),
           ],
         );

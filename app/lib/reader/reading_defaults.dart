@@ -10,6 +10,15 @@ const readingFonts = [
   'OpenDyslexic',
 ];
 
+String? _readingFont(Object? saved) => switch (saved) {
+  'system' || 'sans-serif' => null,
+  null || ReaderPreferences.publisherFont => ReaderPreferences.publisherFont,
+  'monospace' => 'Roboto Mono',
+  'Open Dyslexic' => 'OpenDyslexic',
+  String name when readingFonts.contains(name) => name,
+  _ => 'Literata',
+};
+
 enum ReadingGroup {
   books('Books', 'EPUB, MOBI, AZW3 and TXT', ReaderFormat.epub, 'book_reader_preferences'),
   pdfs('Documents', 'PDF', ReaderFormat.pdf, 'pdf_reader_preferences'),
@@ -50,21 +59,13 @@ enum ReadingGroup {
       return preferences;
     }
 
-    final family = switch (saved['font']) {
-      'system' || 'sans-serif' => null,
-      'monospace' => 'Roboto Mono',
-      'Open Dyslexic' => 'OpenDyslexic',
-      String name when readingFonts.contains(name) => name,
-      _ => 'Literata',
-    };
-
     double number(String key, double fallback, double min, double max) {
       final value = saved[key];
       return value is num && value.isFinite ? value.clamp(min, max).toDouble() : fallback;
     }
 
     return preferences.copyWith(
-      fontFamily: family,
+      fontFamily: _readingFont(saved['font']),
       fontSize: number('fontSize', 16, 8, 72),
       lineHeight: number('lineHeight', 1.5, 1, 2.5),
       pageMargins: EdgeInsets.all(number('margin', 24, 0, 64)),

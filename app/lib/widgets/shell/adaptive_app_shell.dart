@@ -24,7 +24,7 @@ class AdaptiveAppShell extends StatelessWidget {
   static List<AppShellNavItem> buildNavItems(
     DataStore dataStore, {
     required int catalogCount,
-    required bool includeAdministration,
+    required AppShellNavItem? administration,
   }) {
     return [
       const AppShellNavItem(
@@ -43,14 +43,14 @@ class AdaptiveAppShell extends StatelessWidget {
             path: '/library/books',
             label: 'Books',
             icon: Icons.menu_book_outlined,
-            count: dataStore.books.length,
+            count: dataStore.bookCount,
             selectedIcon: Icons.menu_book,
           ),
           AppShellNavItem(
             path: '/library/shelves',
             label: 'Shelves',
             icon: Icons.shelves,
-            count: dataStore.shelves.length,
+            count: dataStore.shelfCount,
             selectedIcon: Icons.shelves,
           ),
           const AppShellNavItem(
@@ -70,21 +70,21 @@ class AdaptiveAppShell extends StatelessWidget {
             path: '/library/bookmarks',
             label: 'Bookmarks',
             icon: Icons.bookmark_outline,
-            count: dataStore.bookmarks.length,
+            count: dataStore.bookmarkCount,
             selectedIcon: Icons.bookmark,
           ),
           AppShellNavItem(
             path: '/library/annotations',
             label: 'Annotations',
             icon: Icons.border_color_outlined,
-            count: dataStore.annotations.length,
+            count: dataStore.annotationCount,
             selectedIcon: Icons.border_color,
           ),
           AppShellNavItem(
             path: '/library/notes',
             label: 'Notes',
             icon: Icons.notes_outlined,
-            count: dataStore.notes.length,
+            count: dataStore.noteCount,
             selectedIcon: Icons.notes,
           ),
           const AppShellNavItem(
@@ -107,7 +107,7 @@ class AdaptiveAppShell extends StatelessWidget {
         icon: Icons.bar_chart_outlined,
         selectedIcon: Icons.bar_chart,
       ),
-      if (includeAdministration) administrationNavItem,
+      ?administration,
       const AppShellNavItem(
         path: '/profile',
         label: 'Settings',
@@ -127,7 +127,7 @@ class AdaptiveAppShell extends StatelessWidget {
     final navItems = buildNavItems(
       dataStore,
       catalogCount: catalogCount,
-      includeAdministration: isDesktop && canShowAdministration(context),
+      administration: isDesktop ? administrationNavItem(context) : null,
     );
 
     if (isDesktop) {
@@ -169,7 +169,7 @@ class AdaptiveAppShell extends StatelessWidget {
               )
             : child,
       ),
-      bottomNavigationBar: currentPath == adminUsersPath
+      bottomNavigationBar: isAdminPath(currentPath)
           ? null
           : MobileBottomNav(
               items: navItems,

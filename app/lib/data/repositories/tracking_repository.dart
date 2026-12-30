@@ -13,6 +13,7 @@ abstract interface class TrackingRepository {
     List<GoalPeriodRecord> periods = const [],
     DateTime? statisticsResetAt,
     String? deleteGoalId,
+    String? deleteArchivedPeriodId,
     Book? book,
     Book? previousBook,
     ReadingActivity? readerCompletion,

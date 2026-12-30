@@ -1,4 +1,6 @@
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -6,6 +8,7 @@ import pytest
 from papyrus.core.exceptions import NotFoundError
 from papyrus.models import AuthSession, MediaAsset, SyncBook, User
 from papyrus.services.admin import set_role
+from papyrus.services.media import media_root
 
 
 async def test_directory_requires_current_admin_role(client, db_session, auth_user, auth_headers):
@@ -169,3 +172,68 @@ async def test_directory_sorts_before_pagination(client, db_session, auth_header
             assert names == expected, (field, reverse)
 
     assert (await client.get("/v1/admin/users?sort_by=unknown", headers=auth_headers)).status_code == 422
+
+
+async def test_storage_reports_media_volume_and_active_book_files(client, db_session, auth_user, auth_headers):
+    path = "/v1/admin/storage"
+    assert (await client.get(path)).status_code == 401
+    assert (await client.get(path, headers=auth_headers)).status_code == 403
+    owner = UUID(auth_user["user_id"])
+    await set_role(db_session, owner, "admin")
+
+    with patch("papyrus.services.admin_storage.shutil.disk_usage", side_effect=FileNotFoundError):
+        empty = (await client.get(path, headers=auth_headers)).json()
+
+    assert empty["volume"] is None
+    assert empty["by_format"] == []
+    other = User(display_name="Other")
+    db_session.add(other)
+    await db_session.flush()
+    mib = 1024**2
+
+    for user, extension, size, deleted in [
+        (owner, "epub", mib - 1, False),
+        (other.user_id, "epub", mib, False),
+        (other.user_id, "pdf", 100 * mib, False),
+        (owner, "jpg", 200, False),
+        (owner, "pdf", 123, True),
+    ]:
+        book = SyncBook(owner_user_id=user, title="Example", deleted_at=datetime.now(UTC) if deleted else None)
+        db_session.add(book)
+        await db_session.flush()
+
+        db_session.add(
+            MediaAsset(
+                owner_user_id=user,
+                book_id=book.book_id,
+                kind="cover_image" if extension == "jpg" else "book_file",
+                size_bytes=size,
+                original_filename="test",
+                extension=extension,
+                content_type="test",
+                sha256="test",
+                storage_path="test",
+            )
+        )
+
+    await db_session.commit()
+    disk = SimpleNamespace(total=1000, used=700, free=250)
+
+    with patch("papyrus.services.admin_storage.shutil.disk_usage", return_value=disk) as usage:
+        response = await client.get(path, headers=auth_headers)
+
+    usage.assert_called_once_with(media_root())
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    storage = response.json()
+    assert storage["volume"] == {"total_bytes": 1000, "used_bytes": 700, "available_bytes": 250}
+
+    assert storage["by_format"] == [
+        {"extension": "epub", "count": 2, "size_bytes": 2 * mib - 1},
+        {"extension": "pdf", "count": 1, "size_bytes": 100 * mib},
+    ]
+
+    ranges = storage["by_size"]
+    assert [group["count"] for group in ranges] == [1, 1, 0, 0, 0, 1]
+    assert ranges[1] == {"min_bytes": mib, "max_bytes": 5 * mib, "count": 1, "size_bytes": mib}
+    assert ranges[-1] == {"min_bytes": 100 * mib, "max_bytes": None, "count": 1, "size_bytes": 100 * mib}

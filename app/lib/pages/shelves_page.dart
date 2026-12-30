@@ -1,9 +1,11 @@
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:papyrus/widgets/shared/app_drawer.dart';
 import 'package:flutter/material.dart';
 import 'package:papyrus/widgets/input/search_field.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/shelf.dart';
+import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/providers/shelves_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/providers/enums/library_view_mode.dart';
@@ -19,20 +21,31 @@ import 'package:papyrus/widgets/shelves/shelves_filter_chips.dart';
 import 'package:provider/provider.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 
 /// Shelves page for managing book collections.
 ///
 /// Features responsive layouts for mobile and desktop.
 /// Allows users to view, create, edit, and delete shelves,
 /// as well as manage books within shelves.
-class ShelvesPage extends StatefulWidget {
+class ShelvesPage extends StatelessWidget {
   const ShelvesPage({super.key});
 
   @override
-  State<ShelvesPage> createState() => _ShelvesPageState();
+  Widget build(BuildContext context) {
+    final scope = context.select<LibraryProvider?, String?>((library) => library?.viewScope);
+    return _ShelvesBody(key: ValueKey(scope));
+  }
 }
 
-class _ShelvesPageState extends State<ShelvesPage> {
+class _ShelvesBody extends StatefulWidget {
+  const _ShelvesBody({super.key});
+
+  @override
+  State<_ShelvesBody> createState() => _ShelvesPageState();
+}
+
+class _ShelvesPageState extends State<_ShelvesBody> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final TextEditingController _searchController = TextEditingController();
   late ShelvesProvider _provider;
@@ -40,7 +53,12 @@ class _ShelvesPageState extends State<ShelvesPage> {
   @override
   void initState() {
     super.initState();
-    _provider = ShelvesProvider(preferences: context.read<PreferencesProvider?>());
+    final library = context.read<LibraryProvider?>();
+
+    _provider = ShelvesProvider(
+      preferences: context.read<PreferencesProvider?>(),
+      viewStore: library?.viewStore,
+    )..setViewScope(library?.viewScope);
   }
 
   @override
@@ -157,11 +175,11 @@ class _ShelvesPageState extends State<ShelvesPage> {
       return _buildNoResultsState(context);
     }
 
-    if (provider.viewMode == LibraryViewMode.list) {
-      return _buildShelfList(context, shelves);
-    }
-
-    return _buildShelfGrid(context, shelves, provider.gridDensity.width);
+    return CollectionScrollView(
+      child: provider.viewMode == LibraryViewMode.list
+          ? _buildShelfList(context, shelves)
+          : _buildShelfGrid(context, shelves, provider.gridDensity.width),
+    );
   }
 
   double _bottomClearance(BuildContext context) =>
@@ -196,6 +214,7 @@ class _ShelvesPageState extends State<ShelvesPage> {
 
   Widget _buildShelfList(BuildContext context, List<Shelf> shelves) {
     return ListView.builder(
+      itemExtent: ShelfCard.listExtent(context),
       padding: EdgeInsets.only(
         left: libraryPageHorizontalPadding(context),
         right: libraryPageHorizontalPadding(context),
@@ -320,38 +339,13 @@ class _ShelvesPageState extends State<ShelvesPage> {
 
   void _confirmDeleteShelf(BuildContext context, Shelf shelf) {
     final repository = context.read<DataStore>().libraryRepository?.shelves;
-    final colorScheme = Theme.of(context).colorScheme;
 
-    showDialog(
-      animationStyle: AppMotion.animationStyle(context),
+    showDestructiveConfirmation(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete shelf'),
-        content: Text('Delete "${shelf.name}"? Books will not be deleted.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              try {
-                await _provider.deleteShelf(shelf.id, repository: repository);
-
-                if (context.mounted) {
-                  Navigator.of(context).pop();
-                }
-              } catch (_) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    snackBarAnimationStyle: AppMotion.animationStyle(context),
-                    const SnackBar(content: Text('Could not delete shelf. Please try again.')),
-                  );
-                }
-              }
-            },
-            style: FilledButton.styleFrom(backgroundColor: colorScheme.error),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      title: 'Delete shelf',
+      message: 'Delete "${shelf.name}"? Books will not be deleted.',
+      onConfirm: () => _provider.deleteShelf(shelf.id, repository: repository),
+      failureMessage: 'Could not delete shelf. Please try again.',
     );
   }
 }

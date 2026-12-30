@@ -42,6 +42,7 @@ button:disabled { cursor: default; opacity: .6; }
 </form>
 <section id="confirmation" hidden>
 <p id="deadline"></p>
+<label id="factor" hidden><span id="factor-label"></span><input id="code" autocomplete="one-time-code"></label>
 <div class="actions">
 <button id="back" type="button">Cancel</button>
 <button id="confirm" type="button"></button>
@@ -60,6 +61,7 @@ const base = location.pathname.replace(/\/$/, '');
 const credentials = document.getElementById('credentials');
 const confirmation = document.getElementById('confirmation');
 const error = document.getElementById('error');
+const factorCode = document.getElementById('code');
 const verifierKey = `papyrus-deletion-verifier:${base}`;
 let authorization;
 let busy = false;
@@ -82,8 +84,19 @@ async function run(action) {
   try { await action(); } catch (failure) { error.textContent = failure.message || 'Unable to connect. Please try again.'; }
   finally { setBusy(false); }
 }
+function clearConfirmation() {
+  authorization = null;
+  confirmation.hidden = true;
+  factorCode.value = '';
+  error.textContent = '';
+}
 function preview(value) {
+  factorCode.value = '';
   authorization = value;
+  document.getElementById('factor').hidden = !value.two_factor;
+  document.getElementById('factor-label').textContent = value.deletion_pending
+    ? 'Authenticator code'
+    : 'Authenticator or recovery code';
   credentials.hidden = true;
   confirmation.hidden = false;
   document.getElementById('password').value = '';
@@ -114,20 +127,19 @@ document.getElementById('google').addEventListener('click', () => run(async () =
   location.assign(`${base}/google/start?${parameters}`);
 }));
 document.getElementById('confirm').addEventListener('click', () => run(async () => {
-  await post(authorization.deletion_pending ? 'cancel' : 'schedule', {
-    authorization_token: authorization.authorization_token
+  await post(authorization.deletion_pending ? 'keep' : 'schedule', {
+    authorization_token: authorization.authorization_token,
+    code: authorization.two_factor ? factorCode.value : undefined
   });
   document.getElementById('heading').textContent = authorization.deletion_pending ? 'Account kept' : 'Deletion scheduled';
   document.getElementById('result').textContent = authorization.deletion_pending
     ? 'You can now sign in to Papyrus.'
     : 'Sign in within 30 days if you change your mind and want to keep your account.';
-  authorization = null;
-  confirmation.hidden = true;
+  clearConfirmation();
   document.getElementById('heading').focus();
 }));
 document.getElementById('back').addEventListener('click', () => {
-  authorization = null;
-  confirmation.hidden = true;
+  clearConfirmation();
   credentials.hidden = false;
   document.querySelector('details').hidden = false;
   document.getElementById('intro').hidden = false;

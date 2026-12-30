@@ -9,6 +9,8 @@ import '../domain/reader_preferences.dart';
 import '../domain/reader_snapshot.dart';
 import '../domain/reader_types.dart';
 
+export '../domain/reader_history.dart';
+
 abstract class ReaderEngine extends ChangeNotifier {
   Set<ReaderFormat> get supportedFormats;
 

@@ -1,186 +1,149 @@
 import 'package:flutter/material.dart';
-import 'package:papyrus/models/daily_activity.dart';
 import 'package:papyrus/providers/dashboard_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/dashboard/dashboard_heading.dart';
+import 'package:papyrus/widgets/library/collection_line_height.dart';
+import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
+import 'package:papyrus/widgets/shared/empty_state.dart';
+import 'package:papyrus/widgets/statistics/reading_charts.dart';
 
-/// Weekly activity chart showing reading time per day.
 class WeeklyActivityChart extends StatelessWidget {
-  /// List of daily activity data for the week.
-  final List<DailyActivity> activities;
+  const WeeklyActivityChart({super.key, required this.provider});
 
-  /// Current activity period (week/month).
-  final ActivityPeriod activityPeriod;
-
-  /// Called when the period toggle is changed.
-  final ValueChanged<ActivityPeriod>? onPeriodChanged;
-
-  /// Whether to show the period toggle (desktop only).
-  final bool showPeriodToggle;
-
-  /// Label for the current period (e.g., "This week", "Jan 15-21").
-  final String periodLabel;
-
-  /// Called when navigating to previous period.
-  final VoidCallback? onPreviousPeriod;
-
-  /// Called when navigating to next period.
-  final VoidCallback? onNextPeriod;
-
-  /// Whether next period navigation is enabled.
-  final bool canGoToNextPeriod;
-
-  const WeeklyActivityChart({
-    super.key,
-    required this.activities,
-    this.activityPeriod = ActivityPeriod.week,
-    this.onPeriodChanged,
-    this.showPeriodToggle = false,
-    this.periodLabel = 'This week',
-    this.onPreviousPeriod,
-    this.onNextPeriod,
-    this.canGoToNextPeriod = true,
-  });
+  final DashboardProvider provider;
 
   @override
   Widget build(BuildContext context) {
-    return _buildChart(context);
-  }
-
-  /// Builds the chart container with header, bar chart, and optional summary.
-  Widget _buildChart(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final maxMinutes = activities.maxMinutes;
-
-    return Container(
-      padding: const EdgeInsets.all(Spacing.md),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: colorScheme.outlineVariant, width: BorderWidths.thin),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildHeader(context, textTheme, colorScheme),
-          const SizedBox(height: Spacing.md),
-          _buildBarChart(context, textTheme, colorScheme, maxMinutes),
-          const SizedBox(height: Spacing.sm),
-          if (showPeriodToggle)
-            Text(
-              'Total: ${activities.totalTimeLabel} • Avg: ${activities.averageTimeLabel}/day',
-              style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
-            ),
-        ],
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DashboardHeaderRow(
+          title: 'Reading time',
+          center: _navigation(context),
+          action: SegmentedButton<ActivityPeriod>(
+            segments: const [
+              ButtonSegment(value: ActivityPeriod.week, label: Text('Week')),
+              ButtonSegment(value: ActivityPeriod.month, label: Text('Month')),
+            ],
+            showSelectedIcon: false,
+            selected: {provider.activityPeriod},
+            onSelectionChanged: (selected) => provider.setActivityPeriod(selected.first),
+          ),
+        ),
+        const SizedBox(height: Spacing.sm),
+        if (provider.error != null)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text('Unable to load reading history.'),
+              TextButton(onPressed: provider.refresh, child: const Text('Retry')),
+            ],
+          )
+        else
+          _activity(context),
+      ],
     );
   }
 
-  /// Builds the header row with period navigation and optional toggle.
-  Widget _buildHeader(BuildContext context, TextTheme textTheme, ColorScheme colorScheme) {
+  Widget _navigation(BuildContext context) {
+    final period = provider.activityPeriod.name;
+    final labelStyle = Theme.of(context).textTheme.titleSmall;
+
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              icon: const Icon(Icons.chevron_left, size: 20),
-              onPressed: onPreviousPeriod,
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+        IconButton(
+          tooltip: 'Previous $period',
+          onPressed: provider.goToPreviousPeriod,
+          icon: const Icon(Icons.chevron_left),
+        ),
+        Flexible(
+          child: Container(
+            width: MediaQuery.textScalerOf(context).scale(120),
+            // Cross-month dates and longer month names can wrap at large text sizes.
+            constraints: BoxConstraints(minHeight: 2 * collectionLineHeight(context, labelStyle)),
+            alignment: Alignment.center,
+            child: Text(
+              provider.periodLabel,
+              style: labelStyle,
+              textAlign: TextAlign.center,
             ),
-            Text(periodLabel, style: textTheme.titleMedium),
-            IconButton(
-              icon: Icon(
-                Icons.chevron_right,
-                size: 20,
-                color: canGoToNextPeriod ? null : colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Next $period',
+          onPressed: provider.canGoToNextPeriod ? provider.goToNextPeriod : null,
+          icon: const Icon(Icons.chevron_right),
+        ),
+      ],
+    );
+  }
+
+  Widget _activity(BuildContext context) {
+    final theme = Theme.of(context);
+    final total = provider.periodSeconds;
+    final average = provider.dailyAverageSeconds;
+    final style = theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Reserve the same footer height for long totals, empty periods and loading.
+        const day = Duration.secondsPerDay;
+        String summary(int seconds, int daily, String separator) =>
+            '${chartDuration(seconds)} total$separator${chartDuration(daily)} per day';
+
+        TextSpan sample(String separator) => TextSpan(text: summary(31 * day - 1, day - 1, separator), style: style);
+        final measure = TextPainter(
+          text: sample(', '),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+
+        final stacked = measure.width > constraints.maxWidth;
+        if (stacked) {
+          measure
+            ..text = sample('\n')
+            ..layout(maxWidth: constraints.maxWidth);
+        }
+
+        final footerHeight = measure.height + Spacing.md;
+        measure.dispose();
+        const chartHeight = 160.0;
+
+        if (total == 0) {
+          return SizedBox(
+            height: chartHeight + footerHeight,
+            child: provider.weeklyActivity.isEmpty
+                ? const Center(child: AppCircularProgressIndicator())
+                : const EmptyState.compact(icon: Icons.schedule_outlined, title: 'No reading time recorded'),
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(height: chartHeight, child: _plot(context)),
+            SizedBox(
+              height: footerHeight,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: Text(summary(total, average, stacked ? '\n' : ', '), style: style, textAlign: TextAlign.center),
               ),
-              onPressed: canGoToNextPeriod ? onNextPeriod : null,
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             ),
           ],
-        ),
-        if (showPeriodToggle) _buildPeriodToggle(context),
-      ],
+        );
+      },
     );
   }
 
-  /// Builds the bar chart showing activity per day.
-  Widget _buildBarChart(BuildContext context, TextTheme textTheme, ColorScheme colorScheme, int maxMinutes) {
-    return SizedBox(
-      height: 120,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: activities.map((activity) {
-          return Expanded(
-            child: _buildBar(context, activity: activity, maxMinutes: maxMinutes),
-          );
-        }).toList(),
-      ),
-    );
-  }
-
-  /// Builds a single bar with time label and day label.
-  Widget _buildBar(BuildContext context, {required DailyActivity activity, required int maxMinutes}) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final maxHeight = 80.0;
-    final barHeight = maxMinutes > 0 ? (activity.readingMinutes / maxMinutes * maxHeight).clamp(2.0, maxHeight) : 2.0;
+  Widget _plot(BuildContext context) {
+    final month = provider.activityPeriod == ActivityPeriod.month;
+    final labelInset = month ? MediaQuery.textScalerOf(context).scale(20) : 0.0;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          if (activity.hasActivity)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 2),
-              child: Text(
-                activity.readingTimeLabel,
-                style: textTheme.labelSmall?.copyWith(fontSize: 10, color: colorScheme.onSurfaceVariant),
-              ),
-            ),
-          Container(
-            height: activity.hasActivity ? barHeight : 2,
-            decoration: BoxDecoration(
-              color: activity.isToday ? colorScheme.primary : colorScheme.primary.withValues(alpha: 0.6),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(height: Spacing.xs),
-          Text(
-            activity.dayLabel,
-            style: textTheme.labelSmall?.copyWith(
-              fontWeight: activity.isToday ? FontWeight.bold : FontWeight.normal,
-              color: activity.isToday ? colorScheme.primary : colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Builds the week/month segmented toggle button.
-  Widget _buildPeriodToggle(BuildContext context) {
-    return SegmentedButton<ActivityPeriod>(
-      segments: const [
-        ButtonSegment(value: ActivityPeriod.week, label: Text('Week')),
-        ButtonSegment(value: ActivityPeriod.month, label: Text('Month')),
-      ],
-      selected: {activityPeriod},
-      onSelectionChanged: (selected) {
-        onPeriodChanged?.call(selected.first);
-      },
-      style: ButtonStyle(
-        visualDensity: VisualDensity.compact,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 12)),
-      ),
+      padding: EdgeInsets.only(right: labelInset),
+      child: ReadingActivityBarChart(activities: provider.weeklyActivity),
     );
   }
 }

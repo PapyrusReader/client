@@ -15,11 +15,12 @@ bash ../tools/client/check_appimage_runtime.sh "dist/$base.AppImage" "$work/webk
 # The Debian container deliberately has no system WebKitGTK installation.
 # Extra namespace capability is confined to this disposable test container;
 # WebKit's sandbox stays enabled inside it.
+debian_image="${PAPYRUS_DEBIAN_REGISTRY:-}$(cat ../tools/client/debian-image.txt)"
 docker run --rm --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
   --security-opt "apparmor=${PAPYRUS_APPARMOR_PROFILE:-unconfined}" \
   -v "$PWD/dist:/packages:ro" -v "$work/webkit-smoke:/webkit-smoke:ro" \
   -v "$PWD/../tools/client/check_appimage_runtime.sh:/check-runtime.sh:ro" \
-  -e "PAPYRUS_TEST_IMAGE=/packages/$base.AppImage" debian:13-slim bash -ec '
+  -e "PAPYRUS_TEST_IMAGE=/packages/$base.AppImage" "$debian_image" bash -ec '
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap xdg-dbus-proxy \
       xvfb xauth dbus-x11 libgl1 libegl1 libgles2 libgl1-mesa-dri fonts-dejavu-core libnss3

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
+import 'package:papyrus/widgets/input/validated_text_form_field.dart';
 import 'package:papyrus/opds/opds_browser.dart';
 import 'package:papyrus/opds/opds_catalogs.dart';
 import 'package:papyrus/opds/opds_models.dart';
@@ -65,7 +67,7 @@ class _CatalogEditorState extends State<CatalogEditor> {
       return;
     }
 
-    if (!_form.currentState!.validate()) {
+    if (!validateAndFocusForm(_form.currentState!)) {
       return;
     }
 
@@ -121,17 +123,23 @@ class _CatalogEditorState extends State<CatalogEditor> {
       saveLabel: _saving ? 'Saving…' : 'Save',
       child: Form(
         key: _form,
+        onChanged: () {
+          if (_error != null) {
+            setState(() => _error = null);
+          }
+        },
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextFormField(
+            FormError(_error),
+            ValidatedTextFormField(
               key: const Key('opds-name'),
               controller: _name,
               decoration: const InputDecoration(labelText: 'Name'),
               validator: (value) => value == null || value.trim().isEmpty ? 'Enter a name' : null,
             ),
             const SizedBox(height: Spacing.md),
-            TextFormField(
+            ValidatedTextFormField(
               key: const Key('opds-url'),
               controller: _url,
               keyboardType: TextInputType.url,
@@ -146,7 +154,7 @@ class _CatalogEditorState extends State<CatalogEditor> {
               },
             ),
             const SizedBox(height: Spacing.md),
-            TextFormField(
+            ValidatedTextFormField(
               key: const Key('opds-username'),
               controller: _username,
               enabled: !_clearCredentials,
@@ -154,10 +162,11 @@ class _CatalogEditorState extends State<CatalogEditor> {
               validator: (value) => value != null && value.contains(':') ? 'Username cannot contain a colon' : null,
             ),
             const SizedBox(height: Spacing.md),
-            TextFormField(
+            ValidatedTextFormField(
               key: const Key('opds-password'),
               controller: _password,
               obscureText: true,
+              validationDependency: _username,
               enabled: !_clearCredentials,
               decoration: const InputDecoration(labelText: 'Password'),
               validator: (value) => !_clearCredentials && (value?.isNotEmpty ?? false) && _username.text.isEmpty
@@ -176,18 +185,18 @@ class _CatalogEditorState extends State<CatalogEditor> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Remove saved credentials'),
                   value: _clearCredentials,
-                  onChanged: _saving ? null : (value) => setState(() => _clearCredentials = value!),
+                  onChanged: _saving
+                      ? null
+                      : (value) => setState(() {
+                          _clearCredentials = value!;
+                          _error = null;
+                        }),
                   overlayColor: WidgetStateProperty.resolveWith(
                     (states) => states.contains(WidgetState.focused) ? null : Colors.transparent,
                   ),
                 ),
               ),
             ],
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: Spacing.md),
-                child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-              ),
           ],
         ),
       ),

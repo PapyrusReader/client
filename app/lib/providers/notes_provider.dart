@@ -43,7 +43,7 @@ class NotesProvider extends ChangeNotifier {
   String get searchQuery => _searchQuery;
 
   /// Whether there are any notes at all (unfiltered).
-  bool get hasNotes => _dataStore != null && _dataStore!.notes.isNotEmpty;
+  bool get hasNotes => (_dataStore?.noteCount ?? 0) > 0;
 
   /// Whether current filters yield results.
   bool get hasResults => notes.isNotEmpty;
@@ -75,7 +75,7 @@ class NotesProvider extends ChangeNotifier {
       return [];
     }
 
-    var list = List<Note>.from(_dataStore!.notes);
+    var list = _dataStore!.notes;
     list = _applyFilters(list);
     _applySorting(list);
     return list;
@@ -96,15 +96,6 @@ class NotesProvider extends ChangeNotifier {
   /// Resolve book title from DataStore.
   String getBookTitle(String bookId) {
     return _dataStore?.getBook(bookId)?.title ?? 'Unknown book';
-  }
-
-  /// Resolve book cover URL from DataStore.
-  String? getBookCoverUrl(String bookId) {
-    return _dataStore?.getBook(bookId)?.coverUrl;
-  }
-
-  String? getBookCoverMediaId(String bookId) {
-    return _dataStore?.getBook(bookId)?.coverMediaId;
   }
 
   void setSortOption(NoteSortOption option) {

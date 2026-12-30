@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/widgets/book_details/book_collection_scroll_view.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/models/bookmark.dart';
@@ -219,11 +220,13 @@ class _BookBookmarksState extends State<BookBookmarks> {
     required double separatorHeight,
     required bool showActionMenu,
   }) {
-    return ListView.separated(
-      padding: padding,
-      itemCount: bookmarks.length,
-      separatorBuilder: (_, _) => SizedBox(height: separatorHeight),
-      itemBuilder: (context, index) => _buildBookmarkItem(bookmarks[index], showActionMenu: showActionMenu),
+    return CollectionScrollView(
+      child: ListView.separated(
+        padding: padding,
+        itemCount: bookmarks.length,
+        separatorBuilder: (_, _) => SizedBox(height: separatorHeight),
+        itemBuilder: (context, index) => _buildBookmarkItem(bookmarks[index], showActionMenu: showActionMenu),
+      ),
     );
   }
 

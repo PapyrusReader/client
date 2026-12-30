@@ -21,6 +21,7 @@ from papyrus.api.routes import (
     progress,
     reading_profiles,
     saved_filters,
+    security,
     series,
     shelves,
     storage,
@@ -42,6 +43,7 @@ api_router.include_router(opds.router, prefix="/opds", tags=["OPDS"])
 
 api_router.include_router(acquisition.router, prefix="/acquisition", tags=["Acquisition"])
 api_router.include_router(auth.router, prefix="/auth", tags=["Auth"])
+api_router.include_router(security.router, prefix="/auth", tags=["Auth"])
 api_router.include_router(users.router, prefix="/users", tags=["Users"])
 api_router.include_router(books.router, prefix="/books", tags=["Books"])
 api_router.include_router(shelves.router, prefix="/shelves", tags=["Shelves"])

@@ -4,6 +4,7 @@ import 'package:papyrus/pages/watched_folders_page.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/pages/auth/factor_login_page.dart';
 import 'package:papyrus/pages/auth/oauth_callback_page.dart';
 import 'package:papyrus/pages/auth/verification_page.dart';
 import 'package:papyrus/platform/web_redirect.dart';
@@ -21,8 +22,11 @@ import 'package:papyrus/pages/catalog_book_page.dart';
 import 'package:papyrus/pages/forgot_password_page.dart';
 import 'package:papyrus/pages/login_page.dart';
 import 'package:papyrus/admin/admin_navigation.dart';
+import 'package:papyrus/pages/admin_storage_page.dart';
 import 'package:papyrus/pages/admin_users_page.dart';
 import 'package:papyrus/pages/profile_page.dart';
+import 'package:papyrus/pages/account_security_page.dart';
+import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/pages/licenses_page.dart';
 import 'package:papyrus/pages/support_page.dart';
 import 'package:papyrus/services/support_api_client.dart';
@@ -41,7 +45,7 @@ import 'package:papyrus/providers/acquisition_availability_provider.dart';
 import 'package:papyrus/widgets/shell/adaptive_app_shell.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
-import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
+import 'package:papyrus/widgets/auth/app_loading_screen.dart';
 import 'package:papyrus/updates/update_controller.dart';
 import 'package:papyrus/updates/update_settings.dart';
 
@@ -90,12 +94,7 @@ class AppRouter {
       ),
       GoRoute(
         path: '/startup',
-        pageBuilder: (context, state) => NoTransitionPage(
-          key: state.pageKey,
-          child: const Scaffold(
-            body: Center(child: AppCircularProgressIndicator(semanticsLabel: 'Loading Papyrus')),
-          ),
-        ),
+        pageBuilder: (context, state) => NoTransitionPage(key: state.pageKey, child: const AppLoadingScreen()),
       ),
       GoRoute(
         path: '/',
@@ -105,6 +104,12 @@ class AppRouter {
             name: 'LOGIN',
             path: 'login',
             pageBuilder: (context, state) => NoTransitionPage(key: state.pageKey, child: const LoginPage()),
+            routes: [
+              GoRoute(
+                path: 'two-factor',
+                pageBuilder: (context, state) => NoTransitionPage(key: state.pageKey, child: const FactorLoginPage()),
+              ),
+            ],
           ),
           GoRoute(
             name: 'REGISTER',
@@ -304,6 +309,10 @@ class AppRouter {
             path: adminUsersPath,
             pageBuilder: (context, state) => NoTransitionPage(key: state.pageKey, child: const AdminUsersPage()),
           ),
+          GoRoute(
+            path: adminStoragePath,
+            pageBuilder: (context, state) => NoTransitionPage(key: state.pageKey, child: const AdminStoragePage()),
+          ),
           // Profile
           GoRoute(
             name: 'PROFILE',
@@ -318,6 +327,15 @@ class AppRouter {
                     child: ProfilePage(section: section),
                   ),
                   routes: [
+                    if (section == ProfileSection.account)
+                      for (final page in SecurityPage.values)
+                        GoRoute(
+                          path: page.path,
+                          pageBuilder: (context, state) => NoTransitionPage(
+                            key: state.pageKey,
+                            child: AccountSecurityPage(page: page, uri: state.uri),
+                          ),
+                        ),
                     if (section == ProfileSection.reading)
                       GoRoute(
                         path: 'dictionaries',
@@ -339,7 +357,12 @@ class AppRouter {
                 path: 'support',
                 pageBuilder: (context, state) => NoTransitionPage(
                   key: state.pageKey,
-                  child: SupportPage(client: SupportApiClient(config: syncSettingsProvider.activeApiConfig)),
+                  child: authProvider.needsServerRecovery
+                      ? Scaffold(
+                          appBar: AppBar(title: const Text('Support')),
+                          body: const Center(child: Text('Reconnect your server to send a support request.')),
+                        )
+                      : SupportPage(client: SupportApiClient(config: syncSettingsProvider.activeApiConfig)),
                 ),
               ),
             ],
@@ -374,10 +397,23 @@ class AppRouter {
     ),
   ];
 
+  bool get _acquisitionAvailable =>
+      preferencesProvider.acquisitionEnabled &&
+      acquisitionAvailabilityProvider.isAvailableFor(syncSettingsProvider.activeApiConfig.serverBaseUri);
+
+  bool _requiresServer(String path) => const {
+    '/acquisition',
+    '/verify-email',
+    '/verification',
+    '/auth/callback',
+    '/login/two-factor',
+    '/forgot-password',
+  }.contains(path);
+
   String? redirectForPath(String destination) {
     var uri = Uri.parse(destination);
 
-    if (uri.path == '/verify-email' || uri.path == '/verification') {
+    if (!authProvider.needsServerRecovery && (uri.path == '/verify-email' || uri.path == '/verification')) {
       return null;
     }
 
@@ -404,7 +440,16 @@ class AppRouter {
     }
 
     final location = uri.path;
+    if (authProvider.needsServerRecovery && _requiresServer(location)) {
+      return authProvider.isOfflineMode ? '/library/books' : '/';
+    }
+
     final restoredDestination = uri.toString() == destination ? null : uri.toString();
+    if (location == '/login/two-factor') {
+      if (authProvider.isSignedIn) return '/library/books';
+      return authProvider.needsFactor ? restoredDestination : '/login';
+    }
+
     final isAuthRoute =
         location == '/' ||
         location == '/login' ||
@@ -422,19 +467,22 @@ class AppRouter {
     }
 
     if (!authProvider.hasOfflineAccount &&
-        (location == '/' || location == '/login' || location == '/register' || location == '/reset-password')) {
+        (location == '/' ||
+            location == '/login' ||
+            location == '/register' ||
+            (location == '/reset-password' && (uri.queryParameters['token'] ?? '').isEmpty))) {
       return '/library/books';
     }
 
-    if (location == adminUsersPath && !authProvider.canAdminister(syncSettingsProvider)) {
+    if (isAdminPath(location) && !authProvider.canAdminister(syncSettingsProvider)) {
       return '/profile';
     }
 
-    final acquisitionAvailable = acquisitionAvailabilityProvider.isAvailableFor(
-      syncSettingsProvider.activeApiConfig.serverBaseUri,
-    );
+    if (location == adminStoragePath && !syncSettingsProvider.isOfficialServer) {
+      return '/profile';
+    }
 
-    if (location == '/acquisition' && (!preferencesProvider.acquisitionEnabled || !acquisitionAvailable)) {
+    if (location == '/acquisition' && !_acquisitionAvailable) {
       return '/profile';
     }
 

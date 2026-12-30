@@ -1,10 +1,37 @@
 import 'package:flutter/material.dart';
-import 'package:papyrus/providers/library_provider.dart';
+import 'package:papyrus/models/library_view.dart';
+import 'package:papyrus/providers/saved_views_provider.dart';
+import 'package:papyrus/widgets/library/collection_filter_row.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 
-Future<String?> _promptLibraryViewName(BuildContext context, LibraryProvider library, {String? original}) {
+CollectionFilterChip buildSavedViewsChip(
+  BuildContext context,
+  SavedViewsProvider<CollectionView> provider, {
+  VoidCallback? onApplied,
+}) => CollectionFilterChip(
+  label: provider.activeViewName ?? 'Views',
+  semanticLabel: 'Views',
+  icon: Icons.bookmarks_outlined,
+  isSelected: provider.activeViewName != null,
+  tooltip: 'Switch view',
+  maxLabelWidth: (MediaQuery.sizeOf(context).width * .35).clamp(0, 180).toDouble(),
+  onPressed: () async {
+    final applied = await showSavedLibraryViews(context, provider);
+
+    if (applied == true && context.mounted) {
+      onApplied?.call();
+    }
+  },
+);
+
+Future<String?> _promptLibraryViewName(
+  BuildContext context,
+  SavedViewsProvider<CollectionView> library, {
+  String? original,
+}) {
   final scope = library.viewScope;
   final form = GlobalKey<FormState>();
   var name = original ?? '';
@@ -43,28 +70,15 @@ Future<String?> _promptLibraryViewName(BuildContext context, LibraryProvider lib
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: submit, child: const Text('Save')),
+          FilledButton(onPressed: submit, child: Text(original == null ? 'Create' : 'Rename')),
         ],
       );
     },
   );
 }
 
-Future<bool?> _confirmViewDeletion(BuildContext context, String name) => showDialog<bool>(
-  context: context,
-  animationStyle: AppMotion.animationStyle(context),
-  builder: (context) => AlertDialog(
-    title: Text('Delete “$name”?'),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-      FilledButton(
-        style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-        onPressed: () => Navigator.pop(context, true),
-        child: const Text('Delete'),
-      ),
-    ],
-  ),
-);
+Future<bool> _confirmViewDeletion(BuildContext context, String name) =>
+    showDestructiveConfirmation(context: context, title: 'Delete “$name”?');
 
 Future<bool> _writeLibraryView(BuildContext context, Future<void> Function() write) async {
   try {
@@ -79,9 +93,9 @@ Future<bool> _writeLibraryView(BuildContext context, Future<void> Function() wri
   }
 }
 
-enum _ViewAction { update, rename, delete }
+enum _ViewAction { rename, delete }
 
-Future<bool?> showSavedLibraryViews(BuildContext context, LibraryProvider library) {
+Future<bool?> showSavedLibraryViews(BuildContext context, SavedViewsProvider<CollectionView> library) {
   final scope = library.viewScope;
 
   Future<void> createView(BuildContext context) async {
@@ -134,14 +148,9 @@ Future<bool?> showSavedLibraryViews(BuildContext context, LibraryProvider librar
                   },
                   trailing: PopupMenuButton<_ViewAction>(
                     tooltip: 'Manage $name',
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: _ViewAction.update,
-                        enabled: library.activeViewName != name,
-                        child: const Text('Save'),
-                      ),
-                      const PopupMenuItem(value: _ViewAction.rename, child: Text('Rename')),
-                      const PopupMenuItem(value: _ViewAction.delete, child: Text('Delete')),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: _ViewAction.rename, child: Text('Rename')),
+                      PopupMenuItem(value: _ViewAction.delete, child: Text('Delete')),
                     ],
                     onSelected: (action) async {
                       if (scope != library.viewScope) {
@@ -149,12 +158,6 @@ Future<bool?> showSavedLibraryViews(BuildContext context, LibraryProvider librar
                       }
 
                       switch (action) {
-                        case _ViewAction.update:
-                          final saved = await _writeLibraryView(context, () => library.updateView(name));
-
-                          if (saved && context.mounted && ModalRoute.of(context)?.isCurrent == true) {
-                            Navigator.pop(context, true);
-                          }
                         case _ViewAction.rename:
                           final newName = await _promptLibraryViewName(context, library, original: name);
 
@@ -164,7 +167,7 @@ Future<bool?> showSavedLibraryViews(BuildContext context, LibraryProvider librar
                         case _ViewAction.delete:
                           final confirmed = await _confirmViewDeletion(context, name);
 
-                          if (confirmed != true || !context.mounted || library.viewScope != scope) {
+                          if (!confirmed || !context.mounted || library.viewScope != scope) {
                             return;
                           }
 

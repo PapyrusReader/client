@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+umask 077
 
 target_dir=".local/powersync"
 private_key_path="${target_dir}/private.pem"
@@ -18,8 +19,12 @@ fi
 mkdir -p "${target_dir}"
 
 openssl genrsa -out "${private_key_path}" 2048 >/dev/null 2>&1
+chmod 600 "${private_key_path}"
 openssl rsa -in "${private_key_path}" -pubout -out "${public_key_path}" >/dev/null 2>&1
 
+chmod 644 "${public_key_path}"
+
+echo "Development only. Generate separate keys for deployment."
 echo "Generated PowerSync dev keys:"
 echo "  ${private_key_path}"
 echo "  ${public_key_path}"

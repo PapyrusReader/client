@@ -8,9 +8,9 @@ import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/goals/goal_controls.dart';
 import 'package:papyrus/widgets/book_details/book_cover_image.dart';
-import 'package:papyrus/widgets/shared/bottom_sheet_actions.dart';
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:papyrus/widgets/shared/app_date_picker.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 import 'package:papyrus/widgets/shared/searchable_book_field.dart';
 
 class LogReadingSheet extends StatefulWidget {
@@ -86,10 +86,12 @@ class _LogReadingSheetState extends State<LogReadingSheet> {
   @override
   Widget build(BuildContext context) {
     final books = widget.provider.store.books;
+    final updating = widget.correcting != null;
+    final saveLabel = updating ? 'Update' : 'Save reading';
 
     return GoalControls(
       child: AppBottomSheet(
-        title: widget.correcting == null ? 'Log reading' : 'Correct reading entry',
+        title: updating ? 'Update activity' : 'Log reading',
         canClose: !_saving,
         onClose: () => Navigator.pop(context),
         body: Form(
@@ -97,7 +99,7 @@ class _LogReadingSheetState extends State<LogReadingSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (widget.correcting != null)
+              if (updating)
                 _ReadingBookHeader(
                   book: widget.provider.store.getBook(_bookId!),
                   fallbackTitle: widget.correcting!.bookTitle,
@@ -206,7 +208,7 @@ class _LogReadingSheetState extends State<LogReadingSheet> {
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('I finished this book'),
+                title: const Text('I completed this book'),
                 value: _finished,
                 onChanged: _saving ? null : (value) => setState(() => _finished = value!),
               ),
@@ -230,7 +232,9 @@ class _LogReadingSheetState extends State<LogReadingSheet> {
         footer: BottomSheetFormActions(
           onCancel: _saving ? null : () => Navigator.pop(context),
           onSave: _saving || books.isEmpty ? null : _save,
-          saveLabel: _saving ? 'Saving…' : 'Save reading',
+          saveLabel: _saving ? 'Saving…' : saveLabel,
+          equalWidths: updating,
+          visualDensity: updating ? Theme.of(context).visualDensity : VisualDensity.standard,
         ),
       ),
     );
@@ -291,44 +295,62 @@ class _LogReadingSheetState extends State<LogReadingSheet> {
 
 /// Plain book context for entries whose book identity cannot be changed.
 class _ReadingBookHeader extends StatelessWidget {
-  const _ReadingBookHeader({required this.book, required this.fallbackTitle, this.details = const []});
+  const _ReadingBookHeader({required this.book, required this.fallbackTitle, this.removed = false, this.status});
+
   final Book? book;
   final String fallbackTitle;
-  final List<Widget> details;
+  final bool removed;
+  final Widget? status;
 
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      ExcludeSemantics(
-        child: CoverImagePreview(
-          bookId: book?.id,
-          imageUrl: book?.coverUrl,
-          mediaId: book?.coverMediaId,
-          size: BookCoverSize.listThumbnail,
-        ),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final authors = book?.allAuthors.trim() ?? '';
+    final cover = ExcludeSemantics(
+      child: CoverImagePreview(
+        bookId: book?.id,
+        imageUrl: book?.coverUrl,
+        mediaId: book?.coverMediaId,
+        size: BookCoverSize.listThumbnail,
       ),
-      const SizedBox(width: Spacing.md),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(book?.title ?? fallbackTitle, style: Theme.of(context).textTheme.titleLarge),
-            if (book != null && book!.allAuthors.trim().isNotEmpty) ...[
+    );
+
+    return Row(
+      children: [
+        if (removed)
+          Tooltip(
+            message: 'Removed from library',
+            child: Stack(
+              alignment: AlignmentDirectional.bottomEnd,
+              children: [
+                cover,
+                DecoratedBox(
+                  decoration: BoxDecoration(color: theme.colorScheme.surface, shape: BoxShape.circle),
+                  child: Icon(Icons.remove_circle, size: IconSizes.medium, color: theme.colorScheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          )
+        else
+          cover,
+        const SizedBox(width: Spacing.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(book?.title ?? fallbackTitle, style: theme.textTheme.titleLarge),
               const SizedBox(height: Spacing.xs),
               Text(
-                book!.allAuthors,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                authors.isEmpty ? 'Unknown author' : authors,
+                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
               ),
+              if (status != null) ...[const SizedBox(height: Spacing.sm), status!],
             ],
-            ...details,
-          ],
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 /// Book titles and dates belong to groups; individual entries retain their audit actions.
@@ -354,7 +376,7 @@ class ReadingActivityTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final summary = [
       if (activity.kind == 'completion')
-        'Finished book'
+        'Completed book'
       else if (activity.kind == 'reversal')
         'Correction'
       else ...[
@@ -401,23 +423,31 @@ class ReadingActivityTile extends StatelessWidget {
           ? null
           : Text(time, style: Theme.of(context).textTheme.bodySmall),
       isThreeLine: showBookTitle,
-      onTap: () => _details(context),
+      onTap: () => showReadingActivityDetails(context, provider: provider, activity: activity, corrected: corrected),
     );
   }
-
-  Future<void> _details(BuildContext context) => showModalBottomSheet<void>(
-    context: context,
-    useRootNavigator: true,
-    useSafeArea: true,
-    isScrollControlled: true,
-    constraints: const BoxConstraints(maxWidth: 640),
-    sheetAnimationStyle: AppMotion.animationStyle(context),
-    builder: (sheetContext) => _ActivityDetails(provider: provider, activity: activity, corrected: corrected),
-  );
 }
 
+Future<void> showReadingActivityDetails(
+  BuildContext context, {
+  required GoalsProvider provider,
+  required ReadingActivity activity,
+  required bool corrected,
+  String? sessionPages,
+}) => showModalBottomSheet<void>(
+  context: context,
+  useRootNavigator: true,
+  useSafeArea: true,
+  isScrollControlled: true,
+  constraints: const BoxConstraints(maxWidth: 640),
+  sheetAnimationStyle: AppMotion.animationStyle(context),
+  builder: (sheetContext) =>
+      _ActivityDetails(provider: provider, activity: activity, corrected: corrected, sessionPages: sessionPages),
+);
+
 class _ActivityDetails extends StatefulWidget {
-  const _ActivityDetails({required this.provider, required this.activity, required this.corrected});
+  const _ActivityDetails({required this.provider, required this.activity, required this.corrected, this.sessionPages});
+  final String? sessionPages;
   final GoalsProvider provider;
   final ReadingActivity activity;
   final bool corrected;
@@ -434,7 +464,12 @@ class _ActivityDetailsState extends State<_ActivityDetails> {
   @override
   Widget build(BuildContext context) {
     final activity = widget.activity;
-    final book = widget.provider.store.getBook(activity.bookId);
+    final store = widget.provider.store;
+    final book = store.getBook(activity.bookId);
+    final canDelete = !widget.corrected && activity.kind != 'reversal';
+    final canCorrect = canDelete && activity.source == 'manual' && book != null;
+    final compact =
+        MediaQuery.sizeOf(context).width < Breakpoints.tablet || MediaQuery.textScalerOf(context).scale(16) > 20;
 
     return GoalControls(
       child: AppBottomSheet(
@@ -445,25 +480,17 @@ class _ActivityDetailsState extends State<_ActivityDetails> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _ReadingBookHeader(
-              book: book,
+              book: store.bookForHistory(activity.bookId),
+              removed: book == null,
               fallbackTitle: activity.bookTitle,
-              details: [
-                const SizedBox(height: Spacing.sm),
-                if (activity.kind == 'completion')
-                  _detailLine(context, Icons.check_circle_outline, 'Finished book')
-                else if (activity.kind == 'reversal')
-                  _detailLine(context, Icons.undo, 'Entry undone')
-                else if (activity.seconds > 0 || activity.pages > 0 || activity.endTime.isAfter(activity.startTime))
-                  Text(_readingSummary(activity), style: Theme.of(context).textTheme.bodyMedium),
-                const SizedBox(height: Spacing.xs),
-                Text(
-                  DateFormat.yMMMd().add_Hm().format(activity.endTime.toLocal()),
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-                ),
-              ],
+              status: switch (activity.kind) {
+                'completion' => _detailLine(context, Icons.check_circle_outline, 'Completed book'),
+                'reversal' => _detailLine(context, Icons.undo, 'Entry undone'),
+                _ => null,
+              },
             ),
+            const SizedBox(height: Spacing.lg),
+            _facts(context),
             if (activity.note?.trim().isNotEmpty == true) ...[
               const SizedBox(height: Spacing.lg),
               Text('Note', style: Theme.of(context).textTheme.titleSmall),
@@ -474,47 +501,108 @@ class _ActivityDetailsState extends State<_ActivityDetails> {
               const SizedBox(height: Spacing.lg),
               _detailLine(context, Icons.history, 'This entry was corrected and no longer contributes.'),
             ],
-            if (book == null) ...[
-              const SizedBox(height: Spacing.md),
-              Text('This book is no longer in your library.', style: Theme.of(context).textTheme.bodySmall),
-            ],
-            if (!widget.corrected && activity.kind != 'reversal') ...[
-              const SizedBox(height: Spacing.md),
-              Wrap(
-                spacing: Spacing.sm,
-                runSpacing: Spacing.sm,
-                children: [
-                  if (activity.source == 'manual' && book != null)
-                    OutlinedButton.icon(
-                      onPressed: _saving
-                          ? null
-                          : () {
-                              final parent = Navigator.of(context, rootNavigator: true).context;
-                              Navigator.pop(context);
-                              LogReadingSheet.show(parent, provider: widget.provider, book: book, correcting: activity);
-                            },
-                      icon: const Icon(Icons.edit_outlined),
-                      label: const Text('Correct entry'),
-                    ),
-                  OutlinedButton.icon(
-                    onPressed: _saving ? null : _undo,
-                    icon: const Icon(Icons.undo),
-                    label: const Text('Undo this entry'),
-                  ),
-                ],
-              ),
-            ],
             if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           ],
         ),
-        footer: BottomSheetActions(
-          primary: FilledButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Done')),
+        footer: Row(
+          children: [
+            Expanded(
+              child: Wrap(
+                spacing: Spacing.sm,
+                children: [
+                  if (canDelete)
+                    TextButton.icon(
+                      onPressed: _saving ? null : _deleteActivity,
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Delete activity'),
+                    ),
+                  if (canCorrect)
+                    TextButton.icon(
+                      onPressed: _saving ? null : () => _correct(book),
+                      icon: const Icon(Icons.edit_outlined),
+                      label: Text(compact ? 'Update' : 'Update activity'),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: Spacing.sm),
+            FilledButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Done')),
+          ],
         ),
       ),
     );
   }
 
-  String _duration(int seconds) {
+  void _correct(Book book) {
+    final parent = Navigator.of(context, rootNavigator: true).context;
+    Navigator.pop(context);
+    LogReadingSheet.show(parent, provider: widget.provider, book: book, correcting: widget.activity);
+  }
+
+  Widget _facts(BuildContext context) {
+    final activity = widget.activity;
+    final start = activity.startTime.toLocal();
+    final end = activity.endTime.toLocal();
+    final clock = DateFormat.Hm();
+    final from = clock.format(start);
+    final to = clock.format(end);
+    final sameDay = DateUtils.isSameDay(start, end);
+    final timestamp = DateFormat.yMMMd().add_Hm();
+    final fields = [
+      if (sameDay) ...[
+        ('Date', DateFormat.yMMMd().format(start)),
+        ('Time', from == to ? from : '$from – $to'),
+      ] else ...[
+        ('Started', timestamp.format(start)),
+        ('Ended', timestamp.format(end)),
+      ],
+      if (activity.kind == 'reading') ...[
+        ('Duration', _duration(activity)),
+        ('Pages', widget.sessionPages ?? (activity.pages > 0 ? activity.pages.toString() : '—')),
+      ],
+    ];
+    final theme = Theme.of(context);
+    final label = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final value = theme.textTheme.titleMedium;
+    final minWidth = MediaQuery.textScalerOf(context).scale(value!.fontSize!) * (sameDay ? 7 : 10);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth + Spacing.md;
+        final columns = switch (width ~/ (minWidth + Spacing.md)) {
+          >= 4 => fields.length,
+          >= 2 => 2,
+          _ => 1,
+        };
+
+        return Wrap(
+          spacing: Spacing.md,
+          runSpacing: Spacing.md,
+          children: [
+            for (final (name, text) in fields)
+              SizedBox(
+                width: width / columns - Spacing.md,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name, style: label),
+                    const SizedBox(height: Spacing.xs),
+                    Text(text, style: value),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  String _duration(ReadingActivity activity) {
+    final seconds = activity.seconds;
+    if (seconds <= 0) {
+      return activity.endTime.isAfter(activity.startTime) ? '<1 sec' : '—';
+    }
+
     if (seconds < 60) {
       return '$seconds sec';
     }
@@ -523,18 +611,6 @@ class _ActivityDetailsState extends State<_ActivityDetails> {
     final minutes = (seconds % 3600) ~/ 60;
     final remainder = seconds % 60;
     return [if (hours > 0) '${hours}h', if (minutes > 0) '${minutes}m', if (remainder > 0) '${remainder}s'].join(' ');
-  }
-
-  String _readingSummary(ReadingActivity activity) {
-    final parts = [
-      if (activity.seconds > 0)
-        _duration(activity.seconds)
-      else if (activity.endTime.isAfter(activity.startTime))
-        '<1 sec',
-      if (activity.pages > 0) '${activity.pages} ${activity.pages == 1 ? 'page' : 'pages'}',
-    ];
-
-    return parts.join(' · ');
   }
 
   Widget _detailLine(BuildContext context, IconData icon, String label) => Row(
@@ -546,25 +622,14 @@ class _ActivityDetailsState extends State<_ActivityDetails> {
     ],
   );
 
-  Future<void> _undo() async {
-    final confirmed = await showDialog<bool>(
+  Future<void> _deleteActivity() async {
+    final confirmed = await showDestructiveConfirmation(
       context: context,
-      animationStyle: AppMotion.animationStyle(context),
-      builder: (context) => AlertDialog(
-        title: const Text('Undo reading entry?'),
-        content: Text(
-          widget.activity.constituentIds.length > 1
-              ? 'This removes all ${widget.activity.constituentIds.length} checkpoints in this entry from goals and statistics. The original entries stay in your history.'
-              : 'This removes its contribution from goals and statistics. The original entry stays in your history.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Undo entry')),
-        ],
-      ),
+      title: 'Delete activity?',
+      message: 'This activity will no longer count toward your goals or statistics.',
     );
 
-    if (confirmed != true || !mounted) {
+    if (!confirmed || !mounted) {
       return;
     }
 

@@ -12,7 +12,12 @@ abstract interface class BookRepository {
   Future<void> delete(String id);
 }
 
-class InMemoryBookRepository implements BookRepository {
+abstract interface class BulkBookRepository implements BookRepository {
+  /// Commit the entire selection together, including any reading history previews.
+  Future<void> deleteBooks(Map<String, String?> thumbnails);
+}
+
+class InMemoryBookRepository implements BulkBookRepository {
   final Map<String, Book> _books = {};
   final StreamController<List<Book>> _changes = StreamController<List<Book>>.broadcast(sync: true);
 
@@ -34,6 +39,12 @@ class InMemoryBookRepository implements BookRepository {
   @override
   Future<void> delete(String id) async {
     _books.remove(id);
+    _changes.add(_snapshot);
+  }
+
+  @override
+  Future<void> deleteBooks(Map<String, String?> thumbnails) async {
+    _books.removeWhere((id, _) => thumbnails.containsKey(id));
     _changes.add(_snapshot);
   }
 

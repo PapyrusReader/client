@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/models/collection_grid_size.dart';
 import 'package:papyrus/providers/collection_grid_density.dart';
@@ -63,7 +65,6 @@ class OpdsCatalogs extends ChangeNotifier {
 
   void reload() {
     revision++;
-    _viewModes.value = const {};
     _searchable.clear();
     error = null;
 
@@ -73,6 +74,8 @@ class OpdsCatalogs extends ChangeNotifier {
       catalogs = const [];
       error = opdsErrorMessage(failure);
     }
+
+    _viewModes.value = {for (final catalog in catalogs) catalog: ?store.viewMode(_activeScope, catalog.id)};
 
     if (!_disposed) {
       notifyListeners();
@@ -170,8 +173,9 @@ class OpdsCatalogs extends ChangeNotifier {
 /// A feed chooses its initial layout from its covers until the user picks a
 /// mode for the catalog. Column width is shared across catalogs only.
 class CatalogViewControls implements CollectionViewControls {
-  CatalogViewControls(this.catalogs, this.catalog, this.feed, this.gridAvailableWidth);
+  CatalogViewControls(this.catalogs, this.catalog, this.feed, this.gridAvailableWidth) : _revision = catalogs.revision;
 
+  final int _revision;
   final OpdsCatalogs catalogs;
   final OpdsCatalog catalog;
   final OpdsFeed feed;
@@ -188,7 +192,12 @@ class CatalogViewControls implements CollectionViewControls {
 
   @override
   void setViewMode(LibraryViewMode mode) {
+    if (catalogs.revision != _revision || catalogs._disposed) {
+      return;
+    }
+
     final modes = catalogs._viewModes;
+    unawaited(catalogs.store.setViewMode(catalogs._activeScope, catalog.id, mode));
     modes.value = {...modes.value, catalog: mode};
   }
 

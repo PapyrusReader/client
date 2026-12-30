@@ -2,26 +2,52 @@ import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/rendering.dart';
 
 import '../../domain/reader_preferences.dart';
-import '../../domain/reader_selection.dart';
 import '../../domain/reader_locator.dart';
+import '../../domain/reader_selection.dart';
+import '../../domain/reader_types.dart';
 import '../../presentation/reader_interaction_scope.dart';
+import 'epub_font_loader.dart';
+import 'epub_geometry.dart';
+import 'worker/epub_worker.dart';
+
+part 'epub_rule.dart';
+part 'epub_table_layout.dart';
 
 /// Converts worker blocks only when the page cursor reaches them. In particular,
 /// a large spine item must not decode all of its illustrations on the UI thread.
 final class EpubContentBlocks extends ListBase<EpubContentBlock> {
-  EpubContentBlocks(this._blocks);
+  EpubContentBlocks(this._blocks, {this.loader, this.fonts = const []});
+
   final List<Object?> _blocks;
+  final EpubFontLoader? loader;
+  final List<Object?> fonts;
+  List<String?> _families = const [];
+
+  Future<void> prepareFonts(bool Function() cancelled) async {
+    if (loader == null || fonts.length == _families.length) {
+      return;
+    }
+
+    final families = await loader!.resolve(fonts, cancelled);
+
+    if (!cancelled()) {
+      _families = families;
+    }
+  }
 
   @override
   int get length => _blocks.length;
 
   @override
-  EpubContentBlock operator [](int index) =>
-      EpubContentBlock(Map<String, Object?>.from(_blocks[index] as Map));
+  EpubContentBlock operator [](int index) => EpubContentBlock(
+    Map<String, Object?>.from(_blocks[index] as Map),
+    families: _families,
+  );
 
   @override
   set length(int value) => throw UnsupportedError('Read-only content');
@@ -32,10 +58,12 @@ final class EpubContentBlocks extends ListBase<EpubContentBlock> {
 }
 
 final class EpubContentBlock {
-  EpubContentBlock(Map<String, Object?> json)
+  EpubContentBlock(Map<String, Object?> json, {this.families = const []})
     : kind = json['kind'] as String,
       offset = json['offset'] as int,
       length = json['length'] as int,
+      formatting = json['style'] as Map<Object?, Object?>? ?? const {},
+      breakAfter = json['breakAfter'] == true,
       paragraphEnd = json['paragraphEnd'] as bool? ?? true,
       runs = [
         for (final run in json['runs'] as List? ?? const [])
@@ -44,29 +72,69 @@ final class EpubContentBlock {
       image = json['src'] == null
           ? null
           : UriData.parse(json['src'] as String).contentAsBytes(),
+      imagePath = json['imagePath'] as String?,
+      imageLink = json['href'] as String?,
       imageLabel = json['alt'] as String? ?? 'Illustration',
-      aspect = (json['aspect'] as num?)?.toDouble() ?? 1.5;
+      aspect = (json['aspect'] as num?)?.toDouble();
 
+  final List<String?> families;
   final String kind;
   final int offset;
   final int length;
   final bool paragraphEnd;
+  final bool breakAfter;
+  final Map<Object?, Object?> formatting;
   final List<Map<String, Object?>> runs;
   final Uint8List? image;
+  final String? imagePath;
+  final String? imageLink;
   final String imageLabel;
-  final double aspect;
+  final double? aspect;
+
+  TextAlign get alignment => switch (formatting['align']) {
+    'center' => TextAlign.center,
+    'justify' => TextAlign.justify,
+    'right' => TextAlign.right,
+    'left' => TextAlign.left,
+    'end' => TextAlign.end,
+    _ => TextAlign.start,
+  };
+
+  EdgeInsets margins(
+    Size size,
+    ReaderPreferences preferences,
+    TextScaler scaler,
+  ) {
+    final em = scaler.scale(preferences.fontSize);
+    final verticalLimit = size.height * .25;
+    final horizontalLimit = size.width * .25;
+
+    double inset(String side, double limit, {double fallback = 0}) => math.min(
+      formatting.epubInset(side, em, size.width, fallback: fallback),
+      limit,
+    );
+
+    return EdgeInsets.fromLTRB(
+      inset('left', horizontalLimit),
+      inset('top', verticalLimit),
+      inset('right', horizontalLimit),
+      inset('bottom', verticalLimit, fallback: preferences.paragraphSpacing),
+    );
+  }
 
   TextStyle style(ReaderPreferences preferences) {
     final heading = kind.startsWith('h')
         ? int.tryParse(kind.substring(1))
         : null;
+    final scale =
+        (formatting['scale'] as num?)?.toDouble() ??
+        (heading == null ? 1.0 : math.max(1.1, 1.8 - heading * .12));
+
     return TextStyle(
       inherit: false,
       color: preferences.foregroundColor,
-      fontFamily: kind == 'pre' ? 'monospace' : preferences.fontFamily,
-      fontSize:
-          preferences.fontSize *
-          (heading == null ? 1 : math.max(1.1, 1.8 - heading * .12)),
+      fontFamily: kind == 'pre' ? 'monospace' : preferences.baseFontFamily,
+      fontSize: preferences.fontSize * scale,
       fontWeight: heading == null ? FontWeight.normal : FontWeight.w600,
       fontStyle: kind == 'blockquote' ? FontStyle.italic : FontStyle.normal,
       height: preferences.lineHeight,
@@ -74,13 +142,65 @@ final class EpubContentBlock {
     );
   }
 
+  String? _runFont(Map<String, Object?> run, ReaderPreferences preferences) {
+    if (run['code'] == true) {
+      return 'monospace';
+    }
+
+    if (!preferences.usesPublisherFont) {
+      return null;
+    }
+
+    final slot = run['font'];
+    return slot is int ? families.elementAtOrNull(slot) : null;
+  }
+
+  TextStyle _runStyle(
+    Map<String, Object?> run,
+    ReaderPreferences preferences,
+    Color? background,
+  ) {
+    final family = _runFont(run, preferences);
+
+    return TextStyle(
+      backgroundColor: background,
+      fontSize: switch (run['scale']) {
+        num scale => preferences.fontSize * scale,
+        _ => null,
+      },
+      fontWeight: switch (run['bold']) {
+        true => FontWeight.bold,
+        false => FontWeight.normal,
+        _ => null,
+      },
+      fontStyle: switch (run['italic']) {
+        true => FontStyle.italic,
+        false => FontStyle.normal,
+        _ => null,
+      },
+      fontFamily: family,
+      fontFamilyFallback: family != null && preferences.usesPublisherFont
+          ? const ['Literata']
+          : null,
+      decoration: TextDecoration.combine([
+        if (run['underline'] == true) TextDecoration.underline,
+        if (run['strike'] == true) TextDecoration.lineThrough,
+      ]),
+    );
+  }
+
   TextSpan span(
     ReaderPreferences preferences, {
     int start = 0,
     int? end,
+    double indent = 0,
+    TapGestureRecognizer Function(String?)? linkRecognizer,
     List<ReaderHighlight> highlights = const [],
   }) {
-    final children = <TextSpan>[];
+    final children = <InlineSpan>[
+      if (indent > 0) WidgetSpan(child: SizedBox(width: indent, height: 0)),
+    ];
+
     var position = 0;
     for (final run in runs) {
       final text = run['text'] as String;
@@ -126,16 +246,10 @@ final class EpubContentBlock {
           children.add(
             TextSpan(
               text: text.substring(segmentStart, boundaries[index + 1]),
-              style: TextStyle(
-                backgroundColor: background,
-                fontWeight: run['bold'] == true ? FontWeight.bold : null,
-                fontStyle: run['italic'] == true ? FontStyle.italic : null,
-                fontFamily: run['code'] == true ? 'monospace' : null,
-                decoration: TextDecoration.combine([
-                  if (run['underline'] == true) TextDecoration.underline,
-                  if (run['strike'] == true) TextDecoration.lineThrough,
-                ]),
-              ),
+              recognizer: background == null && run['link'] == true
+                  ? linkRecognizer?.call(run['href'] as String?)
+                  : null,
+              style: _runStyle(run, preferences, background),
             ),
           );
         }
@@ -147,16 +261,63 @@ final class EpubContentBlock {
 }
 
 final class EpubPageFragment {
-  const EpubPageFragment(this.block, this.start, this.end, this.height);
+  const EpubPageFragment(
+    this.block,
+    this.start,
+    this.end,
+    this.height, {
+    this.padding = EdgeInsets.zero,
+    this.indent = 0,
+    this.bottom,
+    this.band,
+  });
+
   final EpubContentBlock block;
   final int start;
   final int end;
   final double height;
+  final EdgeInsets padding;
+  final double indent;
+  final double? bottom;
+  final EpubTableBand? band;
+
+  int get prefixLength => indent > 0 ? 1 : 0;
   int get offset => block.offset + start;
   double spacing(ReaderPreferences preferences) =>
       block.paragraphEnd && end == block.length
-      ? preferences.paragraphSpacing
+      ? bottom ?? preferences.paragraphSpacing
       : 0;
+}
+
+/// A placeholder reserves the first-line indent without adding any selectable
+/// characters to the book. Its single layout offset is local to Flutter.
+TextPainter _measureText(
+  TextSpan span,
+  TextAlign alignment,
+  TextDirection direction,
+  TextScaler scaler,
+  double width,
+  double indent,
+) {
+  final painter = TextPainter(
+    text: span,
+    textAlign: alignment,
+    textDirection: direction,
+    textScaler: scaler,
+  );
+
+  if (indent > 0) {
+    final fontSize = span.style!.fontSize!;
+
+    painter.setPlaceholderDimensions([
+      PlaceholderDimensions(
+        size: Size(indent * scaler.scale(fontSize) / fontSize, 0),
+        alignment: PlaceholderAlignment.bottom,
+      ),
+    ]);
+  }
+
+  return painter..layout(minWidth: width, maxWidth: width);
 }
 
 final class EpubRichPage {
@@ -193,6 +354,16 @@ Stream<EpubRichPage> paginateEpub(
   required bool Function() cancelled,
   Future<void> Function()? yieldWork,
 }) async* {
+  if (preferences.usesPublisherFont &&
+      blocks is EpubContentBlocks &&
+      blocks.fonts.isNotEmpty) {
+    await blocks.prepareFonts(cancelled);
+
+    if (cancelled()) {
+      return;
+    }
+  }
+
   final width = math.max(1.0, contentSize.width);
   final height = math.max(1.0, contentSize.height);
   var emitted = false;
@@ -209,21 +380,105 @@ Stream<EpubRichPage> paginateEpub(
 
   for (final block in blocks) {
     if (cancelled()) return;
-    final spacing = block.paragraphEnd ? preferences.paragraphSpacing : 0.0;
-    if (block.image != null) {
-      final imageHeight = math.min(width / block.aspect, height * .65);
-      if (used + imageHeight + spacing > height && fragments.isNotEmpty) {
+    final size = Size(width, height);
+
+    if (block.kind == 'missing') {
+      yield EpubRichPage([EpubPageFragment(block, 0, 0, height, bottom: 0)]);
+      return;
+    }
+    if (block.formatting['cells'] != null) {
+      await for (final row in _layoutRow(
+        block,
+        size,
+        preferences,
+        textScaler,
+        direction,
+        cancelled,
+        yieldWork,
+      )) {
+        if (fragments.isNotEmpty &&
+            (row.start > 0 || used + row.height > height)) {
+          yield finish();
+        }
+        fragments.add(row);
+        used += row.height;
+      }
+    } else if (block.kind == 'hr') {
+      final rule = _layoutRule(
+        block,
+        size,
+        textScaler.scale(preferences.fontSize),
+      );
+      if (used + rule.height > height && fragments.isNotEmpty) yield finish();
+      fragments.add(rule);
+      used += rule.height;
+    } else if (block.image != null || block.imagePath != null) {
+      final geometry = epubImageGeometry(
+        block.formatting['boxes'] as List? ?? const [],
+        size,
+        textScaler.scale(preferences.fontSize),
+        block.aspect,
+        epubAlignmentFactor(block.alignment, direction),
+      );
+      final insets = geometry.insets;
+      final total = geometry.height + insets.vertical;
+
+      if (used + total > height && fragments.isNotEmpty) {
         yield finish();
       }
-      fragments.add(EpubPageFragment(block, 0, 1, imageHeight));
-      used += imageHeight + spacing;
+
+      fragments.add(
+        EpubPageFragment(block, 0, 1, total, padding: insets, bottom: 0),
+      );
+      used += total;
     } else {
-      final span = block.span(preferences);
-      final painter = TextPainter(
-        text: span,
-        textDirection: direction,
-        textScaler: textScaler,
-      )..layout(maxWidth: width);
+      final margins = block.margins(size, preferences, textScaler);
+      final spacing = block.paragraphEnd ? margins.bottom : 0.0;
+      final textWidth = math.max(1.0, width - margins.horizontal);
+      final fontSize = block.style(preferences).fontSize!;
+      final placeholderScale = textScaler.scale(fontSize) / fontSize;
+      final indent = math.min(
+        epubLength(
+              block.formatting['indent'],
+              preferences.fontSize,
+              textWidth / placeholderScale,
+            ) ??
+            0,
+        textWidth * .25 / placeholderScale,
+      );
+
+      TextPainter measureText(int start, int end) {
+        final firstIndent = start == 0 ? indent : 0.0;
+
+        return _measureText(
+          block.span(preferences, start: start, end: end, indent: firstIndent),
+          block.alignment,
+          direction,
+          textScaler,
+          textWidth,
+          firstIndent,
+        );
+      }
+
+      EpubPageFragment fragment(int start, int end, double textHeight) {
+        final top = start == 0 ? margins.top : 0.0;
+
+        return EpubPageFragment(
+          block,
+          start,
+          end,
+          textHeight + top,
+          padding: EdgeInsets.only(
+            left: margins.left,
+            top: top,
+            right: margins.right,
+          ),
+          indent: start == 0 ? indent : 0,
+          bottom: margins.bottom,
+        );
+      }
+
+      final painter = measureText(0, block.length);
 
       try {
         final length = block.length;
@@ -242,7 +497,8 @@ Stream<EpubRichPage> paginateEpub(
             ),
           );
 
-          return painter.getLineBoundary(position).start;
+          final start = painter.getLineBoundary(position).start;
+          return math.max(0, start - (indent > 0 ? 1 : 0));
         }
 
         // Splitting at a hard break can add a final empty line to the Text
@@ -252,11 +508,7 @@ Stream<EpubRichPage> paginateEpub(
             return painter.height;
           }
 
-          final fragment = TextPainter(
-            text: block.span(preferences, start: start, end: end),
-            textDirection: direction,
-            textScaler: textScaler,
-          )..layout(maxWidth: width);
+          final fragment = measureText(start, end);
 
           try {
             return fragment.height;
@@ -270,19 +522,21 @@ Stream<EpubRichPage> paginateEpub(
 
         while (start < length) {
           if (start == 0 &&
-              (used + painter.height + spacing <= height || lines.isEmpty)) {
-            fragments.add(EpubPageFragment(block, 0, length, painter.height));
-            used += painter.height + spacing;
+              (used + margins.top + painter.height + spacing <= height ||
+                  lines.isEmpty)) {
+            fragments.add(fragment(0, length, painter.height));
+            used += fragments.last.height + spacing;
             break;
           }
 
           var after = firstLine;
-          var estimate = used;
+          var estimate = used + (start == 0 ? margins.top : 0.0);
 
           while (after < lines.length) {
             final next = estimate + lines[after].height;
 
-            if (next + spacing > height && (after > firstLine || used > 0)) {
+            if (next + (after + 1 == lines.length ? spacing : 0) > height &&
+                (after > firstLine || used > 0)) {
               break;
             }
 
@@ -302,16 +556,13 @@ Stream<EpubRichPage> paginateEpub(
               break;
             }
 
-            final fragmentHeight = measure(start, end);
+            final candidate = fragment(start, end, measure(start, end));
             final gap = end == length ? spacing : 0;
 
-            if (used + fragmentHeight + gap <= height ||
+            if (used + candidate.height + gap <= height ||
                 (fragments.isEmpty && after == firstLine + 1)) {
-              fragments.add(
-                EpubPageFragment(block, start, end, fragmentHeight),
-              );
-
-              used += fragmentHeight + gap;
+              fragments.add(candidate);
+              used += candidate.height + gap;
               start = end;
               firstLine = after;
               break;
@@ -332,6 +583,12 @@ Stream<EpubRichPage> paginateEpub(
         painter.dispose();
       }
     }
+    if (block.breakAfter &&
+        fragments.isNotEmpty &&
+        preferences.layoutMode == ReaderLayoutMode.paginated) {
+      yield finish();
+    }
+
     if (stopwatch.elapsedMilliseconds >= 2) {
       if (yieldWork == null) {
         await Future<void>.delayed(Duration.zero);
@@ -352,74 +609,106 @@ Widget buildEpubFragment(
   EpubPageFragment fragment,
   ReaderPreferences preferences, {
   List<ReaderHighlight> highlights = const [],
+  EpubWorker? worker,
+  ValueChanged<String>? onLink,
 }) {
   final block = fragment.block;
-  if (block.image != null) {
+  if (block.kind == 'missing') {
     return SizedBox(
       height: fragment.height,
-      child: Image.memory(
-        block.image!,
-        fit: BoxFit.contain,
-        semanticLabel: block.imageLabel,
-        errorBuilder: (_, _, _) => Center(
-          child: Text(
-            block.imageLabel,
-            style: TextStyle(color: preferences.foregroundColor),
-          ),
-        ),
+      child: _imageLabel(block, preferences),
+    );
+  }
+  if (block.kind == 'hr') {
+    return _buildRule(fragment, preferences, worker);
+  }
+  final path = block.imagePath;
+  if (block.image != null || path != null) {
+    final image = path != null && worker != null
+        ? _DeferredImage(worker, path, block, preferences)
+        : _illustration(block.image, block, preferences);
+    final href = block.imageLink;
+    return SizedBox(
+      height: fragment.height,
+      child: Padding(
+        padding: fragment.padding,
+        child: href == null
+            ? image
+            : Builder(
+                builder: (context) => GestureDetector(
+                  onTap: () {
+                    ReaderInteractionScope.maybeOf(context)?.suppressTap();
+                    onLink?.call(href);
+                  },
+                  child: image,
+                ),
+              ),
       ),
     );
   }
-  final text = EpubSelectionFragment(
-    key: ValueKey(fragment.offset),
-    fragment: fragment,
-    child: Text.rich(
-      block.span(
-        preferences,
+  return Padding(
+    padding: fragment.padding,
+    child: EpubSelectionFragment(
+      key: ValueKey(fragment.offset),
+      fragment: fragment,
+      child: _FragmentText(fragment, preferences, highlights, onLink),
+    ),
+  );
+}
+
+class _FragmentText extends StatefulWidget {
+  const _FragmentText(
+    this.fragment,
+    this.preferences,
+    this.highlights,
+    this.onLink,
+  );
+
+  final EpubPageFragment fragment;
+  final ReaderPreferences preferences;
+  final List<ReaderHighlight> highlights;
+  final ValueChanged<String>? onLink;
+
+  @override
+  State<_FragmentText> createState() => _FragmentTextState();
+}
+
+class _FragmentTextState extends State<_FragmentText> {
+  final _links = <String?, TapGestureRecognizer>{};
+
+  TapGestureRecognizer _recognizer(String? href) => _links.putIfAbsent(
+    href,
+    () => TapGestureRecognizer()
+      ..onTap = () {
+        final scope = ReaderInteractionScope.maybeOf(context);
+        scope?.suppressTap();
+        if (href != null) widget.onLink?.call(href);
+      },
+  );
+
+  @override
+  void dispose() {
+    for (final link in _links.values) {
+      link.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fragment = widget.fragment;
+    return Text.rich(
+      fragment.block.span(
+        widget.preferences,
         start: fragment.start,
         end: fragment.end,
-        highlights: highlights,
+        indent: fragment.indent,
+        highlights: widget.highlights,
+        linkRecognizer: _recognizer,
       ),
-    ),
-  );
-  if (!block.runs.any((run) => run['link'] == true)) {
-    return text;
+      textAlign: fragment.block.alignment,
+    );
   }
-  return LayoutBuilder(
-    builder: (context, constraints) => Listener(
-      onPointerDown: (event) {
-        final painter = TextPainter(
-          text: block.span(
-            preferences,
-            start: fragment.start,
-            end: fragment.end,
-          ),
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-        )..layout(maxWidth: constraints.maxWidth);
-        var position = 0;
-        for (final run in block.runs) {
-          final end = position + (run['text'] as String).length;
-          final start = math.max(position, fragment.start) - fragment.start;
-          final stop = math.min(end, fragment.end) - fragment.start;
-          if (run['link'] == true && stop > start) {
-            final boxes = painter.getBoxesForSelection(
-              TextSelection(baseOffset: start, extentOffset: stop),
-            );
-            if (boxes.any(
-              (box) => box.toRect().contains(event.localPosition),
-            )) {
-              ReaderInteractionScope.maybeOf(context)?.suppressTap();
-              break;
-            }
-          }
-          position = end;
-        }
-        painter.dispose();
-      },
-      child: text,
-    ),
-  );
 }
 
 /// Only the committed spread participates in the surrounding selection area.
@@ -457,7 +746,14 @@ final class EpubSelectionFragmentState extends State<EpubSelectionFragment>
   SelectedContentRange? get range {
     for (final selectable in _selectables) {
       final selection = selectable.getSelection();
-      if (selection != null) return selection;
+      if (selection != null) {
+        final prefix = widget.fragment.prefixLength;
+
+        return SelectedContentRange(
+          startOffset: math.max(0, selection.startOffset - prefix),
+          endOffset: math.max(0, selection.endOffset - prefix),
+        );
+      }
     }
     return null;
   }
@@ -478,8 +774,8 @@ final class EpubSelectionFragmentState extends State<EpubSelectionFragment>
     if (text == null || !text.attached) return const [];
     final length = widget.fragment.end - widget.fragment.start;
     final selection = TextSelection(
-      baseOffset: start.clamp(0, length),
-      extentOffset: end.clamp(0, length),
+      baseOffset: widget.fragment.prefixLength + start.clamp(0, length),
+      extentOffset: widget.fragment.prefixLength + end.clamp(0, length),
     );
     return [
       for (final box in text.getBoxesForSelection(selection))
@@ -521,4 +817,68 @@ final class EpubSelectionFragmentState extends State<EpubSelectionFragment>
   @override
   Widget build(BuildContext context) =>
       SelectionRegistrarScope(registrar: this, child: widget.child);
+}
+
+Widget _imageLabel(EpubContentBlock block, ReaderPreferences preferences) =>
+    Center(
+      child: Text(
+        block.imageLabel,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: preferences.fontSize,
+          color: preferences.foregroundColor,
+        ),
+      ),
+    );
+
+Widget _illustration(
+  Uint8List? bytes,
+  EpubContentBlock block,
+  ReaderPreferences preferences,
+) {
+  if (block.kind == 'hr') {
+    return _ruleArtwork(bytes, preferences.foregroundColor);
+  }
+
+  if (bytes == null) return _imageLabel(block, preferences);
+  return Image.memory(
+    bytes,
+    fit: BoxFit.contain,
+    semanticLabel: block.imageLabel,
+    errorBuilder: (_, _, _) => _imageLabel(block, preferences),
+  );
+}
+
+// Pagination retains fragments for the whole chapter. Only mounted images
+// should retain their binary response, scoped to the current document.
+class _DeferredImage extends StatefulWidget {
+  _DeferredImage(this.worker, this.path, this.block, this.preferences)
+    : super(key: ValueKey((worker, path)));
+
+  final EpubWorker worker;
+  final String path;
+  final EpubContentBlock block;
+  final ReaderPreferences preferences;
+
+  @override
+  State<_DeferredImage> createState() => _DeferredImageState();
+}
+
+class _DeferredImageState extends State<_DeferredImage> {
+  late final _request = widget.worker.request('image', widget.path);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _request,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const SizedBox.shrink();
+      }
+      return _illustration(
+        snapshot.data?['bytes'] as Uint8List?,
+        widget.block,
+        widget.preferences,
+      );
+    },
+  );
 }

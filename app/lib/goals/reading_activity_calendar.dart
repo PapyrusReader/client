@@ -24,7 +24,7 @@ Map<DateTime, ReadingActivityDay> readingActivityCalendar(
   required String timezone,
   required DateTime now,
 }) {
-  final intervals = <DateTime, List<(double, double)>>{};
+  final intervals = <DateTime, List<(int, int)>>{};
   final active = <DateTime>{};
   final limit = now.isBefore(range.end) ? now : range.end;
 
@@ -52,8 +52,8 @@ Map<DateTime, ReadingActivityDay> readingActivityCalendar(
       final stop = boundary.isBefore(end) ? boundary : end;
 
       intervals.putIfAbsent(day, () => []).add((
-        cursor.microsecondsSinceEpoch / 1e6,
-        stop.microsecondsSinceEpoch / 1e6,
+        cursor.microsecondsSinceEpoch,
+        stop.microsecondsSinceEpoch,
       ));
 
       active.add(day);
@@ -63,6 +63,9 @@ Map<DateTime, ReadingActivityDay> readingActivityCalendar(
 
   return {
     for (final day in active)
-      day: ReadingActivityDay(seconds: unionLength(intervals[day] ?? []).floor(), hasActivity: true),
+      day: ReadingActivityDay(
+        seconds: unionMicroseconds(intervals[day] ?? []) ~/ Duration.microsecondsPerSecond,
+        hasActivity: true,
+      ),
   };
 }

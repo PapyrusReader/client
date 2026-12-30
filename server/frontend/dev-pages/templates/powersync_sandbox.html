@@ -32,7 +32,7 @@
       <label for="email">Email</label>
       <input id="email" type="email" value="powersync@example.com" />
       <label for="password">Password</label>
-      <input id="password" type="password" value="SecureP@ss123" />
+      <input id="password" type="password" required autocomplete="off" />
       <label for="display-name">Display Name</label>
       <input id="display-name" type="text" value="PowerSync User" />
       <label for="client-type">Client Type</label>
@@ -48,10 +48,11 @@
         <button id="refresh" disabled>Refresh</button>
         <button id="logout" class="secondary" disabled>Logout</button>
       </div>
+      <label><input id="show-tokens" type="checkbox" autocomplete="off" /> Show tokens on this page</label>
       <label for="access-token">Access Token</label>
-      <textarea id="access-token" readonly></textarea>
+      <textarea id="access-token" readonly autocomplete="off"></textarea>
       <label for="refresh-token">Refresh Token</label>
-      <textarea id="refresh-token" readonly></textarea>
+      <textarea id="refresh-token" readonly autocomplete="off"></textarea>
       <p id="auth-status" class="dev-panel__status">Sign in to enable PowerSync connection controls.</p>
     </section>
 

@@ -3,6 +3,7 @@ import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/themes/app_motion.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 
 typedef AcquisitionCommandLabel = String Function(String command);
 
@@ -91,25 +92,10 @@ Future<List<int>?> showAcquisitionIdsSheet({required BuildContext context, requi
   );
 }
 
-Future<bool?> showAcquisitionRemoveDialog({required BuildContext context, required String endpointName}) {
-  return showDialog<bool>(
-    animationStyle: AppMotion.animationStyle(context),
-    context: context,
-    builder: (dialogContext) {
-      final colorScheme = Theme.of(dialogContext).colorScheme;
-
-      return AlertDialog(
-        title: const Text('Remove integration'),
-        content: Text('Remove "$endpointName"? Saved credentials for this integration will be removed.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: FilledButton.styleFrom(backgroundColor: colorScheme.error),
-            child: const Text('Remove'),
-          ),
-        ],
-      );
-    },
-  );
-}
+Future<bool> showAcquisitionRemoveDialog({required BuildContext context, required String endpointName}) =>
+    showDestructiveConfirmation(
+      context: context,
+      title: 'Remove integration',
+      message: 'Remove "$endpointName"? Saved credentials for this integration will be removed.',
+      actionLabel: 'Remove',
+    );

@@ -1,25 +1,29 @@
 import 'dart:async';
-import 'package:papyrus/data/repositories/tracking_repository.dart';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
+import 'package:papyrus/data/repositories/tracking_repository.dart';
 import 'package:papyrus/media/media_storage_scope.dart';
 import 'package:papyrus/models/annotation.dart';
-import 'package:papyrus/models/bookmark.dart';
+import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/book_shelf_relation.dart';
 import 'package:papyrus/models/book_tag_relation.dart';
+import 'package:papyrus/models/bookmark.dart';
 import 'package:papyrus/models/note.dart';
 import 'package:papyrus/models/shelf.dart';
 import 'package:papyrus/models/tag.dart';
-import 'package:papyrus/powersync/library_database.dart';
-import 'package:papyrus/powersync/tracking_schema_version.dart';
-import 'package:papyrus/powersync/library_row_mapper.dart';
-import 'package:papyrus/models/book.dart';
+import 'package:papyrus/powersync/activity_history.dart';
 import 'package:papyrus/powersync/book_metadata_sync_state.dart';
+import 'package:papyrus/powersync/library_database.dart';
+import 'package:papyrus/powersync/library_row_mapper.dart';
 import 'package:papyrus/powersync/papyrus_schema.dart';
 import 'package:papyrus/powersync/powersync_book_mapper.dart';
 import 'package:papyrus/powersync/sync_state.dart';
+import 'package:papyrus/powersync/tracking_schema_version.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:powersync/powersync.dart';
@@ -49,11 +53,15 @@ class SyncStateRevisionCoordinator {
   void invalidate() => _revision++;
 }
 
-class PapyrusPowerSyncService implements BookRepository, LibraryRepository, TrackingRepositoryOwner {
+class PapyrusPowerSyncService implements BookRepository, LibraryRepository, TrackingRepositoryOwner, IndexedLibrary {
   final PowerSyncConnectorFactory connectorFactory;
+  final Future<void> Function(LibraryDatabase)? recoverLocalFiles;
   final LibraryDatabasePathResolver? pathResolver;
   final bool connectAuthenticated;
   final Future<TrackingCapability> Function()? trackingCapability;
+  final Future<void> Function(MediaStorageScope scope, String id)? deleteCachedCover;
+  final Future<void> Function(MediaStorageScope scope, Set<String> ids)? clearReplacedDownloads;
+  final Future<bool> Function(MediaStorageScope scope, String attempt)? resolveRestore;
 
   @override
   TrackingRepository get trackingRepository => _activeLibrary;
@@ -71,6 +79,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
   bool _waitingForFirstSync = false;
   bool get supportsTracking => _library?.trackingSupported == true;
   bool get supportsStatisticsReset => _library?.supportsStatisticsReset == true;
+  bool get supportsArchivedGoalDeletion => _library?.supportsArchivedGoalDeletion == true;
   int get trackingSchemaVersion => _library?.trackingSchemaVersion ?? 0;
   final _libraryController = StreamController<LibrarySnapshot>.broadcast();
 
@@ -112,7 +121,27 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
   LibraryMembershipWriter get memberships => _activeLibrary;
 
   @override
-  Stream<LibrarySnapshot> watchLibrary() => Stream<LibrarySnapshot>.multi((listener) {
+  Stream<LibrarySnapshot> watchLibrary() => watchLibraryIndex().asyncMap((snapshot) {
+    final history = snapshot.history;
+    if (history is! LocalActivityHistory) return snapshot;
+    if (snapshot.readBookIds.isEmpty && snapshot.statisticsResetAt == null) return snapshot;
+    return _withLedger(snapshot, history);
+  });
+
+  Future<LibrarySnapshot> _withLedger(LibrarySnapshot snapshot, LocalActivityHistory history) async {
+    // A profile switch can close this database while the stream is paused.
+    if (_library?.database != history.database) return const LibrarySnapshot(isLoaded: false);
+    try {
+      final ledger = await history.rawLedger();
+      return snapshot.withLoadState(isLoaded: snapshot.isLoaded, error: snapshot.loadError, ledger: ledger);
+    } catch (_) {
+      if (_library?.database == history.database) rethrow;
+      return const LibrarySnapshot(isLoaded: false);
+    }
+  }
+
+  @override
+  Stream<LibrarySnapshot> watchLibraryIndex() => Stream<LibrarySnapshot>.multi((listener) {
     final subscription = _libraryController.stream.listen(listener.addSync, onError: listener.addErrorSync);
     final current = _snapshot;
 
@@ -136,8 +165,12 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
   PapyrusPowerSyncService({
     required this.connectorFactory,
     this.pathResolver,
+    this.recoverLocalFiles,
     this.connectAuthenticated = true,
     this.trackingCapability,
+    this.deleteCachedCover,
+    this.clearReplacedDownloads,
+    this.resolveRestore,
   });
 
   LibraryDatabaseMode? get mode => _mode;
@@ -190,25 +223,29 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     await database.connect(connector: connectorFactory());
   }
 
-  /// Retains book records until their files are removed so failures can be retried.
-  Future<void> clearGuestLibrary({required Future<void> Function(List<Book>) deleteFiles}) {
+  /// Serialize backup, restore and clear with profile changes and recovery.
+  Future<T> withLocalLibrary<T>(Future<T> Function(LibraryDatabase) action) {
+    final library = _library;
+
     return _runModeOperation(() async {
-      if (_mode != LibraryDatabaseMode.guest) {
-        throw StateError('Only the active guest library can be deleted.');
+      if (library == null || _mode != LibraryDatabaseMode.guest) {
+        throw StateError('The local library is no longer active.');
       }
 
-      final database = _requireDatabase();
-      final snapshot = await _activeLibrary.snapshot();
+      library.checkActive();
+      await recoverLocalFiles?.call(library);
+      return action(library);
+    });
+  }
+
+  /// Retains book records until their files are removed so failures can be retried.
+  Future<void> clearGuestLibrary({required Future<void> Function(List<Book>) deleteFiles}) {
+    return withLocalLibrary((library) async {
+      final database = library.database;
+      final snapshot = await library.snapshot(indexed: true);
       await deleteFiles(snapshot.books);
 
-      await database.writeTransaction((tx) async {
-        await tx.execute('DELETE FROM reading_timer');
-        await tx.execute('DELETE FROM reading_timers');
-
-        for (final table in libraryTableNames.reversed) {
-          await tx.execute('DELETE FROM $table');
-        }
-      });
+      await database.writeTransaction(LibraryDatabase.clearLocalData);
 
       _databaseSnapshot = const LibrarySnapshot();
       _publishLibrarySnapshot(_databaseSnapshot!, database);
@@ -217,24 +254,61 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     });
   }
 
+  Future<void> checkAccountBackup(MediaStorageScope scope) => _runModeOperation(() async {
+    _checkAccount(scope);
+    await _requireDatabase().readTransaction(_checkBackupReady);
+  });
+
+  Future<void> _checkBackupReady(SqliteReadContext tx) async {
+    if (_activeLibrary.restoring) {
+      throw StateError('Wait for your restored library to finish syncing.');
+    }
+    if (await _hasPendingChanges(tx) ||
+        await tx.getOptional("SELECT id FROM reading_timers WHERE status = 'active' LIMIT 1") != null) {
+      throw StateError('Finish your reading timer and sync pending changes before backing up or restoring.');
+    }
+  }
+
+  Future<void> restoreAccountBackup({
+    required MediaStorageScope scope,
+    required Future<bool> Function(String attempt) replace,
+  }) => _runModeOperation(() async {
+    _checkAccount(scope);
+    final library = _activeLibrary;
+    final database = library.database;
+    await library.replaceFromServer(
+      prepare: (tx) async {
+        await _checkBackupReady(tx);
+        final status = database.currentStatus;
+        if (!status.connected || status.hasSynced != true || status.downloading || status.downloadError != null) {
+          throw StateError('Connect and finish syncing before restoring your library.');
+        }
+        return _downloadableBooks(tx);
+      },
+      replace: replace,
+      clearDownloads: (ids) async => clearReplacedDownloads?.call(scope, ids),
+    );
+  });
+
+  void _checkAccount(MediaStorageScope scope) {
+    if (_mode != LibraryDatabaseMode.authenticated ||
+        _authenticatedUserId != scope.userId ||
+        _authenticatedProfileKey != scope.profileKey) {
+      throw StateError('The active library changed. Reopen Storage and try again.');
+    }
+  }
+
   /// Keep the active account and its file references intact until cleanup succeeds.
   Future<void> clearAuthenticatedCache({
     required MediaStorageScope scope,
     required Future<void> Function(Set<String> bookIds) deleteFiles,
   }) {
     return _runModeOperation(() async {
-      if (_mode != LibraryDatabaseMode.authenticated ||
-          _authenticatedUserId != scope.userId ||
-          _authenticatedProfileKey != scope.profileKey) {
-        throw StateError('The active library changed. Reopen Storage and try again.');
-      }
+      _checkAccount(scope);
 
       final database = _requireDatabase();
       await database.readTransaction(_checkCacheCanBeCleared);
-      final rows = await database.getAll(
-        "SELECT id FROM books WHERE COALESCE(is_physical, 0) = 0 AND trim(file_media_id) <> ''",
-      );
-      await deleteFiles({for (final row in rows) row['id'] as String});
+      await deleteFiles(await database.readTransaction(_downloadableBooks));
 
       // Drain in-flight writes and stop new ones before releasing the writer lock.
       final library = _activeLibrary;
@@ -257,11 +331,21 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     });
   }
 
-  Future<void> _checkCacheCanBeCleared(SqliteReadContext tx) async {
-    final pending = await tx.getOptional(
-      'SELECT 1 FROM ps_crud UNION ALL SELECT 1 FROM tracking_staging LIMIT 1',
+  Future<Set<String>> _downloadableBooks(SqliteReadContext tx) async {
+    final rows = await tx.getAll(
+      "SELECT id FROM books WHERE trim(file_media_id) <> ''",
     );
-    if (pending != null) {
+    return {for (final row in rows) row['id'] as String};
+  }
+
+  Future<bool> _hasPendingChanges(SqliteReadContext tx) async =>
+      await tx.getOptional('SELECT 1 FROM ps_crud UNION ALL SELECT 1 FROM tracking_staging LIMIT 1') != null;
+
+  Future<void> _checkCacheCanBeCleared(SqliteReadContext tx) async {
+    if (_activeLibrary.restoring) {
+      throw StateError('Wait for your restored library to finish syncing.');
+    }
+    if (await _hasPendingChanges(tx)) {
       throw StateError('Sync pending changes before clearing local data.');
     }
   }
@@ -320,10 +404,10 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     });
   }
 
-  Future<void> _runModeOperation(Future<void> Function() action) {
+  Future<T> _runModeOperation<T>(Future<T> Function() action) {
     final operation = _modeOperation.then((_) => action());
     // Report failure to the original caller while allowing queued account changes to proceed.
-    _modeOperation = operation.catchError((Object _) {});
+    _modeOperation = operation.then<void>((_) {}, onError: (Object _) {});
     return operation;
   }
 
@@ -346,11 +430,35 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     );
 
     await database.initialize();
+    final scope = mode == LibraryDatabaseMode.authenticated
+        ? MediaStorageScope(profileKey: authenticatedProfileKey!, userId: authenticatedUserId!)
+        : null;
+    final library = LibraryDatabase(
+      database,
+      _refreshPendingWrites,
+      profileId: authenticatedUserId,
+      resolveRestore: scope == null || resolveRestore == null ? null : (attempt) => resolveRestore!(scope, attempt),
+      onRestoreFinished: connectAuthenticated ? _prepareTracking : null,
+    );
+
+    if (mode == LibraryDatabaseMode.guest) {
+      try {
+        await recoverLocalFiles?.call(library);
+      } catch (_) {
+        await database.close();
+        rethrow;
+      }
+    }
+
     _database = database;
-    _library = LibraryDatabase(database, _refreshPendingWrites, profileId: authenticatedUserId);
+    _library = library;
     _library!.supportsStatisticsReset = mode == LibraryDatabaseMode.guest;
+    _library!.supportsArchivedGoalDeletion = mode == LibraryDatabaseMode.guest;
     _library!.trackingSupported = mode == LibraryDatabaseMode.guest;
     await _library!.migrateTimer();
+    if (scope != null) {
+      await library.resumeAccountRestore((ids) async => clearReplacedDownloads?.call(scope, ids));
+    }
     _watchBooks(database);
 
     if (mode == LibraryDatabaseMode.authenticated && connectAuthenticated) {
@@ -370,6 +478,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
   Future<void> _prepareTracking() {
     final library = _activeLibrary;
+    if (library.restoring) return Future.value();
     final pending = _trackingPreparation;
 
     if (pending != null && identical(_trackingLibrary, library)) {
@@ -390,18 +499,41 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
   Future<void> _refreshTracking(LibraryDatabase library) async {
     try {
-      final capability = await trackingCapability?.call() ?? (version: 0, statisticsReset: false);
+      final capability =
+          await trackingCapability?.call() ?? (version: 0, statisticsReset: false, archivedGoalDeletion: false);
 
       if (library.active &&
           (capability.version != library.trackingSchemaVersion ||
-              capability.statisticsReset != library.supportsStatisticsReset)) {
-        await library.enableTracking(schemaVersion: capability.version, statisticsReset: capability.statisticsReset);
+              capability.statisticsReset != library.supportsStatisticsReset ||
+              capability.archivedGoalDeletion != library.supportsArchivedGoalDeletion)) {
+        await library.enableTracking(
+          schemaVersion: capability.version,
+          statisticsReset: capability.statisticsReset,
+          archivedGoalDeletion: capability.archivedGoalDeletion,
+        );
       }
     } catch (_) {
       // Discovery failure keeps tracking local and does not prevent library sync.
       if (library.active) {
         library.trackingSchemaVersion = 0;
         library.supportsStatisticsReset = false;
+        library.supportsArchivedGoalDeletion = false;
+      }
+    }
+  }
+
+  Future<void> _clearHistoryCovers(LibrarySnapshot snapshot, MediaStorageScope scope) async {
+    final remove = deleteCachedCover;
+    final previous = _databaseSnapshot;
+    if (remove == null || previous == null) return;
+
+    for (final book in previous.removedBooks.values) {
+      final id = book.coverMediaId;
+      if (id == null || snapshot.removedBooks.containsKey(book.id)) continue;
+      try {
+        await remove(scope, id);
+      } catch (_) {
+        // A cache error must not prevent the reset from reaching the UI.
       }
     }
   }
@@ -414,7 +546,19 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
         .watch('SELECT count(*) FROM books', triggerOnTables: libraryTableNames)
         .asyncMap((_) async {
           final syncedBeforeRead = database.currentStatus.hasSynced == true;
-          final snapshot = await library.snapshot();
+          final snapshot = await library.snapshot(indexed: true);
+          final cutoff = snapshot.statisticsResetAt;
+          if (library.active &&
+              library.profileId != null &&
+              cutoff != null &&
+              cutoff != _databaseSnapshot?.statisticsResetAt) {
+            final scope = MediaStorageScope(profileKey: _authenticatedProfileKey!, userId: library.profileId!);
+            final previous = _databaseSnapshot;
+            await database.writeTransaction((tx) => library.removedBooks.prune(tx, cutoff));
+            if (library.active && identical(previous, _databaseSnapshot)) {
+              await _clearHistoryCovers(snapshot, scope);
+            }
+          }
           return (snapshot: snapshot, syncedBeforeRead: syncedBeforeRead);
         })
         .listen(
@@ -643,7 +787,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
     final fileName = mode == LibraryDatabaseMode.guest
         ? 'papyrus-guest.db'
-        : 'papyrus-account-${_safeFileComponent(_authenticatedProfileKey ?? 'official')}-${_safeFileComponent(_authenticatedUserId ?? 'anonymous')}.db';
+        : accountDatabaseName(_authenticatedProfileKey!, _authenticatedUserId!);
 
     if (kIsWeb) {
       return fileName;
@@ -653,8 +797,18 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     return path.join(directory.path, fileName);
   }
 
-  String _safeFileComponent(String value) {
-    return value.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_');
+  @visibleForTesting
+  static String accountDatabaseName(String profileKey, String userId) {
+    // Keep existing databases and pending writes for Papyrus server identities.
+    final knownProfile = profileKey == 'official' || RegExp(r'^custom-[0-9a-f]{16}$').hasMatch(profileKey);
+    final uuid = RegExp(r'^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$');
+
+    if (knownProfile && uuid.hasMatch(userId)) {
+      return 'papyrus-account-$profileKey-$userId.db';
+    }
+
+    final identity = sha256.convert(utf8.encode(jsonEncode([profileKey, userId])));
+    return 'papyrus-account-v2-$identity.db';
   }
 }
 

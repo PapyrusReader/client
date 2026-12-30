@@ -4,6 +4,7 @@ import 'package:papyrus/reader/dictionary/dictionary_download.dart';
 import 'package:papyrus/reader/dictionary/reader_dictionary.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 
 class DictionariesPage extends StatefulWidget {
   const DictionariesPage({super.key, this.dictionaries});
@@ -51,25 +52,15 @@ class _DictionariesPageState extends State<DictionariesPage> {
   }
 
   Future<void> _remove(ReaderDictionary entry) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showDestructiveConfirmation(
       context: context,
-      animationStyle: AppMotion.animationStyle(context),
-      builder: (context) => AlertDialog(
-        title: Text('Remove ${entry.language} dictionary?'),
-        content: Text(
-          'This frees ${entry.downloadSize} on this device. You can download it again at any time.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
+      title: 'Remove ${entry.language} dictionary?',
+      message: 'This frees ${entry.downloadSize} on this device. You can download it again at any time.',
+      actionLabel: 'Remove',
     );
-    if (!mounted || confirmed != true) return;
+
+    if (!mounted || !confirmed) return;
+
     setState(() => _busy = entry);
     try {
       await entry.remove();

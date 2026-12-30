@@ -98,6 +98,7 @@ class AccountDeletionAuthorization {
   final String token;
   final String userId;
   final String? email;
+  final bool twoFactor;
   final bool deletionPending;
   final DateTime deletionDueAt;
   final DateTime expiresAt;
@@ -106,6 +107,7 @@ class AccountDeletionAuthorization {
     required this.token,
     required this.userId,
     required this.email,
+    this.twoFactor = false,
     required this.deletionPending,
     required this.deletionDueAt,
     required this.expiresAt,
@@ -116,6 +118,7 @@ class AccountDeletionAuthorization {
       token: json['authorization_token'] as String,
       userId: json['user_id'] as String,
       email: json['email'] as String?,
+      twoFactor: json['two_factor'] == true,
       deletionPending: json['deletion_pending'] as bool,
       deletionDueAt: DateTime.parse(json['deletion_due_at'] as String),
       expiresAt: DateTime.parse(json['expires_at'] as String),

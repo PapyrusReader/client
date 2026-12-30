@@ -71,6 +71,8 @@ class MediaUploadTask {
   }
 }
 
+typedef _VersionedTask = ({MediaUploadTask task, int version});
+
 class MediaUploadQueue extends ChangeNotifier {
   MediaUploadQueue(this._prefs, {this.onWorkAvailable});
 
@@ -107,8 +109,12 @@ class MediaUploadQueue extends ChangeNotifier {
   Future<void> waitUntilIdle() => _processing ?? Future<void>.value();
 
   Future<void> refreshUsage(Future<MediaStorageUsage> Function() fetchUsage) async {
-    _storageUsage = await fetchUsage();
-    notifyListeners();
+    final scope = _activeScope;
+    final usage = await fetchUsage();
+    if (scope == _activeScope) {
+      _storageUsage = usage;
+      notifyListeners();
+    }
   }
 
   Future<void> enqueueBookFile({required Book book, required String filename, required String contentType}) {
@@ -217,20 +223,36 @@ class MediaUploadQueue extends ChangeNotifier {
     }
   }
 
-  Future<void> removeTasksForBook(String bookId) async {
-    final scope = _activeScope;
+  Future<void> removeTasksForBook(String bookId) => removeTasksForBooks({bookId});
 
-    if (scope == null) {
+  Future<void> removeTasksForBooks(Set<String> bookIds, {MediaStorageScope? scope}) async {
+    final owner = scope ?? _activeScope;
+
+    if (owner == null || bookIds.isEmpty) {
       return;
     }
 
     await _withMutation(() async {
-      for (final task in _tasks.where((task) => task.bookId == bookId)) {
+      final active = owner == _activeScope;
+      final tasks = active ? _tasks : _loadTasks(owner);
+      final remaining = tasks.where((task) => !bookIds.contains(task.bookId)).toList(growable: false);
+
+      if (remaining.length == tasks.length) {
+        return;
+      }
+
+      if (!active) {
+        // A deletion can finish after the library switched. Only update its original queue.
+        await _saveTasks(owner, remaining);
+        return;
+      }
+
+      for (final task in tasks.where((task) => bookIds.contains(task.bookId))) {
         _advanceTaskVersion(task.id);
       }
 
-      _tasks = _tasks.where((task) => task.bookId != bookId).toList(growable: false);
-      await _save(scope);
+      _tasks = remaining;
+      await _save(owner);
       notifyListeners();
     });
   }
@@ -265,7 +287,6 @@ class MediaUploadQueue extends ChangeNotifier {
 
           await _processPending(
             scope: scope,
-            dataStore: dataStore,
             readBookFile: readBookFile,
             readPendingCover: readPendingCover,
             uploadMedia: uploadMedia,
@@ -283,80 +304,102 @@ class MediaUploadQueue extends ChangeNotifier {
     return operation;
   }
 
+  _VersionedTask _snapshotTask(MediaUploadTask task) => (task: task, version: _taskVersions[task.id] ?? 0);
+
+  bool _isCurrentTask(MediaStorageScope scope, _VersionedTask entry) =>
+      _activeScope == scope && (_taskVersions[entry.task.id] ?? 0) == entry.version;
+
   Future<void> _processPending({
     required MediaStorageScope scope,
-    required DataStore dataStore,
     required BookFileReader readBookFile,
     required PendingCoverReader readPendingCover,
     required MediaUploader uploadMedia,
   }) async {
-    final processedVersions = <String>{};
+    final processedVersions = <String, int>{};
 
     while (_activeScope == scope) {
       await _waitForMutations();
 
       final tasks = _tasks
-          .where((task) {
-            if (task.status == MediaUploadTaskStatus.failed) {
-              return false;
-            }
-
-            return !processedVersions.contains(_taskVersionKey(task.id));
-          })
+          .where((task) => task.status != MediaUploadTaskStatus.failed)
+          .map(_snapshotTask)
+          .where((entry) => processedVersions[entry.task.id] != entry.version)
           .toList(growable: false);
 
       if (tasks.isEmpty) {
         return;
       }
 
-      for (final task in tasks) {
-        final version = _taskVersions[task.id] ?? 0;
-        processedVersions.add('${task.id}:$version');
-
-        try {
-          final bytes = await _bytesForTask(task, scope, readBookFile, readPendingCover);
-
-          if (bytes == null) {
-            await _replaceTaskIfCurrent(
-              scope,
-              task,
-              version,
-              task.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: 'Local file not found'),
-            );
-
-            continue;
-          }
-
-          await uploadMedia(
-            MediaUploadPayload(
-              bookId: task.bookId,
-              kind: task.kind,
-              filename: task.filename,
-              contentType: task.contentType,
-              bytes: bytes,
-            ),
-          );
-
-          await _removeTaskIfCurrent(scope, task, version);
-        } on MediaUploadException catch (error) {
-          await _replaceTaskIfCurrent(
-            scope,
-            task,
-            version,
-            task.copyWith(
-              status: error.storageFull ? MediaUploadTaskStatus.failed : MediaUploadTaskStatus.pending,
-              errorMessage: error.message,
-            ),
-          );
-        } catch (error) {
-          await _replaceTaskIfCurrent(
-            scope,
-            task,
-            version,
-            task.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: error.toString()),
-          );
-        }
+      for (final entry in tasks) {
+        processedVersions[entry.task.id] = entry.version;
+        await _processTask(
+          scope,
+          entry,
+          () => _bytesForTask(entry.task, scope, readBookFile, readPendingCover),
+          uploadMedia,
+        );
       }
+    }
+  }
+
+  Future<void> _processTask(
+    MediaStorageScope scope,
+    _VersionedTask entry,
+    Future<Uint8List?> Function() readBytes,
+    MediaUploader uploadMedia,
+  ) async {
+    final (:task, :version) = entry;
+
+    if (!_isCurrentTask(scope, entry)) {
+      return;
+    }
+
+    try {
+      final bytes = await readBytes();
+
+      if (!_isCurrentTask(scope, entry)) {
+        return;
+      }
+
+      if (bytes == null) {
+        await _replaceTaskIfCurrent(
+          scope,
+          task,
+          version,
+          task.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: 'Local file not found'),
+        );
+
+        return;
+      }
+
+      await uploadMedia(
+        MediaUploadPayload(
+          bookId: task.bookId,
+          kind: task.kind,
+          filename: task.filename,
+          contentType: task.contentType,
+          bytes: bytes,
+        ),
+      );
+
+      await _removeTaskIfCurrent(scope, task, version);
+    } on MediaUploadException catch (error) {
+      await _replaceTaskIfCurrent(
+        scope,
+        task,
+        version,
+        task.copyWith(
+          status: error.storageFull ? MediaUploadTaskStatus.failed : MediaUploadTaskStatus.pending,
+          errorMessage: error.message,
+        ),
+      );
+    } catch (error) {
+      await _replaceTaskIfCurrent(
+        scope,
+        task,
+        version,
+        task.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: error.toString()),
+      );
     }
   }
 
@@ -433,8 +476,6 @@ class MediaUploadQueue extends ChangeNotifier {
 
     return _tasks.indexWhere((candidate) => identical(candidate, task));
   }
-
-  String _taskVersionKey(String taskId) => '$taskId:${_taskVersions[taskId] ?? 0}';
 
   void _advanceTaskVersion(String taskId) {
     _taskVersions[taskId] = (_taskVersions[taskId] ?? 0) + 1;

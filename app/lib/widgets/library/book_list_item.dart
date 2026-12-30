@@ -149,7 +149,12 @@ class _BookListItemState extends State<BookListItem> {
             ],
           ] else if (completed && progress == null) ...[
             const SizedBox(height: Spacing.xs),
-            Text(widget.book.readingStatus.label, style: Theme.of(context).textTheme.labelSmall),
+            Text(
+              widget.book.readingStatus.label,
+              style: Theme.of(context).textTheme.labelSmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ] else if (progress != null) ...[
             const SizedBox(height: Spacing.xs),
             Row(
@@ -211,6 +216,7 @@ class _BookListItemState extends State<BookListItem> {
 
   Widget _buildCover(BuildContext context) {
     final cover = CoverImage(
+      thumbnail: true,
       bookId: widget.book.id,
       imageUrl: widget.book.coverUrl,
       mediaId: widget.book.coverMediaId,

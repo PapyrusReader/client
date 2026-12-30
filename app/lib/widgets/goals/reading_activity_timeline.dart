@@ -1,50 +1,92 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:papyrus/data/repositories/activity_repository.dart';
+import 'package:papyrus/goals/activity_groups.dart';
 import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/goals/goal_progress.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
+import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/providers/goals_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
-import 'package:papyrus/widgets/shared/pagination_controls.dart';
+import 'package:papyrus/widgets/goals/book_activity_sessions.dart';
 import 'package:papyrus/widgets/goals/goal_card.dart';
 import 'package:papyrus/widgets/goals/log_reading_sheet.dart';
+import 'package:papyrus/widgets/shared/pagination_controls.dart';
 
 /// Pages through daily book totals, with session and manual log details on demand.
 class ReadingActivityTimeline extends StatefulWidget {
   const ReadingActivityTimeline({
     super.key,
-    required this.activities,
+    this.activities = const [],
+    this.groups,
+    this.paged,
+    this.onPageLoadingChanged,
     required this.provider,
     required this.timezone,
     this.correctedIds = const {},
     this.range,
     this.goalProgress,
+    this.showSessionTable = false,
   });
 
   final List<ReadingActivity> activities;
+  final List<ActivityGroup>? groups;
+  final ({ActivityRepository history, ActivityQuery query, ActivityPage first})? paged;
+  final ValueChanged<bool>? onPageLoadingChanged;
   final GoalsProvider provider;
   final String timezone;
   final Set<String> correctedIds;
   final GoalRange? range;
   final GoalProgress? goalProgress;
+  final bool showSessionTable;
 
   @override
   State<ReadingActivityTimeline> createState() => _ReadingActivityTimelineState();
 }
 
 class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
-  static const _pageSize = 10;
+  ActivityPage? _loaded;
+  bool _loading = false;
+  int? _failedPage;
+  int _revision = 0;
   int _page = 0;
 
   late var _groups = _groupByDayAndBook();
 
+  void _setLoading(bool loading) {
+    if (_loading == loading) return;
+
+    _loading = loading;
+    widget.onPageLoadingChanged?.call(loading);
+  }
+
+  @override
+  void dispose() {
+    _setLoading(false);
+    super.dispose();
+  }
+
   @override
   void didUpdateWidget(ReadingActivityTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.paged != oldWidget.paged) {
+      _revision++;
+      _setLoading(false);
+      _failedPage = null;
+      _loaded = null;
 
-    if (oldWidget.activities != widget.activities ||
+      if (widget.paged == null) {
+        _page = 0;
+      } else if (_page > 0) {
+        final last = (widget.paged!.first.total - 1) ~/ activityPageSize;
+        _changePage(_page.clamp(0, last), scroll: false);
+      }
+    }
+
+    if (oldWidget.groups != widget.groups ||
+        oldWidget.activities != widget.activities ||
         oldWidget.timezone != widget.timezone ||
         oldWidget.range?.start != widget.range?.start ||
         oldWidget.range?.end != widget.range?.end) {
@@ -52,78 +94,27 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
     }
   }
 
-  List<(DateTime, List<ReadingActivity>)> _groupByDayAndBook() {
-    final timezone = widget.timezone;
-    final range = widget.range;
-    final days = <DateTime, Map<String, List<ReadingActivity>>>{};
-    final contributions = widget.goalProgress?.contributionsByDay;
-
-    if (contributions != null) {
-      for (final day in contributions.entries) {
-        final books = days[day.key] = {};
-
-        for (final entry in day.value.reversed) {
-          books.putIfAbsent(entry.bookId, () => []).add(entry);
-        }
-      }
-
-      return _bookGroups(days);
-    }
-
-    final sorted = [...widget.activities]
-      ..sort((left, right) {
-        final time = right.endTime.compareTo(left.endTime);
-        return time != 0 ? time : left.id.compareTo(right.id);
-      });
-
-    for (final entry in sorted) {
-      // A reader interval crossing midnight belongs to each exposed day. Keep
-      // its original identity so inspecting or correcting it still edits one entry.
-      final entryDays = <DateTime>{};
-
-      if (entry.kind == 'reading' && entry.endTime.isAfter(entry.startTime)) {
-        var cursor = entry.startTime;
-
-        if (range != null && cursor.isBefore(range.start)) {
-          cursor = range.start;
-        }
-
-        final end = range != null && range.end.isBefore(entry.endTime) ? range.end : entry.endTime;
-
-        while (cursor.isBefore(end)) {
-          entryDays.add(GoalCalendar.midnight(cursor, timezone));
-          cursor = GoalCalendar.nextDay(cursor, timezone);
-        }
-      } else if (range == null || range.contains(entry.endTime)) {
-        entryDays.add(GoalCalendar.midnight(entry.endTime, timezone));
-      }
-
-      for (final day in entryDays) {
-        days.putIfAbsent(day, () => {}).putIfAbsent(entry.bookId, () => []).add(entry);
-      }
-    }
-
-    return _bookGroups(days);
-  }
-
-  List<(DateTime, List<ReadingActivity>)> _bookGroups(Map<DateTime, Map<String, List<ReadingActivity>>> days) {
-    final dates = days.keys.toList()..sort((left, right) => right.compareTo(left));
-
-    return [
-      for (final day in dates)
-        for (final entries in days[day]!.values) (day, entries),
-    ];
-  }
+  List<ActivityGroup> _groupByDayAndBook() =>
+      widget.groups ??
+      groupActivityDays(widget.activities, widget.timezone, widget.range, goalProgress: widget.goalProgress);
 
   @override
   Widget build(BuildContext context) {
-    final pageCount = (_groups.length / _pageSize).ceil();
-    final page = _page.clamp(0, pageCount > 0 ? pageCount - 1 : 0);
-    final visible = _groups.skip(page * _pageSize).take(_pageSize);
-    final pageDays = <DateTime, List<List<ReadingActivity>>>{};
-
-    for (final (day, entries) in visible) {
-      pageDays.putIfAbsent(day, () => []).add(entries);
+    final paged = widget.paged;
+    final loaded = _loaded ?? paged?.first;
+    final pageCount = ((loaded?.total ?? _groups.length) / activityPageSize).ceil();
+    // Display the new first page without losing the target across overlapping refreshes.
+    final visiblePage = paged != null && _loaded == null ? 0 : _page;
+    final page = visiblePage.clamp(0, pageCount > 0 ? pageCount - 1 : 0);
+    final pageDays = <DateTime, List<Widget>>{};
+    if (loaded != null) {
+      for (final header in loaded.rows) {
+        pageDays.putIfAbsent(header.day, () => []).add(_bookRow(context, header.day, const [], header: header));
+      }
+    } else {
+      for (final (day, entries) in _groups.skip(page * activityPageSize).take(activityPageSize)) {
+        pageDays.putIfAbsent(day, () => []).add(_bookRow(context, day, entries));
+      }
     }
 
     final colors = Theme.of(context).colorScheme;
@@ -156,23 +147,25 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
               ),
             ),
           ),
-          Container(
-            decoration: BoxDecoration(
-              color: colors.surfaceContainerLow,
+          Material(
+            color: colors.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(AppRadius.xl),
-              border: Border.all(color: colors.outlineVariant),
+              side: BorderSide(color: colors.outlineVariant),
             ),
             clipBehavior: Clip.antiAlias,
             child: Column(
               children: [
                 for (final group in day.value) ...[
                   if (group != day.value.first) const Divider(height: 1),
-                  _bookRow(context, day.key, group),
+                  group,
                 ],
               ],
             ),
           ),
         ],
+        if (_failedPage case final page?)
+          TextButton(onPressed: () => _changePage(page), child: const Text('Try again')),
         if (pagination != null && widget.goalProgress == null) ...[
           const SizedBox(height: Spacing.md),
           pagination,
@@ -181,10 +174,31 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
     );
   }
 
-  void _changePage(int page) {
+  Future<void> _changePage(int page, {bool scroll = true}) async {
+    final paged = widget.paged;
+    final revision = ++_revision;
+    if (paged != null) {
+      _setLoading(page != 0);
+      if (_failedPage != null) setState(() => _failedPage = null);
+
+      try {
+        final result = page == 0 ? paged.first : await paged.history.page(paged.query, page);
+        if (!mounted || revision != _revision) return;
+        _loaded = result.rows.isEmpty ? paged.first : result;
+        if (result.rows.isEmpty) page = 0;
+      } catch (_) {
+        if (mounted && revision == _revision) {
+          _setLoading(false);
+          setState(() => _failedPage = page);
+        }
+        return;
+      }
+    }
+
+    _setLoading(false);
     setState(() => _page = page);
 
-    if (widget.goalProgress == null) {
+    if (scroll && widget.goalProgress == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           Scrollable.maybeOf(context, axis: Axis.vertical)?.position.ensureVisible(context.findRenderObject()!);
@@ -193,17 +207,23 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
     }
   }
 
-  Widget _bookRow(BuildContext context, DateTime day, List<ReadingActivity> entries) {
+  Widget _bookRow(BuildContext context, DateTime day, List<ReadingActivity> entries, {ActivityHeader? header}) {
     final provider = widget.provider;
     final timezone = widget.timezone;
     final correctedIds = widget.correctedIds;
-    final book = provider.store.getBook(entries.first.bookId);
+    final bookId = header?.bookId ?? entries.first.bookId;
+    final book = provider.store.bookForHistory(bookId);
+    final title = book?.title ?? header?.title ?? entries.first.bookTitle;
     final colors = Theme.of(context).colorScheme;
     final current = entries.where((entry) => !correctedIds.contains(entry.id)).toList();
     final end = GoalCalendar.nextDay(day, timezone);
 
-    final totals = projectGoal(
-      widget.goalProgress?.goal ??
+    final goal = widget.goalProgress?.goal;
+    final table = widget.showSessionTable;
+    final range = widget.range;
+    final paged = widget.paged;
+    GoalProgress project(List<ReadingActivity> records) => projectGoal(
+      goal ??
           ReadingGoal(
             id: 'timeline',
             type: GoalType.minutes,
@@ -215,13 +235,76 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
             timezone: timezone,
             isRecurring: false,
           ),
-      current,
+      // Statistics already separates corrected records from active ones in its filter.
+      table ? records : current,
       provider.now,
+      collectPageCredits: table,
       period: GoalRange(
-        widget.range != null && widget.range!.start.isAfter(day) ? widget.range!.start : day,
-        widget.range != null && widget.range!.end.isBefore(end) ? widget.range!.end : end,
+        range != null && range.start.isAfter(day) ? range.start : day,
+        range != null && range.end.isBefore(end) ? range.end : end,
       ),
     );
+
+    final totals = project(entries);
+    final cover = SizedBox(
+      width: widget.showSessionTable ? 28 : 36,
+      height: widget.showSessionTable ? 42 : 54,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        child: CoverImage(
+          thumbnail: true,
+          bookId: book?.id,
+          imageUrl: book?.coverUrl,
+          mediaId: book?.coverMediaId,
+          placeholder: ColoredBox(
+            color: colors.primaryContainer,
+            child: Icon(
+              (header?.completed ?? totals.finishedBooks > 0)
+                  ? LibraryReadingStatus.completed.icon
+                  : Icons.menu_book_outlined,
+              color: colors.onPrimaryContainer,
+              size: 20,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final bookTitle = Tooltip(
+      message: title,
+      excludeFromSemantics: true,
+      child: Text(
+        title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.titleSmall,
+      ),
+    );
+
+    final key = PageStorageKey('activity-book-$bookId-${day.toIso8601String()}');
+
+    if (widget.showSessionTable) {
+      return BookActivitySessions(
+        key: key,
+        title: bookTitle,
+        authors: book?.allAuthors.trim() ?? '',
+        cover: cover,
+        entries: entries,
+        correctedIds: correctedIds,
+        provider: provider,
+        totals: totals,
+        deferred: header == null
+            ? null
+            : (
+                header: header,
+                query: paged!.query,
+                load: () async {
+                  final entries = await paged.history.sessions(paged.query, header);
+                  return (entries: entries, totals: project(entries));
+                },
+              ),
+      );
+    }
 
     final progress = widget.goalProgress;
     final metric = progress?.goal.type;
@@ -232,7 +315,8 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
         : totals.pages;
 
     final summary = [
-      if ((metric == null || metric == GoalType.books) && totals.finishedBooks > 0) 'Finished',
+      if ((metric == null || metric == GoalType.books) && totals.finishedBooks > 0)
+        LibraryReadingStatus.completed.label,
       if ((metric == null || metric == GoalType.minutes || metric == GoalType.days) && seconds > 0)
         seconds < 60 ? '$seconds sec' : formatDuration(seconds ~/ 60),
       if ((metric == null || metric == GoalType.pages) && pages > 0) _pageLabel(pages),
@@ -240,42 +324,13 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
     ].join(' · ');
 
     return ExpansionTile(
-      // Expansion state must not share the enclosing list's saved scroll offset.
-      key: PageStorageKey('activity-book-${entries.first.bookId}-${day.toIso8601String()}'),
+      key: key,
       tilePadding: const EdgeInsets.all(Spacing.md),
       childrenPadding: const EdgeInsets.symmetric(horizontal: Spacing.md),
       shape: const Border(),
       collapsedShape: const Border(),
-      leading: SizedBox(
-        width: 36,
-        height: 54,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
-          child: CoverImage(
-            bookId: book?.id,
-            imageUrl: book?.coverUrl,
-            mediaId: book?.coverMediaId,
-            placeholder: ColoredBox(
-              color: colors.primaryContainer,
-              child: Icon(
-                totals.finishedBooks > 0 ? Icons.check : Icons.menu_book_outlined,
-                color: colors.onPrimaryContainer,
-                size: 20,
-              ),
-            ),
-          ),
-        ),
-      ),
-      title: Tooltip(
-        message: entries.first.bookTitle,
-        excludeFromSemantics: true,
-        child: Text(
-          entries.first.bookTitle,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.titleSmall,
-        ),
-      ),
+      leading: cover,
+      title: bookTitle,
       subtitle: Padding(
         padding: const EdgeInsets.only(top: Spacing.xs),
         child: Text(summary.isEmpty ? 'Reading activity' : summary),

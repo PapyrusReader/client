@@ -1,0 +1,1 @@
+void Function()? retainStartupScreen() => null;

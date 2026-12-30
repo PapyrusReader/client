@@ -58,7 +58,7 @@ class FileMetadataService {
         case '.cbz':
           return _extractCbz(bytes);
         case '.cbr':
-          return await _extractCbr(bytes, filename);
+          return await _extractCbr(bytes);
         case '.txt':
           return _extractTxt(filename);
         default:
@@ -298,16 +298,16 @@ class FileMetadataService {
     );
   }
 
-  Future<FileMetadataResult> _extractCbr(Uint8List bytes, String filename) async {
+  Future<FileMetadataResult> _extractCbr(Uint8List bytes) async {
     final warnings = <String>[];
 
     // unrar_file requires file paths. Write bytes to a temp file, extract,
     // then parse. This does not work on Web.
     final tempDir = await Directory.systemTemp.createTemp('papyrus_cbr_');
-    final tempFile = File(p.join(tempDir.path, filename));
-    await tempFile.writeAsBytes(bytes);
+    final tempFile = File(p.join(tempDir.path, 'archive.cbr'));
 
     try {
+      await tempFile.writeAsBytes(bytes);
       final rar = RAR5(tempFile.path);
       final List<RarFile> files = rar.files;
 

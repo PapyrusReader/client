@@ -258,6 +258,20 @@ def export_items(data, config):
     return items
 
 
+def blocking_issues(github, repository, number):
+    endpoint = f"repos/{repository}/issues/{number}/dependencies/blocked_by"
+    page = 1
+
+    while True:
+        blockers = github.api(f"{endpoint}?per_page=100&page={page}")
+        yield from blockers
+
+        if len(blockers) < 100:
+            return
+
+        page += 1
+
+
 def completed(issue):
     return issue["state"] == "closed" and issue.get("state_reason") == "completed"
 
@@ -484,9 +498,7 @@ def synchronize(items, config, revision, *, apply=False, github=None):
                         method="POST", payload={"sub_issue_id": issue["id"]},
                     )
 
-            blockers = github.api(
-                f'repos/{item["repository"]}/issues/{issue["number"]}/dependencies/blocked_by?per_page=100'
-            )
+            blockers = list(blocking_issues(github, item["repository"], issue["number"]))
 
             for target in item["dependencies"]:
                 if not any(blocker["id"] == issues[target]["id"] for blocker in blockers):

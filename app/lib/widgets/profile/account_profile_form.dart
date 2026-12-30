@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
+import 'package:papyrus/widgets/input/validated_text_form_field.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/services/profile_photo.dart';
@@ -74,7 +76,6 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
-    final theme = Theme.of(context);
     final hasChanges = _nameController.text.trim() != auth.profileDisplayName || _photoBytes != null;
 
     final user = auth.user;
@@ -92,7 +93,7 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
 
           const SizedBox(height: Spacing.md),
         ],
-        TextFormField(
+        ValidatedTextFormField(
           controller: _nameController,
           enabled: auth.canEditProfile && !_saving,
           textCapitalization: TextCapitalization.words,
@@ -110,7 +111,6 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
 
             return null;
           },
-          autovalidateMode: AutovalidateMode.onUserInteraction,
           onChanged: (_) => setState(() => _message = null),
           onFieldSubmitted: (_) {
             if (auth.canEditProfile && !_saving && !_pickingPhoto && hasChanges) {
@@ -128,16 +128,6 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
                 )
               : const Text('Save'),
         ),
-        if (_message != null) ...[
-          const SizedBox(height: Spacing.sm),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              _message!,
-              style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.error),
-            ),
-          ),
-        ],
       ],
     );
 
@@ -146,6 +136,7 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          FormError(_message),
           _buildAvatar(context),
           const SizedBox(height: Spacing.lg),
           fields,
@@ -158,6 +149,7 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
     final theme = Theme.of(context);
     final auth = context.watch<AuthProvider>();
     final url = auth.user?.avatarUrl;
+    final avatar = url == null ? null : Uri.tryParse(url);
     final fallback = Icon(Icons.person_outline, size: 40, color: theme.colorScheme.onPrimaryContainer);
 
     Widget photo = fallback;
@@ -166,8 +158,8 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
 
     if (bytes != null) {
       photo = Image.memory(bytes, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback);
-    } else if (url != null && (url.startsWith('https://') || url.startsWith('http://'))) {
-      photo = Image.network(url, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback);
+    } else if (avatar != null && avatar.isScheme('https') && avatar.host.isNotEmpty && avatar.userInfo.isEmpty) {
+      photo = Image.network(avatar.toString(), fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback);
     }
 
     return Tooltip(
@@ -242,7 +234,7 @@ class _AccountProfileFormState extends State<AccountProfileForm> {
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) {
+    if (!validateAndFocusForm(_formKey.currentState!)) {
       return;
     }
 

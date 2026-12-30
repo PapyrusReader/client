@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from github_work import GitHub, ROOT, command, completed, managed_issues, metadata
+from github_work import GitHub, ROOT, blocking_issues, command, completed, managed_issues, metadata
 
 ISSUE_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([1-9][0-9]*)/?")
 
@@ -52,7 +52,7 @@ def prepare(url, directory, config, *, launch=False, check=False, github=None):
     info = metadata(issue["body"])
     project = github.project(config)
     project_item = github.project_items(project["id"]).get(issue["node_id"], {})
-    blockers = github.api(f"repos/{repository}/issues/{number}/dependencies/blocked_by?per_page=100")
+    blockers = blocking_issues(github, repository, number)
     eligible(issue, info, project_item, blockers)
 
     if info["repository"] != repository:

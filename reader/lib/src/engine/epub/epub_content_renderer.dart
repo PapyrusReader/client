@@ -29,7 +29,7 @@ final class FlutterHtmlEpubContentRenderer implements EpubContentRenderer {
         child: DefaultTextStyle(
           style: TextStyle(
             color: preferences.foregroundColor,
-            fontFamily: preferences.fontFamily,
+            fontFamily: preferences.baseFontFamily,
             fontSize: preferences.fontSize,
             height: preferences.lineHeight,
             letterSpacing: preferences.letterSpacing,
@@ -40,7 +40,7 @@ final class FlutterHtmlEpubContentRenderer implements EpubContentRenderer {
               'body': Style(
                 color: preferences.foregroundColor,
                 backgroundColor: preferences.backgroundColor,
-                fontFamily: preferences.fontFamily,
+                fontFamily: preferences.baseFontFamily,
                 fontSize: FontSize(preferences.fontSize),
                 lineHeight: LineHeight(preferences.lineHeight),
                 letterSpacing: preferences.letterSpacing,

@@ -244,6 +244,36 @@ void main() {
     await second.controller.close();
   });
 
+  test('shelf and topic lookups follow additions, removals and snapshot replacement', () async {
+    final store = DataStore();
+    addTearDown(store.dispose);
+    final books = [for (var i = 0; i < 6; i++) _book('book-$i', 'Book $i')];
+    store.loadData(books: books);
+    expect(store.getBookCountForShelf('s'), 0);
+    expect(store.getBookCountForTag('t'), 0);
+
+    for (final book in books) {
+      await store.addBookToShelf(book.id, 's');
+      await store.addTagToBook(book.id, 't');
+    }
+
+    expect(store.getBookCountForShelf('s'), 6);
+    expect(store.getBookCountForTag('t'), 6);
+    expect(store.getShelfIdsForBook('book-0'), ['s']);
+    expect(store.getTagIdsForBook('book-0'), ['t']);
+    await store.removeBookFromShelf('book-0', 's');
+    await store.removeTagFromBook('book-0', 't');
+    expect(store.getShelfIdsForBook('book-0'), isEmpty);
+    expect(store.getTagIdsForBook('book-0'), isEmpty);
+    expect(store.getCoverPreviewsForShelf('s').map((cover) => cover.bookId), ['book-1', 'book-2', 'book-3', 'book-4']);
+    expect(store.getBooksWithTag('t'), books.skip(1));
+    store.loadData(bookShelfRelations: [], bookTagRelations: []);
+    expect(store.getBooksInShelf('s'), isEmpty);
+    expect(store.getBooksWithTag('t'), isEmpty);
+    expect(store.getShelfIdsForBook('book-1'), isEmpty);
+    expect(store.getTagIdsForBook('book-1'), isEmpty);
+  });
+
   test('shelf cover previews retain the source book id', () async {
     final repository = FakeBookRepository();
     final store = DataStore(bookRepository: repository);

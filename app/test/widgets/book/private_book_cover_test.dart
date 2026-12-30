@@ -168,6 +168,44 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
   });
 
+  testWidgets('a synced cover replacement and removal invalidate thumbnails for the same book', (tester) async {
+    final service = _RecordingBookImportService(Uint8List.fromList(pngBytes));
+    final harness = await _buildProviderHarness(importService: service);
+
+    Widget cover(String? mediaId) => harness.wrap(
+      CoverImage(
+        bookId: 'book-1',
+        mediaId: mediaId,
+        thumbnail: true,
+        placeholder: const SizedBox(key: Key('placeholder')),
+      ),
+    );
+
+    await tester.pumpWidget(cover('first'));
+    await _waitForDecodedCover(tester);
+    final first = (tester.widget<Image>(find.byType(Image)).image as LocalCoverImageProvider).key;
+    await tester.pumpWidget(cover('second'));
+    await _waitForDecodedCover(tester);
+    expect(service.cachedCoverReads, 2);
+    final second = (tester.widget<Image>(find.byType(Image)).image as LocalCoverImageProvider).key;
+    expect(second, isNot(first));
+    await tester.pumpWidget(cover(null));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('placeholder')), findsOneWidget);
+    final cache = PaintingBinding.instance.imageCache;
+    expect(cache.containsKey(first), isTrue);
+    expect(cache.containsKey(second), isTrue);
+
+    LocalCoverImageProvider.evictKey(
+      scopeKey: first.scopeKey,
+      bucket: CoverStorageBucket.pending,
+      fileId: first.fileId,
+    );
+
+    expect(cache.containsKey(first), isFalse);
+    expect(cache.containsKey(second), isFalse);
+  });
+
   testWidgets('provider-backed pending replacement takes priority over the old media cover', (tester) async {
     final importService = _RecordingBookImportService(
       Uint8List.fromList(pngBytes),

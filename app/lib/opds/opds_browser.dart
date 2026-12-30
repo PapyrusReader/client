@@ -9,10 +9,14 @@ import 'package:papyrus/opds/opds_parser.dart';
 import 'package:papyrus/opds/opds_resource_cache.dart';
 import 'package:papyrus/opds/opds_search.dart';
 
+enum _CachePolicy { any, fresh, reload }
+
 class OpdsBrowser extends ChangeNotifier {
   OpdsBrowser({OpdsHttpClient? httpClient}) : httpClient = httpClient ?? OpdsHttpClient() {
     this.httpClient.cache?.addListener(_cacheChanged);
   }
+
+  static const _freshness = Duration(minutes: 15);
 
   final OpdsHttpClient httpClient;
   OpdsFeed? feed;
@@ -28,6 +32,8 @@ class OpdsBrowser extends ChangeNotifier {
       ?.uri;
 
   String? error;
+  Timer? _retryTimer;
+  int? retrySeconds;
   bool loading = false;
   bool isCached = false;
   bool authorizationFailed = false;
@@ -48,6 +54,7 @@ class OpdsBrowser extends ChangeNotifier {
     }
 
     _activeCacheToken = null;
+    _clearRetry();
 
     if (!_invalidatingAuthorization) {
       _cancellation.cancel();
@@ -73,6 +80,39 @@ class OpdsBrowser extends ChangeNotifier {
     }
   }
 
+  bool _isFresh(DateTime? timestamp) {
+    if (timestamp == null) {
+      return false;
+    }
+
+    final age = DateTime.now().difference(timestamp);
+    return !age.isNegative && age < _freshness;
+  }
+
+  ({T value, DateTime fetchedAt})? _readCached<T>(
+    OpdsCacheToken token,
+    T Function(OpdsResponse) parse,
+    _CachePolicy policy,
+  ) {
+    final cache = httpClient.cache!;
+    final cached = cache.read(token);
+
+    if (cached == null) {
+      return null;
+    }
+
+    if (policy == _CachePolicy.fresh && !_isFresh(cached.fetchedAt)) {
+      return null;
+    }
+
+    try {
+      return (value: parse(cached.response), fetchedAt: cached.fetchedAt);
+    } catch (_) {
+      unawaited(cache.remove(token));
+      return null;
+    }
+  }
+
   Future<T> _fetch<T>(
     OpdsCatalog catalog,
     Uri uri,
@@ -80,21 +120,17 @@ class OpdsBrowser extends ChangeNotifier {
     OpdsCredentials? credentials,
     T Function(OpdsResponse) parse, {
     OpdsCacheToken? cacheToken,
-    bool preferCached = false,
+    _CachePolicy policy = _CachePolicy.reload,
   }) async {
     final cache = httpClient.cache;
     cacheToken ??= cache?.capture(catalog, uri);
     _checkRequest(token, cacheToken);
 
-    if (preferCached && cacheToken != null) {
-      final cached = cache!.read(cacheToken);
+    if (policy != _CachePolicy.reload && cacheToken != null) {
+      final cached = _readCached(cacheToken, parse, policy);
 
       if (cached != null) {
-        try {
-          return parse(cached.response);
-        } catch (_) {
-          unawaited(cache.remove(cacheToken));
-        }
+        return cached.value;
       }
     }
 
@@ -137,54 +173,50 @@ class OpdsBrowser extends ChangeNotifier {
     return OpdsFilterRoute.restore(
       criteria,
       target,
-      (uri) => _fetch(catalog, uri, token, credentials, _parse, preferCached: true),
+      (uri) => _fetch(catalog, uri, token, credentials, _parse, policy: _CachePolicy.any),
     );
   }
 
-  Future<void> load(OpdsCatalog catalog, Uri uri, {OpdsCredentials? credentials, OpdsFilters? filters}) async {
-    _cancellation.cancel();
+  Future<void> load(
+    OpdsCatalog catalog,
+    Uri uri, {
+    OpdsCredentials? credentials,
+    OpdsFilters? filters,
+    bool forceRefresh = false,
+  }) async {
+    clear();
     final token = _cancellation = OpdsCancellation();
     _catalog = catalog;
     _credentials = credentials;
-    _sources = const [];
-    feed = null;
-    error = null;
-    isCached = false;
-    authorizationFailed = false;
-    cacheInvalidated = false;
-    fetchedAt = null;
     final cache = httpClient.cache;
-    final cacheToken = cache?.capture(catalog, uri);
-    _activeCacheToken = cacheToken;
-
+    final cacheToken = _activeCacheToken = cache?.capture(catalog, uri);
     final batch = filters != null && filters.needsBatch;
-    if (cacheToken != null && !batch) {
-      final cached = cache!.read(cacheToken);
-
-      if (cached != null) {
-        try {
-          feed = _parse(cached.response);
-          fetchedAt = cached.fetchedAt;
-          isCached = true;
-        } catch (_) {
-          unawaited(cache.remove(cacheToken));
-        }
-      }
-    }
-
-    loading = true;
-    _notify();
 
     try {
+      if (batch && cacheToken != null) {
+        await _restoreBatch(filters, catalog, token, cache!);
+        _checkRequest(token, cacheToken);
+      } else if (cacheToken != null) {
+        final saved = _readCached(cacheToken, _parse, _CachePolicy.any);
+        feed = saved?.value;
+        fetchedAt = saved?.fetchedAt;
+        isCached = saved != null;
+      }
+
+      if (!forceRefresh && _isFresh(fetchedAt)) {
+        return;
+      }
+
+      loading = true;
+      _notify();
+
       if (batch) {
-        if (cacheToken != null) {
-          await _restoreBatch(filters, catalog, token, cache!);
-          _checkRequest(token, cacheToken);
-        }
+        final policy = forceRefresh ? _CachePolicy.reload : _CachePolicy.fresh;
 
         final pages = await filters.load(
-          (url, intermediate) => _fetch(catalog, url, token, credentials, _parse, preferCached: intermediate),
+          (url, _) => _fetch(catalog, url, token, credentials, _parse, policy: policy),
         );
+
         _checkRequest(token, cacheToken);
         _sources = pages;
         feed = filters.combine(pages);
@@ -214,19 +246,25 @@ class OpdsBrowser extends ChangeNotifier {
         authorizationFailed = true;
       }
 
-      error = opdsErrorMessage(failure);
+      recordFailure(failure);
     } finally {
-      if (!token.isCancelled && !_disposed) {
-        if (cacheToken != null && !cache!.isCurrent(cacheToken)) {
-          feed = null;
-          isCached = false;
-          fetchedAt = null;
-        }
-
-        loading = false;
-        _notify();
-      }
+      _finishLoad(token, cacheToken);
     }
+  }
+
+  void _finishLoad(OpdsCancellation token, OpdsCacheToken? cacheToken) {
+    if (token.isCancelled || _disposed) {
+      return;
+    }
+
+    if (cacheToken != null && !httpClient.cache!.isCurrent(cacheToken)) {
+      feed = null;
+      isCached = false;
+      fetchedAt = null;
+    }
+
+    loading = false;
+    _notify();
   }
 
   // A partial cache would silently omit books matching one of the checked filters.
@@ -241,15 +279,19 @@ class OpdsBrowser extends ChangeNotifier {
       final pages = await filters.load((url, _) async {
         _checkRequest(token, _activeCacheToken);
         final entry = cache.capture(catalog, url);
-        final saved = entry == null ? null : cache.read(entry);
+        final saved = entry == null ? null : _readCached(entry, _parse, _CachePolicy.any);
+
         if (saved == null) {
           throw const OpdsException('Missing saved catalog page.');
         }
+
         if (oldest == null || saved.fetchedAt.isBefore(oldest!)) {
           oldest = saved.fetchedAt;
         }
-        return _parse(saved.response);
+
+        return saved.value;
       });
+
       _checkRequest(token, _activeCacheToken);
       feed = filters.combine(pages);
       _sources = pages;
@@ -259,7 +301,6 @@ class OpdsBrowser extends ChangeNotifier {
       // The live request will fetch missing, invalid or outdated pages.
       return;
     }
-    _notify();
   }
 
   Future<Uri> search(String query, {OpdsLink? fallback}) async {
@@ -274,7 +315,7 @@ class OpdsBrowser extends ChangeNotifier {
 
     try {
       var link = feed?.searchLink ?? fallback;
-      link ??= (await _fetch(catalog, catalog.uri, token, _credentials, _parse, preferCached: true)).searchLink;
+      link ??= (await _fetch(catalog, catalog.uri, token, _credentials, _parse, policy: _CachePolicy.any)).searchLink;
       _checkRequest(token, cacheToken);
 
       if (link == null) {
@@ -288,7 +329,7 @@ class OpdsBrowser extends ChangeNotifier {
           token,
           _credentials,
           (response) => OpdsSearch.fromOpenSearch(response.text, response.uri),
-          preferCached: true,
+          policy: _CachePolicy.any,
         );
       }
 
@@ -308,8 +349,40 @@ class OpdsBrowser extends ChangeNotifier {
     }
   }
 
+  void recordFailure(Object failure) {
+    _clearRetry();
+    error = opdsErrorMessage(failure);
+
+    if (failure is! OpdsRateLimitException || failure.retrySeconds == 0) {
+      return;
+    }
+
+    final delay = failure.retrySeconds;
+    retrySeconds = delay;
+    final started = DateTime.now();
+
+    _retryTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      // Background tabs can suspend timers until the page becomes visible.
+      final elapsed = DateTime.now().difference(started).inSeconds;
+      retrySeconds = (delay - elapsed).clamp(0, retrySeconds! - 1);
+
+      if (retrySeconds == 0) {
+        timer.cancel();
+      }
+
+      _notify();
+    });
+  }
+
+  void _clearRetry() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    retrySeconds = null;
+  }
+
   void clear() {
     _cancellation.cancel();
+    _clearRetry();
     _catalog = null;
     _credentials = null;
     _sources = const [];

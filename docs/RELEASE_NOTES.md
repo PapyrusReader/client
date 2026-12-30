@@ -1,5 +1,7 @@
-- Browse four built-in catalogs, filter results, choose a format and start reading directly from the catalog.
-- EPUB books that previously skipped chapters after the cover now open in the correct order.
-- Page numbers and reading goals stay consistent when you change font size.
-- The web app finds more EPUB covers and handles simultaneous imports of the same book more reliably.
-- Switching profiles stops pending deletion and sign-in requests from affecting your previous session.
+- Back up your books, notes, highlights and reading progress to a ZIP file and restore your library even when you’re offline.
+- Pick up your current book from the dashboard, track your goals and compare reading time across weeks or months.
+- Save filters, sort order and layout for Books and each shelf. Mark books as Paused or Abandoned and filter by either status.
+- Follow EPUB footnotes and use Back and Forward to return to your place. Books also keep more of their original formatting.
+- Explore five new catalogs and see download percentages when a book’s file size is known.
+- Scroll through large libraries more smoothly and keep your place during imports and bulk deletions.
+- Change your password, set up two-factor authentication and sign out other devices from Account settings.
