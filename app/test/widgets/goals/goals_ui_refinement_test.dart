@@ -72,9 +72,9 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  GoalsProvider provider(DataStore store) {
+  GoalsProvider provider(DataStore store, {DateTime Function()? clock}) {
     addTearDown(store.dispose);
-    final value = GoalsProvider(watchClock: false)..attach(store);
+    final value = GoalsProvider(now: clock, watchClock: false)..attach(store);
     addTearDown(value.dispose);
     return value;
   }
@@ -570,11 +570,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  final noon = DateTime.utc(2026, 10, 10, 12);
+
   testWidgets('timeline summarizes raw intervals without gaps and keeps entry inspection', (tester) async {
     await size(tester);
     final store = DataStore()..loadData(books: [book]);
-    final goals = provider(store);
-    final date = now.subtract(const Duration(minutes: 10));
+    final goals = provider(store, clock: () => noon);
+    final date = noon.subtract(const Duration(minutes: 10));
 
     final entries = [
       for (var i = 0; i < 2; i++)
@@ -587,7 +589,7 @@ void main() {
           source: 'reader',
           startTime: date.add(Duration(minutes: i * 3)),
           endTime: date.add(Duration(minutes: i * 3 + 1)),
-          createdAt: now,
+          createdAt: noon,
         ),
     ];
 
@@ -614,11 +616,8 @@ void main() {
 
   testWidgets('a busy day pages by book and combines reader checkpoints without a session ID', (tester) async {
     await size(tester);
-    final noon = DateTime.utc(2026, 10, 10, 12);
     final store = DataStore()..loadData(books: [book]);
-    final goals = GoalsProvider(now: () => noon, watchClock: false)..attach(store);
-    addTearDown(store.dispose);
-    addTearDown(goals.dispose);
+    final goals = provider(store, clock: () => noon);
 
     await store.commitTracking(
       activities: [
@@ -686,7 +685,7 @@ void main() {
   testWidgets('activity groups repeated titles while preserving individual entries and audit actions', (tester) async {
     await size(tester);
     final store = DataStore()..loadData(books: [book]);
-    final goals = provider(store);
+    final goals = provider(store, clock: () => noon);
 
     final entries = [
       for (var i = 0; i < 3; i++)
@@ -694,9 +693,9 @@ void main() {
           id: '$i',
           bookId: book.id,
           bookTitle: book.title,
-          startTime: now.subtract(Duration(minutes: i + 1)),
-          endTime: now,
-          createdAt: now,
+          startTime: noon.subtract(Duration(minutes: i + 1)),
+          endTime: noon,
+          createdAt: noon,
           source: i == 2 ? 'manual' : 'reader',
           pages: i == 2 ? 10 : 0,
         ),
