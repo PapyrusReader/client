@@ -22,6 +22,7 @@ import 'package:papyrus/pages/catalog_book_page.dart';
 import 'package:papyrus/pages/forgot_password_page.dart';
 import 'package:papyrus/pages/login_page.dart';
 import 'package:papyrus/admin/admin_navigation.dart';
+import 'package:papyrus/pages/admin_storage_page.dart';
 import 'package:papyrus/pages/admin_users_page.dart';
 import 'package:papyrus/pages/profile_page.dart';
 import 'package:papyrus/pages/account_security_page.dart';
@@ -308,6 +309,10 @@ class AppRouter {
             path: adminUsersPath,
             pageBuilder: (context, state) => NoTransitionPage(key: state.pageKey, child: const AdminUsersPage()),
           ),
+          GoRoute(
+            path: adminStoragePath,
+            pageBuilder: (context, state) => NoTransitionPage(key: state.pageKey, child: const AdminStoragePage()),
+          ),
           // Profile
           GoRoute(
             name: 'PROFILE',
@@ -469,7 +474,11 @@ class AppRouter {
       return '/library/books';
     }
 
-    if (location == adminUsersPath && !authProvider.canAdminister(syncSettingsProvider)) {
+    if (isAdminPath(location) && !authProvider.canAdminister(syncSettingsProvider)) {
+      return '/profile';
+    }
+
+    if (location == adminStoragePath && !syncSettingsProvider.isOfficialServer) {
       return '/profile';
     }
 

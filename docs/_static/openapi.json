@@ -2519,6 +2519,29 @@
         "title": "BookCreate",
         "type": "object"
       },
+      "BookFormat": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "extension": {
+            "title": "Extension",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "size_bytes",
+          "extension"
+        ],
+        "title": "BookFormat",
+        "type": "object"
+      },
       "BookList": {
         "description": "Paginated book list response.",
         "properties": {
@@ -2538,6 +2561,42 @@
           "pagination"
         ],
         "title": "BookList",
+        "type": "object"
+      },
+      "BookSizeRange": {
+        "description": "The lower bound is inclusive and the upper bound is exclusive.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bytes"
+          },
+          "min_bytes": {
+            "title": "Min Bytes",
+            "type": "integer"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "size_bytes",
+          "min_bytes",
+          "max_bytes"
+        ],
+        "title": "BookSizeRange",
         "type": "object"
       },
       "BookSummary": {
@@ -4696,6 +4755,29 @@
         "title": "MediaUsageResponse",
         "type": "object"
       },
+      "MediaVolume": {
+        "properties": {
+          "available_bytes": {
+            "title": "Available Bytes",
+            "type": "integer"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "used_bytes": {
+            "title": "Used Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_bytes",
+          "used_bytes",
+          "available_bytes"
+        ],
+        "title": "MediaVolume",
+        "type": "object"
+      },
       "MessageResponse": {
         "description": "Simple message response.",
         "properties": {
@@ -6800,6 +6882,41 @@
           "name"
         ],
         "title": "SeriesWithBooks",
+        "type": "object"
+      },
+      "ServerStorage": {
+        "properties": {
+          "by_format": {
+            "items": {
+              "$ref": "#/components/schemas/BookFormat"
+            },
+            "title": "By Format",
+            "type": "array"
+          },
+          "by_size": {
+            "items": {
+              "$ref": "#/components/schemas/BookSizeRange"
+            },
+            "title": "By Size",
+            "type": "array"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaVolume"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "volume",
+          "by_format",
+          "by_size"
+        ],
+        "title": "ServerStorage",
         "type": "object"
       },
       "SessionInfo": {
@@ -9998,6 +10115,32 @@
         "summary": "Submit Release Batch Route",
         "tags": [
           "Acquisition"
+        ]
+      }
+    },
+    "/v1/admin/storage": {
+      "get": {
+        "operationId": "storage_v1_admin_storage_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerStorage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Inspect media volume capacity and uploaded book files across accounts",
+        "tags": [
+          "Administration"
         ]
       }
     },

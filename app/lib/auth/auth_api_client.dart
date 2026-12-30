@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
+import 'package:papyrus/admin/server_storage.dart';
 import 'package:papyrus/admin/user_directory.dart';
 import 'package:papyrus/auth/auth_models.dart';
 import 'package:papyrus/auth/papyrus_api_config.dart';
@@ -271,6 +272,10 @@ class AuthApiClient {
     await _withUploadCooldown('/sync/powersync-upload', accessToken, () async {
       await _postJson(config.endpoint('/sync/powersync-upload'), accessToken: accessToken, body: {'batch': batch});
     });
+  }
+
+  Future<ServerStorage> adminStorage(String accessToken) async {
+    return ServerStorage.fromJson(await _getJson(config.endpoint('/admin/storage'), accessToken: accessToken));
   }
 
   Future<UserDirectory> adminUsers(String accessToken, int page, DirectoryColumn column, bool descending) async {

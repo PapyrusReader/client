@@ -1,8 +1,8 @@
 import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
-import 'package:papyrus/config/page_history.dart';
+import 'package:papyrus/pages/admin_scaffold.dart';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:papyrus/admin/format_bytes.dart';
 import 'package:papyrus/admin/user_directory.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
@@ -25,28 +25,11 @@ class AdminUsersPage extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    final compact = MediaQuery.sizeOf(context).width < Breakpoints.desktopSmall;
-
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            LibraryPageHeader(
-              title: 'Users',
-              compact: compact,
-              leading: compact
-                  ? BackButton(onPressed: () => context.canPop() ? popAppPage(context) : context.go('/library/books'))
-                  : null,
-            ),
-            Expanded(
-              child: _Directory(
-                key: ValueKey((settings.activeProfileKey, auth.serverKey, auth.user!.userId)),
-                load: auth.adminUsers,
-              ),
-            ),
-          ],
-        ),
+    return AdminScaffold(
+      title: 'Users',
+      body: _Directory(
+        key: ValueKey((settings.activeProfileKey, auth.serverKey, auth.user!.userId)),
+        load: auth.adminUsers,
       ),
     );
   }
@@ -329,9 +312,9 @@ class _DirectoryState extends State<_Directory> {
         signIn == null ? 'No sign-in recorded' : DateFormat.yMMMd().add_jm().format(signIn),
       ),
       DirectoryColumn.books => Text('${user.bookCount}'),
-      DirectoryColumn.storage => Text(_bytes(user.usedBytes)),
+      DirectoryColumn.storage => Text(formatAdminBytes(user.usedBytes)),
       DirectoryColumn.quota => _quotaUsage(user.usedBytes, quota, showBar: showQuotaBar),
-      DirectoryColumn.average => Text(_bytes(user.averageBytes)),
+      DirectoryColumn.average => Text(formatAdminBytes(user.averageBytes)),
     };
   }
 
@@ -359,22 +342,5 @@ class _DirectoryState extends State<_Directory> {
         ],
       ),
     );
-  }
-
-  String _bytes(int? bytes) {
-    if (bytes == null) {
-      return '—';
-    }
-
-    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-    var size = bytes.toDouble();
-    var unit = 0;
-
-    while (size >= 1024 && unit < units.length - 1) {
-      size /= 1024;
-      unit++;
-    }
-
-    return '${NumberFormat('0.##').format(size)} ${units[unit]}';
   }
 }
