@@ -48,8 +48,11 @@ async def validate_tracking_mutation(
     session: AsyncSession,
     target: MutationTarget,
     values: dict[str, Any],
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     parsed = parse_tracking_entry(target, values)
+
+    if isinstance(parsed, Activity) and await _is_stale_correction(session, target.user_id, parsed):
+        return None
 
     if isinstance(parsed, StatisticsReset):
         if not advances_reset(parsed, target.row):
@@ -152,6 +155,13 @@ async def validate_goal(
         await check_reference(session, user_id, "shelves", goal.scope_id)
 
 
+async def _is_stale_correction(session: AsyncSession, user_id: UUID, activity: Activity) -> bool:
+    # A restore can retire the original while another client is offline.
+    if activity.correction_of is None:
+        return False
+    return await tombstoned(session, user_id, "reading_activities", activity.correction_of)
+
+
 async def validate_activity(session: AsyncSession, user_id: UUID, activity: Activity) -> None:
     if activity.created_at > datetime.now(UTC) + timedelta(minutes=5):
         raise ValidationError("Activity creation cannot be in the future")
@@ -182,8 +192,8 @@ async def validate_period(session: AsyncSession, user_id: UUID, period: PeriodRe
 
 
 async def check_reference(session: AsyncSession, user_id: UUID, table: str, row_id: UUID) -> None:
-    parent = await owned_row(session, user_id, table, row_id)
-    deleted = await tombstoned(session, user_id, table, row_id)
+    if await tombstoned(session, user_id, table, row_id):
+        return
 
-    if parent is None and not deleted:
+    if await owned_row(session, user_id, table, row_id) is None:
         raise ValidationError(f"Tracking reference {table} was not found")

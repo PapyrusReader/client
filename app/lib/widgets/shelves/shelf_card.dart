@@ -1,15 +1,28 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:papyrus/models/shelf.dart' show CoverPreview, Shelf;
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/library/collection_cover_preview.dart';
 import 'package:papyrus/widgets/library/collection_grid_card.dart';
 import 'package:papyrus/widgets/library/collection_grid_card_body.dart';
+import 'package:papyrus/widgets/library/collection_line_height.dart';
 import 'package:papyrus/themes/app_motion.dart';
 
 /// Card widget for displaying a shelf in grid or list view.
 ///
 /// Shows shelf name, book count, color indicator, and cover previews.
 class ShelfCard extends StatefulWidget {
+  static const _listIconSize = 48.0;
+
+  static double listExtent(BuildContext context) {
+    final theme = Theme.of(context).textTheme;
+    final title = collectionLineHeight(context, theme.titleMedium?.copyWith(fontWeight: FontWeight.w600));
+    final description = collectionLineHeight(context, theme.bodySmall);
+    final content = math.max(_listIconSize, title + 2 + description);
+    return content.ceilToDouble() + 2 * Spacing.sm + 1;
+  }
+
   /// The shelf data to display.
   final Shelf shelf;
 
@@ -237,8 +250,8 @@ class _ShelfCardState extends State<ShelfCard> {
             children: [
               // Color indicator and icon
               Container(
-                width: 48,
-                height: 48,
+                width: ShelfCard._listIconSize,
+                height: ShelfCard._listIconSize,
                 decoration: BoxDecoration(
                   color: shelfColor.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(AppRadius.md),
@@ -250,6 +263,7 @@ class _ShelfCardState extends State<ShelfCard> {
               // Shelf info
               Expanded(
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(

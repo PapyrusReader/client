@@ -681,7 +681,8 @@ missing. See :doc:`index` for status definitions.
    **Acceptance criteria:**
 
    - Four independent Compose projects are validated together
-   - Only the edge project publishes ports and databases remain private
+   - Only the edge project publishes public ports. The application database
+     binds to server loopback for SSH tunnels.
    - Existing component changes and deployment data are preserved
 
    **Implementation evidence:** Workspace integration is merged in papyrus#33. The four-project

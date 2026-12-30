@@ -1,5 +1,6 @@
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/library_filter_options.dart';
@@ -187,23 +188,11 @@ class _LibraryAdvancedFilterSheetState extends State<LibraryAdvancedFilterSheet>
   }
 
   String _shelfLabel(String value) {
-    for (final shelf in widget.dataStore.shelves) {
-      if (shelf.id == value) {
-        return shelf.name;
-      }
-    }
-
-    return 'Unknown shelf ($value)';
+    return widget.dataStore.shelfName(value) ?? 'Unknown shelf ($value)';
   }
 
   String _topicLabel(String value) {
-    for (final topic in widget.dataStore.tags) {
-      if (topic.id == value) {
-        return topic.name;
-      }
-    }
-
-    return 'Unknown topic ($value)';
+    return widget.dataStore.getTag(value)?.name ?? 'Unknown topic ($value)';
   }
 
   @override
@@ -229,15 +218,12 @@ class _LibraryAdvancedFilterSheetState extends State<LibraryAdvancedFilterSheet>
       (value) => _bookFieldLabel(value, (book) => book.seriesName, 'series'),
     );
 
-    final shelfOptions = _withSelectedOptions(_options.shelves, _draft.shelfIds, _shelfLabel);
+    final shelfOptions = switch (_options.shelves) {
+      null => const <LibraryFilterOption<String>>[],
+      final shelves => _withSelectedOptions(shelves, _draft.shelfIds, _shelfLabel),
+    };
     final folderOptions = _withSelectedOptions(widget.folderOptions, _draft.folderIds, (_) => 'Unavailable folder');
     final topicOptions = _withSelectedOptions(_options.topics, _draft.topicIds, _topicLabel);
-
-    final readingStatusOptions = _withSelectedOptions(
-      _options.readingStatuses,
-      _draft.statuses,
-      (status) => status.label,
-    );
 
     final availableRatings = {..._options.ratings, ..._draft.ratings}.toList()..sort();
     final showUnrated = _options.hasUnrated || _draft.includeUnrated;
@@ -330,14 +316,17 @@ class _LibraryAdvancedFilterSheetState extends State<LibraryAdvancedFilterSheet>
                 ),
             ],
             _SectionHeader(title: 'Reading', dividerBefore: hasMetadataOptions || hasOrganizationOptions),
-            if (readingStatusOptions.isNotEmpty)
-              LibrarySmallFacet<LibraryReadingStatus>(
-                label: 'Reading status',
-                showSummary: false,
-                options: readingStatusOptions,
-                selectedValues: _draft.statuses,
-                onChanged: (values) => _updateDraft(_draft.copyWith(statuses: values)),
-              ),
+            LibrarySmallFacet<LibraryReadingStatus>(
+              label: 'Reading status',
+              showSummary: false,
+              options: [
+                for (final status in LibraryReadingStatus.values)
+                  LibraryFilterOption(value: status, label: status.label),
+              ],
+              iconFor: (status) => status.icon,
+              selectedValues: _draft.statuses,
+              onChanged: (values) => _updateDraft(_draft.copyWith(statuses: values)),
+            ),
             LibraryFavoriteFilterField(
               value: _draft.favoriteFilter,
               onChanged: (value) => _updateDraft(_draft.copyWith(favoriteFilter: value)),
@@ -612,22 +601,26 @@ class _SearchableFacetState<T> extends State<_SearchableFacet<T>> {
                     else
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxHeight: 240),
-                        child: ListView.separated(
-                          shrinkWrap: true,
-                          primary: false,
-                          padding: EdgeInsets.zero,
-                          itemCount: visibleOptions.length,
-                          separatorBuilder: (context, index) => Divider(height: 1, color: colorScheme.outlineVariant),
-                          itemBuilder: (context, index) {
-                            final option = visibleOptions[index];
-                            final isSelected = widget.selectedValues.contains(option.value);
+                        child: PrimaryScrollController.none(
+                          child: CollectionScrollView(
+                            child: ListView.separated(
+                              shrinkWrap: true,
+                              padding: EdgeInsets.zero,
+                              itemCount: visibleOptions.length,
+                              separatorBuilder: (context, index) =>
+                                  Divider(height: 1, color: colorScheme.outlineVariant),
+                              itemBuilder: (context, index) {
+                                final option = visibleOptions[index];
+                                final isSelected = widget.selectedValues.contains(option.value);
 
-                            return _FacetOptionRow(
-                              label: option.label,
-                              isSelected: isSelected,
-                              onChanged: (selected) => _updateSelection(option, selected),
-                            );
-                          },
+                                return _FacetOptionRow(
+                                  label: option.label,
+                                  isSelected: isSelected,
+                                  onChanged: (selected) => _updateSelection(option, selected),
+                                );
+                              },
+                            ),
+                          ),
                         ),
                       ),
                   ],

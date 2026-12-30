@@ -79,8 +79,7 @@ void main() {
     'No annotations yet': EmptyAnnotationsState(isPhysical: true),
     'No bookmarks yet': EmptyBookmarksState(isPhysical: true),
     'No notes yet': EmptyNotesState(),
-    'No book in progress': ContinueReadingCard(),
-    'No reading goals set': ReadingGoalCard(goals: []),
+    'Nothing to continue reading': ContinueReadingCard(),
     'No books added recently': RecentlyAddedSection(books: []),
     'No reading data for this period': ReadingActivityBarChart(activities: []),
   };
@@ -119,19 +118,22 @@ void main() {
     }
   }
 
-  testWidgets('empty dashboard cards support the intrinsic height used by the desktop row', (tester) async {
+  testWidgets('dashboard keeps library and goal actions reachable with large text', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        theme: AppTheme.dark,
-        home: const Scaffold(
-          body: SingleChildScrollView(
-            child: IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: ContinueReadingCard(isDesktop: true)),
-                  Expanded(child: ReadingGoalCard(goals: [], isDesktop: true)),
-                ],
+        theme: AppTheme.eink,
+        home: const MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: Scaffold(
+            body: SizedBox(
+              width: 280,
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    ContinueReadingCard(),
+                    ReadingGoalCard(goals: []),
+                  ],
+                ),
               ),
             ),
           ),
@@ -139,13 +141,9 @@ void main() {
       ),
     );
 
-    expect(tester.takeException(), isNull);
     expect(find.text('Browse library').hitTestable(), findsOneWidget);
+    await tester.ensureVisible(find.text('Set a goal'));
     expect(find.text('Set a goal').hitTestable(), findsOneWidget);
-
-    expect(
-      tester.getSize(find.byType(ContinueReadingCard)).height,
-      tester.getSize(find.byType(ReadingGoalCard)).height,
-    );
+    expect(tester.takeException(), isNull);
   });
 }

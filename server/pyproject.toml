@@ -1,6 +1,6 @@
 [project]
 name = "papyrus-server"
-version = "0.8.0"
+version = "0.9.0"
 description = "REST API server for Papyrus, a cross platform book management application."
 requires-python = ">=3.12"
 license = { text = "AGPL-3.0" }
@@ -22,6 +22,7 @@ dependencies = [
     "aiofiles>=24.1.0",
     "slowapi>=0.1.9",
     "structlog>=25.0.0",
+    "pillow>=13.0.0",
 ]
 
 [project.optional-dependencies]

@@ -63,12 +63,15 @@ try {
     });
     const bytes = new Uint8Array(await (await fetch('assets/assets/reading_lab.epub')).arrayBuffer());
     try {
+      worker.postMessage(null);
+      const malformed = await request('chapter', 'invalid');
       const opened = await request('open', bytes);
       const chapter = await request('chapter', 0);
       const invalid = await request('open', new Uint8Array([1, 2, 3]));
-      return { count: opened.result.count, blocks: chapter.result.blocks.length, error: invalid.error };
+      return { count: opened.result.count, blocks: chapter.result.blocks.length, error: invalid.error, malformed: malformed.error };
     } finally { worker.terminate(); }
   });
+  assert.equal(protocol.malformed, 'invalidDocument');
   assert.equal(protocol.count, 2);
   assert.ok(protocol.blocks > 20);
   assert.equal(protocol.error, 'invalidDocument');

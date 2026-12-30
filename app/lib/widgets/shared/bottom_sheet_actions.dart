@@ -3,10 +3,17 @@ import 'package:papyrus/themes/design_tokens.dart';
 
 /// Matching sheet actions arranged in a single row on every screen size.
 class BottomSheetActions extends StatelessWidget {
-  const BottomSheetActions({super.key, required this.primary, this.secondary, this.equalWidths = false});
+  const BottomSheetActions({
+    super.key,
+    required this.primary,
+    this.secondary,
+    this.equalWidths = false,
+    this.visualDensity = VisualDensity.standard,
+  });
 
   final Widget primary;
   final Widget? secondary;
+  final VisualDensity visualDensity;
 
   /// Give longer secondary labels room on compact screens.
   final bool equalWidths;
@@ -23,7 +30,7 @@ class BottomSheetActions extends StatelessWidget {
     final enlargedText = MediaQuery.textScalerOf(context).scale(16) > 20;
 
     final style = ButtonStyle(
-      visualDensity: VisualDensity.standard,
+      visualDensity: visualDensity,
       minimumSize: const WidgetStatePropertyAll(Size(80, ComponentSizes.buttonHeightMobile)),
       padding: WidgetStatePropertyAll(
         EdgeInsets.symmetric(horizontal: compact ? Spacing.md : Spacing.buttonPaddingHorizontal, vertical: Spacing.sm),

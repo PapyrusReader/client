@@ -8,9 +8,10 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from papyrus.core.exceptions import UnauthorizedError
+from papyrus.core.exceptions import AppError
 from papyrus.core.security import hash_opaque_token, hash_password
 from papyrus.models import AuthSession, PasswordCredential, User
+from papyrus.schemas.auth import ChangePasswordRequest
 from papyrus.services import users as user_service
 
 
@@ -48,22 +49,22 @@ async def _seed_user_with_session(
     return user, auth_session
 
 
-async def test_change_user_password_revokes_sessions(
+async def test_change_user_password_preserves_current_session(
     test_session_maker: async_sessionmaker[AsyncSession],
 ):
-    """Test password changes revoke active sessions."""
+    """Test password changes keep the caller signed in."""
     async with test_session_maker() as session:
-        user, _ = await _seed_user_with_session(session)
+        user, current = await _seed_user_with_session(session)
 
         await user_service.change_user_password(
             session,
             user.user_id,
-            "SecureP@ss123",
-            "NewSecureP@ss123",
+            current.session_id,
+            ChangePasswordRequest(current_password="SecureP@ss123", new_password="NewSecureP@ss123"),
         )
 
         session_result = await session.execute(select(AuthSession).where(AuthSession.user_id == user.user_id))
-        assert all(auth_session.revoked_at is not None for auth_session in session_result.scalars())
+        assert all(auth_session.revoked_at is None for auth_session in session_result.scalars())
 
 
 async def test_change_user_password_rejects_invalid_current_password(
@@ -71,12 +72,15 @@ async def test_change_user_password_rejects_invalid_current_password(
 ):
     """Test password changes reject an invalid current password."""
     async with test_session_maker() as session:
-        user, _ = await _seed_user_with_session(session)
+        user, current = await _seed_user_with_session(session)
 
-        with pytest.raises(UnauthorizedError):
+        with pytest.raises(AppError) as rejected:
             await user_service.change_user_password(
                 session,
                 user.user_id,
-                "WrongPassword123",
-                "NewSecureP@ss123",
+                current.session_id,
+                ChangePasswordRequest(current_password="WrongPassword123", new_password="NewSecureP@ss123"),
             )
+
+        assert rejected.value.status_code == 400
+        assert rejected.value.code == "INCORRECT_PASSWORD"

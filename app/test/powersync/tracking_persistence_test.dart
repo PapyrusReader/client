@@ -5,6 +5,8 @@ import 'package:papyrus/auth/papyrus_api_config.dart';
 import 'package:papyrus/powersync/papyrus_powersync_connector.dart';
 import 'package:papyrus/powersync/powersync_book_mapper.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as image;
+import 'package:papyrus/media/history_thumbnail.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
@@ -175,7 +177,7 @@ void main() {
           throw StateError('Server unavailable');
         }
 
-        return (version: version, statisticsReset: false);
+        return (version: version, statisticsReset: false, archivedGoalDeletion: false);
       },
       pathResolver: (mode, profile, user) async => '${directory.path}/refresh.db',
     );
@@ -216,7 +218,9 @@ void main() {
     await first.activateGuest();
     await first.upsert(book);
     await first.trackingRepository.commitTracking(goals: [goal], activities: [activity]);
-    await first.delete(book.id);
+    await first.upsert(book.copyWith(author: 'Updated', coAuthors: const ['Coauthor']));
+    final preview = await historyThumbnail(() async => image.encodePng(image.Image(width: 200, height: 300)));
+    await (first.scopedBooks as ScopedBooks).deleteWithThumbnail(book.id, preview!);
     await first.close();
     final second = service();
     await second.activateGuest();
@@ -227,7 +231,48 @@ void main() {
     expect(snapshot.activities.single.session.endPosition, 0.35);
     expect(snapshot.activities.single.session.deviceType, 'android');
     expect(snapshot.books, isEmpty);
+    final history = snapshot.removedBooks[book.id]!;
+    expect(history.allAuthors, 'Updated, Coauthor');
+    expect(image.decodeJpg(Uri.parse(history.coverUrl!).data!.contentAsBytes())!.height, 162);
+    await second.trackingRepository.commitTracking(statisticsResetAt: activity.endTime);
+    final reset = await second.watchLibrary().firstWhere((item) => item.statisticsResetAt == activity.endTime);
+    expect(reset.removedBooks, isEmpty);
     await second.close();
+  });
+
+  test('offline deletion retains a preview, prefers synced metadata and clears local history on reset', () async {
+    final db = PowerSyncDatabase(path: '${directory.path}/byline.db', schema: papyrusAccountSchema);
+    await db.initialize();
+    addTearDown(db.close);
+    final library = LibraryDatabase(db, () async {}, profileId: 'owner');
+    await library.books.upsert(book);
+    await library.commitTracking(activities: [activity]);
+    const preview = 'data:image/jpeg;base64,abc';
+    final unread = Book(id: 'unread', title: 'Unread', author: 'Author', addedAt: now);
+    await library.books.upsert(unread);
+    final deleting = LibraryDatabase(db, () async => throw StateError('Refresh failed'), profileId: 'owner');
+    await deleting.books.deleteBooks({book.id: preview, unread.id: null});
+    final snapshot = await library.snapshot();
+    expect(snapshot.books, isEmpty);
+    expect(snapshot.removedBooks.keys, [book.id]);
+    final retained = snapshot.removedBooks[book.id]!;
+    expect(retained.allAuthors, 'Author');
+    expect(retained.coverUrl, preview);
+    expect(await db.getAll("SELECT * FROM ps_crud WHERE data LIKE '%removed_books%'"), isEmpty);
+    final auth = CapturingUploadRepository();
+    await PapyrusPowerSyncConnector(
+      authRepository: auth,
+      config: PapyrusApiConfig(serverBaseUri: Uri.parse('https://example.invalid')),
+    ).uploadData(db);
+    final deletions = auth.batches.singleWhere((batch) => batch.any((entry) => entry['op'] == 'DELETE'));
+    expect(deletions.map((entry) => entry['id']), unorderedEquals([book.id, unread.id]));
+    final deletion = deletions.singleWhere((entry) => entry['id'] == book.id);
+    expect(deletion['data'], {'last_read_at': activity.endTime.toIso8601String(), 'cover_image_url': preview});
+    await db.execute('INSERT INTO removed_books (id, author) VALUES (?, ?)', [book.id, 'Synced']);
+    expect((await library.snapshot()).removedBooks[book.id]!.allAuthors, 'Synced');
+    await library.commitTracking(statisticsResetAt: activity.endTime);
+    expect((await library.snapshot()).removedBooks, isEmpty);
+    expect(await db.getAll('SELECT * FROM local_removed_books'), isEmpty);
   });
 
   test('old-server tracking stays outside CRUD and promotes atomically on capability upgrade', () async {
@@ -255,9 +300,12 @@ void main() {
   test('unavailable tracking discovery retains queued tracking while library writes upload', () async {
     final db = PowerSyncDatabase(path: '${directory.path}/downgrade.db', schema: papyrusAccountSchema);
     await db.initialize();
+    addTearDown(db.close);
     final library = LibraryDatabase(db, () async {});
     await library.enableTracking();
     await library.commitTracking(goals: [goal], activities: [activity]);
+    // Simulate a missing local row without queuing a user deletion.
+    await db.execute('DELETE FROM ps_data__reading_activities WHERE id = ?', [activity.id]);
     await library.upsert('books', PowerSyncBookMapper.toRow(book));
     final auth = CapturingUploadRepository();
 
@@ -275,7 +323,6 @@ void main() {
     expect(await db.getAll('SELECT * FROM tracking_staging'), isEmpty);
     expect((await db.getAll('SELECT * FROM ps_crud')).length, 2);
     expect((await library.snapshot()).activities.single.id, activity.id);
-    await db.close();
   });
 
   test('all tracking stays local across restart until current contract is available', () async {
@@ -337,6 +384,8 @@ void main() {
     await db.close();
   });
 
+  _archivedDeletionTests(() => directory, goal, activity, book);
+
   test('older server stages only reset and replays the latest cutoff after upgrade', () async {
     final db = PowerSyncDatabase(path: '${directory.path}/reset.db', schema: papyrusAccountSchema);
     await db.initialize();
@@ -370,15 +419,18 @@ void main() {
     await db.upsert(book);
     final original = db.trackingRepository;
     await original.commitTracking(goals: [goal], activities: [activity], statisticsResetAt: now);
+    await db.delete(book.id);
     await db.activateAuthenticated('one');
     expect(original.isCurrent, isFalse);
     await expectLater(original.commitTracking(activities: [activity]), throwsStateError);
     final empty = await db.watchLibrary().firstWhere((item) => item.activities.isEmpty && item.books.isEmpty);
     expect(empty.goals, isEmpty);
+    expect(empty.removedBooks, isEmpty);
     expect(empty.statisticsResetAt, isNull);
     await db.activateGuest();
     final restored = await db.watchLibrary().firstWhere((item) => item.activities.isNotEmpty);
     expect(restored.goals.single.id, goal.id);
+    expect(restored.removedBooks[book.id]!.allAuthors, 'Author');
     expect(restored.statisticsResetAt, now);
     await db.close();
   });
@@ -443,4 +495,101 @@ void main() {
     expect(snapshot.activities.map((activity) => activity.id).toSet(), {'reading', 'rollback'});
     await db.close();
   });
+}
+
+void _archivedDeletionTests(Directory Function() directory, ReadingGoal goal, ReadingActivity activity, Book book) {
+  PapyrusPowerSyncConnector uploadConnector(LibraryDatabase library, CapturingUploadRepository auth) =>
+      PapyrusPowerSyncConnector(
+        authRepository: auth,
+        config: PapyrusApiConfig.fromEnvironment(),
+        trackingSchemaVersion: () => library.trackingSchemaVersion,
+        supportsArchivedGoalDeletion: () => library.supportsArchivedGoalDeletion,
+      );
+
+  for (final (queued, version) in [(false, 2), (true, 0), (true, 2)]) {
+    test('archived period deletion survives discovery v$version, already queued $queued', () async {
+      final path = '${directory().path}/archive.db';
+      final db = PowerSyncDatabase(path: path, schema: papyrusAccountSchema);
+      await db.initialize();
+
+      final library = LibraryDatabase(db, () async {});
+      await library.enableTracking(archivedGoalDeletion: queued);
+      final period = GoalPeriodRecord(
+        id: 'archived',
+        goalId: goal.id,
+        definition: goal.copyWith(isArchived: true, isActive: false, isRecurring: false),
+      );
+
+      await library.commitTracking(periods: [period], activities: [activity]);
+      final auth = CapturingUploadRepository();
+      final connector = uploadConnector(library, auth);
+      await connector.uploadData(db);
+      auth.batches.clear();
+      await library.commitTracking(deleteArchivedPeriodId: period.id);
+      await library.enableTracking(schemaVersion: version);
+      await library.books.upsert(book);
+      await connector.uploadData(db);
+      expect(auth.batches.single.single['type'], 'books');
+      auth.batches.clear();
+      expect((await library.snapshot()).goalPeriods, isEmpty);
+      await db.close();
+
+      final reopened = PowerSyncDatabase(path: path, schema: papyrusAccountSchema);
+      await reopened.initialize();
+      addTearDown(reopened.close);
+      final restored = LibraryDatabase(reopened, () async {});
+      await restored.enableTracking(archivedGoalDeletion: true);
+      await uploadConnector(restored, auth).uploadData(reopened);
+      final deletion = auth.batches.single.single;
+      expect((deletion['type'], deletion['op'], deletion['id']), ('goal_periods', 'DELETE', period.id));
+      expect((await restored.snapshot()).activities.single.id, activity.id);
+      expect(await reopened.getAll('SELECT * FROM tracking_staging'), isEmpty);
+      expect(await reopened.getAll('SELECT * FROM ps_crud'), isEmpty);
+    });
+  }
+
+  for (final queued in [false, true]) {
+    test('archive precedes goal deletion after reconnect, already queued $queued', () async {
+      final db = PowerSyncDatabase(path: '${directory().path}/goal.db', schema: papyrusAccountSchema);
+      await db.initialize();
+      addTearDown(db.close);
+      final library = LibraryDatabase(db, () async {});
+      final auth = CapturingUploadRepository();
+      final connector = uploadConnector(library, auth);
+      await library.enableTracking(archivedGoalDeletion: true);
+      await library.commitTracking(goals: [goal]);
+      await connector.uploadData(db);
+      auth.batches.clear();
+
+      final archived = goal.copyWith(
+        isArchived: true,
+        isActive: false,
+        rules: [
+          GoalRule(
+            at: goal.createdAt.add(const Duration(hours: 1)),
+            target: goal.targetValue,
+            active: false,
+            archived: true,
+          ),
+        ],
+      );
+      if (!queued) await library.enableTracking(schemaVersion: 0);
+      await library.commitTracking(goals: [archived]);
+      await library.commitTracking(deleteGoalId: goal.id);
+      await library.enableTracking();
+      await connector.uploadData(db);
+      expect(auth.batches.expand((batch) => batch).where((op) => op['op'] == 'DELETE'), isEmpty);
+      expect((await library.snapshot()).goals, isEmpty);
+      auth.batches.clear();
+
+      await library.enableTracking(archivedGoalDeletion: true);
+      await connector.uploadData(db);
+      final batch = auth.batches.single;
+      expect(batch.map((entry) => entry['op']), [queued ? 'PUT' : 'PATCH', 'DELETE']);
+      expect(batch.first['data']['payload']['is_archived'], isTrue);
+      expect(batch.last['id'], goal.id);
+      expect((await library.snapshot()).goals, isEmpty);
+      expect(await db.getAll('SELECT * FROM tracking_staging'), isEmpty);
+    });
+  }
 }

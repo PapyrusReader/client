@@ -17,6 +17,20 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(initializePdfiumForTest);
 
+  test('rejects oversized comic pages before reading image data', () async {
+    final bytes = await File('test/fixtures/comics/pages.cbz').readAsBytes();
+    final data = ByteData.sublistView(bytes);
+    final directory = data.getUint32(bytes.length - 6, Endian.little);
+    expect(data.getUint32(directory, Endian.little), 0x02014b50);
+    data.setUint32(directory + 24, 64 * 1024 * 1024, Endian.little);
+    final worker = await createEpubWorker();
+    addTearDown(worker.dispose);
+    await expectLater(
+      worker.request('prepare_cbz', bytes),
+      throwsA(isA<ReaderException>()),
+    );
+  });
+
   test('KF8 HTML containing an SVG cover stays the primary HTML flow', () {
     for (final html in [
       '<html><body><svg xmlns="http://www.w3.org/2000/svg"></svg></body></html>',

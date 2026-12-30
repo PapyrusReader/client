@@ -1,13 +1,21 @@
 replication:
   connections:
     - type: postgresql
-      uri: !env PS_DATA_SOURCE_URI
-      sslmode: disable
+      hostname: database
+      username: !env PS_SOURCE_USER
+      password: !env PS_SOURCE_PASSWORD
+      database: !env PS_SOURCE_DB
+      sslmode: verify-full
+      cacert: !env PS_DATABASE_CA
 
 storage:
   type: postgresql
-  uri: !env PS_STORAGE_URI
-  sslmode: disable
+  hostname: powersync-storage
+  username: !env PS_STORAGE_USER
+  password: !env PS_STORAGE_PASSWORD
+  database: !env PS_STORAGE_DB
+  sslmode: verify-full
+  cacert: !env PS_DATABASE_CA
 
 client_auth:
   jwks_uri: !env PS_JWKS_URI

@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
@@ -23,6 +24,8 @@ class BookImportDropZone extends StatefulWidget {
 }
 
 class _BookImportDropZoneState extends State<BookImportDropZone> {
+  static const _maxFiles = 100;
+  static const _maxBytes = 256 * 1024 * 1024;
   static const _formats = 'EPUB, PDF, MOBI, AZW3, TXT, CBR, and CBZ';
   static const _unsupportedDropMessage = 'No supported book files were dropped.';
   static const _skippedFilesMessage = 'Some files were skipped because their format is not supported.';
@@ -201,6 +204,12 @@ class _BookImportDropZoneState extends State<BookImportDropZone> {
       return;
     }
 
+    if (details.files.length > _maxFiles) {
+      setState(() => _isDragging = false);
+      widget.onDroppedFiles(const [], feedback: 'Drop up to $_maxFiles files at a time.');
+      return;
+    }
+
     final supportedItems = details.files.whereType<DropItemFile>().where(_isSupportedBook).toList(growable: false);
     final skippedFiles = supportedItems.length != details.files.length;
 
@@ -215,7 +224,28 @@ class _BookImportDropZoneState extends State<BookImportDropZone> {
       return;
     }
 
-    final files = await Future.wait(supportedItems.map(_readBookFile));
+    final files = <SelectedBookFile>[];
+    var remaining = _maxBytes;
+
+    try {
+      for (final item in supportedItems) {
+        final file = await _readBookFile(item, remaining);
+
+        if (!mounted) {
+          return;
+        }
+
+        remaining -= file.bytes?.length ?? 0;
+        files.add(file);
+      }
+    } on _DropTooLarge {
+      if (mounted) {
+        setState(() => _isReadingDrop = false);
+        widget.onDroppedFiles(const [], feedback: 'Drop up to 256 MB at a time.');
+      }
+
+      return;
+    }
 
     if (!mounted) {
       return;
@@ -236,7 +266,7 @@ class _BookImportDropZoneState extends State<BookImportDropZone> {
     return bookImportNativeExtensions.contains(name.substring(separator + 1));
   }
 
-  Future<SelectedBookFile> _readBookFile(DropItemFile item) async {
+  Future<SelectedBookFile> _readBookFile(DropItemFile item, int remaining) async {
     final bookmark = item.extraAppleBookmark;
     var hasSecurityScopedAccess = false;
 
@@ -245,7 +275,23 @@ class _BookImportDropZoneState extends State<BookImportDropZone> {
         hasSecurityScopedAccess = await DesktopDrop.instance.startAccessingSecurityScopedResource(bookmark: bookmark);
       }
 
-      return SelectedBookFile(name: item.name, bytes: await item.readAsBytes());
+      if (await item.length() > remaining) {
+        throw const _DropTooLarge();
+      }
+
+      final bytes = BytesBuilder(copy: false);
+
+      await for (final chunk in item.openRead()) {
+        if (bytes.length + chunk.length > remaining) {
+          throw const _DropTooLarge();
+        }
+
+        bytes.add(chunk);
+      }
+
+      return SelectedBookFile(name: item.name, bytes: bytes.takeBytes());
+    } on _DropTooLarge {
+      rethrow;
     } catch (_) {
       return SelectedBookFile(name: item.name, bytes: null);
     } finally {
@@ -258,6 +304,10 @@ class _BookImportDropZoneState extends State<BookImportDropZone> {
       }
     }
   }
+}
+
+class _DropTooLarge implements Exception {
+  const _DropTooLarge();
 }
 
 bool _supportsFileDrop(TargetPlatform platform) =>

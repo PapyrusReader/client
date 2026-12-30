@@ -10,6 +10,8 @@ environment:
 dependencies:
   archive: ^4.0.7
   characters: ^1.4.1
+  crypto: ^3.0.7
+  csslib: ^1.0.2
   kindle_unpack:
     path: third_party/kindle_unpack
   epub_pro: ^5.6.0

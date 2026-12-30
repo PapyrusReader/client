@@ -116,7 +116,9 @@ async def _persist_media(
     await _lock_user_uploads(session, user_id)
 
     book = (
-        await session.execute(select(SyncBook).where(SyncBook.book_id == book_id).with_for_update())
+        await session.execute(
+            select(SyncBook).where(SyncBook.book_id == book_id, SyncBook.deleted_at.is_(None)).with_for_update()
+        )
     ).scalar_one_or_none()
 
     if book is None:

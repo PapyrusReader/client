@@ -8,6 +8,7 @@ import 'package:papyrus/models/note.dart';
 import 'package:papyrus/widgets/book_details/annotation_dialog.dart';
 import 'package:papyrus/widgets/book_details/bookmark_dialog.dart';
 import 'package:papyrus/widgets/book_details/note_dialog.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
 import 'package:uuid/uuid.dart';
 
@@ -297,22 +298,14 @@ class ReaderLibrary {
   }
 
   Future<void> confirmDelete(BuildContext context, Object item) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showDestructiveConfirmation(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(item is Annotation ? 'Remove annotation?' : 'Delete this item?'),
-        content: const Text('This cannot be undone.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(item is Annotation ? 'Remove' : 'Delete'),
-          ),
-        ],
-      ),
+      title: item is Annotation ? 'Remove annotation?' : 'Delete this item?',
+      message: 'This cannot be undone.',
+      actionLabel: item is Annotation ? 'Remove' : 'Delete',
     );
 
-    if (confirmed != true) {
+    if (!confirmed) {
       return;
     }
 

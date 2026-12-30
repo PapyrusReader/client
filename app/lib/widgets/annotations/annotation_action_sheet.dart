@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:papyrus/models/annotation.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/themes/app_motion.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 
 /// Bottom sheet for editing an annotation's attached note.
 class AnnotationNoteSheet extends StatefulWidget {
@@ -89,24 +90,10 @@ class _AnnotationNoteSheetState extends State<AnnotationNoteSheet> with Persiste
 /// Confirmation dialog for deleting an annotation.
 class DeleteAnnotationDialog {
   /// Show the delete confirmation dialog. Returns true if confirmed.
-  static Future<bool> show(BuildContext context, {required Annotation annotation, required String bookTitle}) async {
-    final result = await showDialog<bool>(
-      animationStyle: AppMotion.animationStyle(context),
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete annotation'),
-        content: Text('Delete annotation at ${annotation.location.shortLocation} in "$bookTitle"?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-
-    return result ?? false;
-  }
+  static Future<bool> show(BuildContext context, {required Annotation annotation, required String bookTitle}) =>
+      showDestructiveConfirmation(
+        context: context,
+        title: 'Delete annotation',
+        message: 'Delete annotation at ${annotation.location.shortLocation} in "$bookTitle"?',
+      );
 }

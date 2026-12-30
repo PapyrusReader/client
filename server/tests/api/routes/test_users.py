@@ -55,7 +55,9 @@ async def test_update_user_preferences(client: AsyncClient, auth_headers: dict[s
 
 
 async def test_change_password(client: AsyncClient, auth_headers: dict[str, str], auth_user: dict[str, str]):
-    """Test changing user password."""
+    """Only the calling session survives the password change."""
+    other = await client.post("/v1/auth/login", json={"email": "user@example.com", "password": auth_user["password"]})
+    assert other.status_code == 200
     response = await client.post(
         "/v1/users/me/change-password",
         headers=auth_headers,
@@ -69,7 +71,9 @@ async def test_change_password(client: AsyncClient, auth_headers: dict[str, str]
     data = response.json()
     assert "message" in data
     protected_response = await client.get("/v1/users/me", headers=auth_headers)
-    assert protected_response.status_code == 401
+    assert protected_response.status_code == 200
+    rejected = await client.post("/v1/auth/refresh", json={"refresh_token": other.json()["refresh_token"]})
+    assert rejected.status_code == 401
 
 
 async def test_malformed_token_is_rejected(client: AsyncClient):

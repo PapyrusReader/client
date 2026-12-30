@@ -17,6 +17,7 @@ import 'package:papyrus/auth/auth_models.dart';
 import 'package:papyrus/auth/auth_repository.dart';
 import 'package:papyrus/auth/papyrus_api_config.dart';
 import 'package:papyrus/auth/token_store.dart';
+import 'package:papyrus/pages/admin_storage_page.dart';
 import 'package:papyrus/pages/admin_users_page.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
@@ -27,6 +28,38 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_router_test.dart' show MemoryRefreshTokenStorage;
 
 final config = PapyrusApiConfig(serverBaseUri: Uri.parse('https://example.test'), apiPrefix: '/custom');
+
+MockClient _adminClient(Future<http.Response> Function(http.Request request) respond) {
+  return MockClient((request) async {
+    if (request.url.path == '/custom/auth/login') {
+      return http.Response(
+        jsonEncode({
+          'access_token': 'access',
+          'refresh_token': 'refresh',
+          'token_type': 'bearer',
+          'expires_in': 3600,
+          'user': {
+            'user_id': 'admin',
+            'display_name': 'Admin',
+            'email_verified': true,
+            'role': 'admin',
+            'connected_providers': [],
+          },
+        }),
+        200,
+      );
+    }
+
+    expect(request.headers['Authorization'], 'Bearer access');
+
+    if (request.url.path != '/custom/admin/storage') {
+      expect(request.url.path, '/custom/admin/users');
+      expect(request.url.queryParameters['limit'], '20');
+    }
+
+    return respond(request);
+  });
+}
 
 Future<(AuthProvider, SyncSettingsProvider)> mount(
   WidgetTester tester,
@@ -44,31 +77,7 @@ Future<(AuthProvider, SyncSettingsProvider)> mount(
   final repository = AuthRepository(
     apiClient: AuthApiClient(
       config: config,
-      httpClient: MockClient((request) async {
-        if (request.url.path == '/custom/auth/login') {
-          return http.Response(
-            jsonEncode({
-              'access_token': 'access',
-              'refresh_token': 'refresh',
-              'token_type': 'bearer',
-              'expires_in': 3600,
-              'user': {
-                'user_id': 'admin',
-                'display_name': 'Admin',
-                'email_verified': true,
-                'role': 'admin',
-                'connected_providers': [],
-              },
-            }),
-            200,
-          );
-        }
-
-        expect(request.url.path, '/custom/admin/users');
-        expect(request.headers['Authorization'], 'Bearer access');
-        expect(request.url.queryParameters['limit'], '20');
-        return respond(request);
-      }),
+      httpClient: _adminClient(respond),
     ),
     tokenStore: TokenStore(MemoryRefreshTokenStorage()),
   );
@@ -136,6 +145,25 @@ http.Response directory(int page, {int total = 21}) {
   );
 }
 
+http.Response storage() {
+  const mib = 1024 * 1024;
+
+  return http.Response(
+    jsonEncode({
+      'volume': {'total_bytes': 1024 * mib, 'used_bytes': 768 * mib, 'available_bytes': 240 * mib},
+      'by_format': [
+        {'extension': 'epub', 'count': 2, 'size_bytes': mib},
+        {'extension': 'pdf', 'count': 1, 'size_bytes': 5 * mib},
+      ],
+      'by_size': [
+        {'min_bytes': 0, 'max_bytes': mib, 'count': 2, 'size_bytes': mib},
+        {'min_bytes': mib, 'max_bytes': null, 'count': 1, 'size_bytes': 5 * mib},
+      ],
+    }),
+    200,
+  );
+}
+
 void _expectPageControls(WidgetTester tester, int page) {
   bool enabled(String label) {
     final button = find.byWidgetPredicate((widget) => widget is IconButton && widget.tooltip == label);
@@ -155,7 +183,7 @@ void main() {
   });
 
   for (final width in [390.0, 1280.0]) {
-    testWidgets('Administration expands in the main menu and opens Users at ${width}px', (tester) async {
+    testWidgets('Administration opens Users and Storage at ${width}px', (tester) async {
       final router = GoRouter(
         initialLocation: '/library/books',
         routes: [
@@ -164,6 +192,7 @@ void main() {
             routes: [
               GoRoute(path: '/library/books', builder: (_, _) => const Text('Library content')),
               GoRoute(path: '/admin/users', builder: (_, _) => const AdminUsersPage()),
+              GoRoute(path: '/admin/storage', builder: (_, _) => const AdminStoragePage()),
             ],
           ),
         ],
@@ -172,7 +201,7 @@ void main() {
       addTearDown(router.dispose);
       final (auth, _) = await mount(
         tester,
-        (_) async => directory(1, total: 1),
+        (request) async => request.url.path == '/custom/admin/storage' ? storage() : directory(1, total: 1),
         size: Size(width, 1000),
         router: router,
       );
@@ -211,13 +240,68 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      await tester.ensureVisible(find.text('Storage'));
+      await tester.tap(find.text('Storage'));
+      await tester.pumpAndSettle();
+      final storagePage = tester.element(find.byType(AdminStoragePage));
+      expect(GoRouterState.of(storagePage).uri.path, '/admin/storage');
+      expect(find.text('768 MiB of 1 GiB used (75%)'), findsOneWidget);
+      expect(find.text('240 MiB available'), findsOneWidget);
+      expect(find.text('Official server'), findsNothing);
+      expect(find.text('3 files totaling 6 MiB'), findsOneWidget);
+      expect(find.text('Book files by format'), findsOneWidget);
+      expect(find.text('EPUB'), findsOneWidget);
+      expect(find.text('66.7%'), findsOneWidget);
+      expect(find.text('16.7%'), findsOneWidget);
+      expect(find.text('Under 1 MiB'), findsNothing);
+
+      await tester.tap(find.text('File size'));
+      await tester.pumpAndSettle();
+      expect(find.text('Book files by size'), findsOneWidget);
+      expect(find.text('EPUB'), findsNothing);
+      expect(find.text('Under 1 MiB'), findsOneWidget);
+      expect(find.text('2 files'), findsOneWidget);
+      expect(find.text('1 MiB'), findsOneWidget);
+
       auth.setOfflineMode(true);
       await tester.pumpAndSettle();
       expect(find.text('Administration'), findsNothing);
       expect(find.text('Users'), findsNothing);
+      expect(find.text('Storage'), findsNothing);
+      expect(find.text('768 MiB of 1 GiB used (75%)'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('storage retries a failed request and refreshes an empty volume', (tester) async {
+    final router = GoRouter(
+      initialLocation: '/admin/storage',
+      routes: [GoRoute(path: '/admin/storage', builder: (_, _) => const AdminStoragePage())],
+    );
+
+    addTearDown(router.dispose);
+    var requests = 0;
+
+    await mount(tester, (request) async {
+      expect(request.url.path, '/custom/admin/storage');
+
+      return switch (++requests) {
+        1 => http.Response('{}', 503),
+        2 => http.Response('{"volume":null,"by_format":[],"by_size":[]}', 200),
+        _ => storage(),
+      };
+    }, router: router);
+
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('Storage capacity is unavailable.'), findsOneWidget);
+    expect(find.text('No book files have been uploaded.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Refresh'));
+    await tester.pumpAndSettle();
+    expect(find.text('768 MiB of 1 GiB used (75%)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('wide directory shows quota, averages and server-paginated results', (tester) async {
     final requests = <Map<String, String>>[];

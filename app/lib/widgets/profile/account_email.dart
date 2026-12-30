@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:provider/provider.dart';
@@ -20,6 +21,7 @@ class _AccountEmailState extends State<AccountEmail> {
   Timer? _retryTimer;
   bool _sending = false;
   String? _message;
+  String? _error;
 
   @override
   void initState() {
@@ -55,7 +57,11 @@ class _AccountEmailState extends State<AccountEmail> {
 
   Future<void> _send() async {
     final auth = context.read<AuthProvider>();
-    setState(() => _sending = true);
+    setState(() {
+      _sending = true;
+      _message = null;
+      _error = null;
+    });
     final message = await auth.resendVerification(widget.email!);
 
     if (!mounted) {
@@ -64,7 +70,8 @@ class _AccountEmailState extends State<AccountEmail> {
 
     setState(() {
       _sending = false;
-      _message = message == null ? auth.error : 'Check your inbox for the verification link.';
+      _error = message == null ? auth.error : null;
+      _message = message == null ? null : 'Check your inbox for the verification link.';
       _scheduleRetry(auth);
     });
   }
@@ -112,7 +119,9 @@ class _AccountEmailState extends State<AccountEmail> {
           ),
         ),
 
-        if (feedback != null) ...[
+        if (_error != null)
+          InlineError(_error!)
+        else if (feedback != null) ...[
           const SizedBox(height: Spacing.xs),
           Semantics(liveRegion: true, child: Text(feedback, style: supportingStyle)),
         ],

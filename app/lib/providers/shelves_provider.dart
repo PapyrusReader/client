@@ -1,34 +1,30 @@
 import 'package:uuid/uuid.dart';
 import 'package:flutter/material.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/data/library_view_store.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
 import 'package:papyrus/models/collection_grid_size.dart';
 import 'package:papyrus/models/shelf.dart';
-import 'package:papyrus/providers/collection_grid_density.dart';
+import 'package:papyrus/models/shelves_view.dart';
 import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
+import 'package:papyrus/providers/saved_views_provider.dart';
 
-/// Filter options for shelf occupancy.
-enum ShelfContentsFilter { all, withBooks, empty }
-
-/// Filter options for shelf type.
-enum ShelfTypeFilter { all, regular, smart }
-
-/// Sort options for shelves.
-enum ShelfSortOption { name, bookCount, dateCreated, dateModified }
+export 'package:papyrus/models/shelves_view.dart' show ShelfContentsFilter, ShelfSortOption, ShelfTypeFilter;
 
 /// Provider for shelves page state management.
-/// Uses DataStore as the single source of truth.
-class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
-  ShelvesProvider({PreferencesProvider? preferences})
-    : gridDensity = CollectionGridDensity(section: CollectionGridSection.shelves, preferences: preferences) {
-    gridDensity.addListener(notifyListeners);
-  }
+class ShelvesProvider extends SavedViewsProvider<ShelvesView> {
+  ShelvesProvider({super.preferences, LibraryViewStore? viewStore})
+    : _views = viewStore,
+      _preferences = viewStore == null ? preferences : null,
+      super(
+        section: CollectionGridSection.shelves,
+        store: viewStore?.shelves,
+        initialMode: preferences?.shelvesViewMode ?? LibraryViewMode.grid,
+      );
 
-  @override
-  final CollectionGridDensity gridDensity;
-  @override
-  final gridAvailableWidth = ValueNotifier(0.0);
+  final LibraryViewStore? _views;
+  final PreferencesProvider? _preferences;
   DataStore? _dataStore;
 
   // Loading state
@@ -36,7 +32,6 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
   String? _error;
 
   // Shelf collection controls
-  LibraryViewMode _viewMode = LibraryViewMode.grid;
   ShelfContentsFilter _contentsFilter = ShelfContentsFilter.all;
   ShelfTypeFilter _typeFilter = ShelfTypeFilter.all;
 
@@ -72,27 +67,23 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
   @override
   void dispose() {
     _dataStore?.removeListener(_onDataStoreChanged);
-    gridAvailableWidth.dispose();
-    gridDensity.dispose();
     super.dispose();
   }
 
   bool get isLoading => _isLoading;
   String? get error => _error;
 
-  @override
-  LibraryViewMode get viewMode => _viewMode;
   ShelfContentsFilter get contentsFilter => _contentsFilter;
   ShelfTypeFilter get typeFilter => _typeFilter;
 
-  bool get isListView => _viewMode == LibraryViewMode.list;
+  bool get isListView => viewMode == LibraryViewMode.list;
 
   bool get hasActiveShelfControls =>
+      activeViewName != null ||
       _contentsFilter != ShelfContentsFilter.all ||
       _typeFilter != ShelfTypeFilter.all ||
       _shelfSortOption != ShelfSortOption.name ||
-      !_shelfSortAscending ||
-      _viewMode != LibraryViewMode.grid;
+      !_shelfSortAscending;
 
   /// Get all shelves, filtered and sorted according to current settings.
   List<Shelf> get shelves {
@@ -100,7 +91,7 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
       return [];
     }
 
-    var list = List<Shelf>.from(_dataStore!.shelves);
+    var list = _dataStore!.shelves;
 
     if (_searchQuery.isNotEmpty) {
       final query = _searchQuery.toLowerCase();
@@ -114,9 +105,9 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
       case ShelfContentsFilter.all:
         break;
       case ShelfContentsFilter.withBooks:
-        list = list.where((shelf) => _dataStore!.getBookCountForShelf(shelf.id) > 0).toList();
+        list = list.where((shelf) => shelf.bookCount > 0).toList();
       case ShelfContentsFilter.empty:
-        list = list.where((shelf) => _dataStore!.getBookCountForShelf(shelf.id) == 0).toList();
+        list = list.where((shelf) => shelf.bookCount == 0).toList();
     }
 
     switch (_typeFilter) {
@@ -133,7 +124,7 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
   }
 
   bool get hasShelves => shelves.isNotEmpty;
-  bool get hasAnyShelves => _dataStore?.shelves.isNotEmpty ?? false;
+  bool get hasAnyShelves => (_dataStore?.shelfCount ?? 0) > 0;
 
   Shelf? get selectedShelf => _selectedShelf;
 
@@ -148,7 +139,7 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
       return 0;
     }
 
-    return _dataStore!.shelves.fold(0, (sum, shelf) => sum + _dataStore!.getBookCountForShelf(shelf.id));
+    return _dataStore!.shelves.fold(0, (sum, shelf) => sum + shelf.bookCount);
   }
 
   /// Loads all shelves data. With DataStore, this is instant since data is already loaded.
@@ -185,20 +176,41 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
     }
   }
 
-  /// Sets the view mode.
+  @override
+  void resetTransientState() {
+    _searchQuery = '';
+    _selectedShelf = null;
+  }
+
+  @override
+  ShelvesView captureView() => ShelvesView(
+    contents: _contentsFilter,
+    type: _typeFilter,
+    sort: _shelfSortOption,
+    ascending: _shelfSortAscending,
+    mode: viewMode,
+    coverWidth: gridDensity.width,
+  );
+
+  @override
+  void applyViewControls(ShelvesView? view) {
+    _contentsFilter = view?.contents ?? ShelfContentsFilter.all;
+    _typeFilter = view?.type ?? ShelfTypeFilter.all;
+    _shelfSortOption = view?.sort ?? ShelfSortOption.name;
+    _shelfSortAscending = view?.ascending ?? true;
+  }
+
   @override
   void setViewMode(LibraryViewMode mode) {
-    if (_viewMode != mode) {
-      _viewMode = mode;
-      notifyListeners();
-    }
+    _preferences?.shelvesViewMode = mode;
+    super.setViewMode(mode);
   }
 
   /// Sets the shelf occupancy filter.
   void setContentsFilter(ShelfContentsFilter filter) {
     if (_contentsFilter != filter) {
       _contentsFilter = filter;
-      notifyListeners();
+      viewChanged();
     }
   }
 
@@ -206,7 +218,7 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
   void setTypeFilter(ShelfTypeFilter filter) {
     if (_typeFilter != filter) {
       _typeFilter = filter;
-      notifyListeners();
+      viewChanged();
     }
   }
 
@@ -218,18 +230,10 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
 
     _shelfSortOption = option;
     _shelfSortAscending = ascending;
-    notifyListeners();
+    viewChanged();
   }
 
-  /// Resets shelf collection controls without changing text search.
-  void clearShelfControls() {
-    _contentsFilter = ShelfContentsFilter.all;
-    _typeFilter = ShelfTypeFilter.all;
-    _shelfSortOption = ShelfSortOption.name;
-    _shelfSortAscending = true;
-    _viewMode = LibraryViewMode.grid;
-    notifyListeners();
-  }
+  void clearShelfControls() => resetView();
 
   /// Applies the current sorting to a shelves list.
   void _applySorting(List<Shelf> list) {
@@ -240,9 +244,7 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
         case ShelfSortOption.name:
           result = left.name.toLowerCase().compareTo(right.name.toLowerCase());
         case ShelfSortOption.bookCount:
-          final aCount = _dataStore?.getBookCountForShelf(left.id) ?? 0;
-          final bCount = _dataStore?.getBookCountForShelf(right.id) ?? 0;
-          result = aCount.compareTo(bCount);
+          result = left.bookCount.compareTo(right.bookCount);
         case ShelfSortOption.dateCreated:
           result = left.createdAt.compareTo(right.createdAt);
         case ShelfSortOption.dateModified:
@@ -288,7 +290,7 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
       description: description,
       colorHex: colorHex,
       icon: icon,
-      sortOrder: _dataStore!.shelves.length,
+      sortOrder: _dataStore!.shelfCount,
       createdAt: now,
       updatedAt: now,
     );
@@ -347,11 +349,23 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
       throw Exception('Shelf not found');
     }
 
+    final scope = viewScope;
     await _dataStore!.deleteShelf(shelfId, repository: repository);
 
     // Clear selected shelf if it was deleted
     if (_selectedShelf?.id == shelfId) {
       _selectedShelf = null;
+    }
+
+    if (scope != null) {
+      // The shelf is already gone even if its local preferences cannot be removed.
+      try {
+        await _views?.forShelf(shelfId).clear(scope);
+      } catch (error, stack) {
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: error, stack: stack, library: 'Shelf view preferences'),
+        );
+      }
     }
   }
 
@@ -393,7 +407,7 @@ class ShelvesProvider extends ChangeNotifier implements CollectionViewControls {
       return;
     }
 
-    final shelfList = List<Shelf>.from(_dataStore!.shelves);
+    final shelfList = _dataStore!.shelves;
     shelfList.sort((left, right) => left.sortOrder.compareTo(right.sortOrder));
 
     if (oldIndex < newIndex) {

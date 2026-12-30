@@ -105,7 +105,7 @@ void main() {
     });
 
     group('view mode', () {
-      test('saves independent grid densities for Books and Shelves', () async {
+      test('saves independent layouts for Books and Shelves', () async {
         SharedPreferences.setMockInitialValues({'library_grid_item_width': 200.0});
         final prefs = await SharedPreferences.getInstance();
         final preferences = PreferencesProvider(prefs);
@@ -127,7 +127,15 @@ void main() {
         shelf.gridDensity.width = 240;
         expect(library.gridDensity.width, 240);
         expect(shelves.gridDensity.width, 80);
-        library.setViewMode(LibraryViewMode.list);
+        shelves.setViewMode(LibraryViewMode.list);
+        expect(library.viewMode, LibraryViewMode.grid);
+        expect(shelves.hasActiveShelfControls, isFalse);
+        shelves.setTypeFilter(ShelfTypeFilter.smart);
+        shelves.clearShelfControls();
+        expect(shelves.viewMode, LibraryViewMode.list);
+        shelf.setViewMode(LibraryViewMode.list);
+        expect(library.viewMode, LibraryViewMode.list);
+        expect(library.canResetQuickFilters, isFalse);
         library.resetQuickFilters();
         expect(library.gridDensity.width, 240);
 
@@ -140,6 +148,11 @@ void main() {
         addTearDown(restoredShelves.dispose);
         expect(restoredBooks.gridDensity.width, 240);
         expect(restoredShelves.gridDensity.width, 80);
+        expect(restoredShelves.viewMode, LibraryViewMode.list);
+        restoredShelves.setViewMode(LibraryViewMode.grid);
+        final reopened = ShelvesProvider(preferences: restoredPreferences);
+        addTearDown(reopened.dispose);
+        expect(reopened.viewMode, LibraryViewMode.grid);
       });
 
       test('bounds and snaps grid size, ignoring unchanged values', () {
@@ -216,14 +229,15 @@ void main() {
         expect(provider.searchQuery, 'dune');
       });
 
-      test('resetQuickFilters restores filters, sort, and view defaults', () {
+      test('resetQuickFilters resets filters and sort while preserving the layout', () {
         provider.setStatusFilters({LibraryReadingStatus.inProgress});
         provider.setSortOption(LibrarySortOption.titleAZ);
         provider.setViewMode(LibraryViewMode.list);
         provider.resetQuickFilters();
         expect(provider.filters.isEmpty, isTrue);
         expect(provider.sortOption, LibrarySortOption.lastRead);
-        expect(provider.viewMode, LibraryViewMode.grid);
+        expect(provider.viewMode, LibraryViewMode.list);
+        expect(provider.canResetQuickFilters, isFalse);
       });
     });
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/input/validated_text_form_field.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 
 /// Reusable text field for book forms (add and edit).
@@ -22,7 +23,7 @@ class BookTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TextFormField(
+    return ValidatedTextFormField(
       controller: controller,
       maxLines: maxLines,
       keyboardType: keyboardType,

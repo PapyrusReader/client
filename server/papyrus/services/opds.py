@@ -3,6 +3,7 @@
 import base64
 import http.client
 import ipaddress
+import math
 import socket
 import ssl
 import threading
@@ -11,6 +12,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
+from email.utils import parsedate_to_datetime
 from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
 
 from papyrus.config import get_settings
@@ -34,6 +36,50 @@ class OpdsRelayError(AppError):
             status_code=status_code,
             details={"retryable": retryable},
         )
+
+
+def _retry_after(value: str | None) -> int | None:
+    if not value:
+        return None
+
+    value = value.strip()
+
+    if value.isascii() and value.isdecimal():
+        return int(value) if len(value) <= 9 else None
+
+    try:
+        retry_at = parsedate_to_datetime(value)
+
+        if retry_at.tzinfo is None:
+            return None
+
+        return max(0, math.ceil(retry_at.timestamp() - time.time()))
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _upstream_error(response: http.client.HTTPResponse) -> OpdsRelayError:
+    status = response.status
+
+    if status == 401:
+        return OpdsRelayError("Check the catalog username and password, then retry with updated credentials.", 401)
+
+    if status == 403:
+        return OpdsRelayError("This catalog denied access. Check your catalog account permissions.", 403)
+
+    if status == 429:
+        error = OpdsRelayError("Too many requests. Please wait and retry.", 429)
+        delay = _retry_after(response.getheader("Retry-After"))
+
+        if delay is not None:
+            error.details["retry_after"] = delay
+
+        return error
+
+    return OpdsRelayError(
+        f"The catalog returned HTTP {status}. Please retry later.",
+        status if 400 <= status < 600 else 502,
+    )
 
 
 def _parse_url(value: str) -> SplitResult:
@@ -279,17 +325,8 @@ def open_resource(payload: OpdsRelayRequest) -> RelayResource:
                 current = next_url
                 continue
 
-            if response.status == 401:
-                raise OpdsRelayError(
-                    "Check the catalog username and password, then retry with updated credentials.", 401
-                )
-
-            if response.status == 403:
-                raise OpdsRelayError("This catalog denied access. Check your catalog account permissions.", 403)
-
             if response.status != 200:
-                status = response.status if 400 <= response.status < 600 else 502
-                raise OpdsRelayError(f"The catalog returned HTTP {response.status}. Please retry later.", status)
+                raise _upstream_error(response)
 
             if response.getheader("Content-Encoding", "identity").lower() != "identity":
                 raise OpdsRelayError("The catalog returned an unsupported content encoding.", 502)

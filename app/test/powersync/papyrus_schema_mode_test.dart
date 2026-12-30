@@ -7,11 +7,15 @@ import 'package:papyrus/powersync/library_row_mapper.dart';
 void main() {
   test('PowerSync projections match every replicated account table', () {
     final config = File('../server/powersync/sync-config.yaml').readAsStringSync();
-    final queries = RegExp(r'^\s*SELECT\s+(.+?)\s+FROM\s+(\w+)', multiLine: true, dotAll: true).allMatches(config);
+    final queries = RegExp(
+      r'^\s*SELECT\s+(.+?)\s+FROM\s+(\w+)(?:\s+AS\s+(\w+))?',
+      multiLine: true,
+      dotAll: true,
+    ).allMatches(config);
     final projections = <String, List<String>>{};
 
     for (final query in queries) {
-      final name = query.group(2)!;
+      final name = query.group(3) ?? query.group(2)!;
 
       // Current streams select plain columns or explicitly aliased expressions.
       final fields = query.group(1)!.split(',').map((field) => field.trim().split(RegExp(r'\s+')).last);
@@ -20,7 +24,7 @@ void main() {
     }
 
     projections.remove('powersync_demo_items');
-    final replicated = papyrusAccountSchema.tables.where((table) => !table.localOnly);
+    final replicated = papyrusAccountSchema.tables.where((table) => !table.localOnly && !table.insertOnly);
     expect(projections.keys, unorderedEquals(replicated.map((table) => table.name)));
 
     for (final table in replicated) {

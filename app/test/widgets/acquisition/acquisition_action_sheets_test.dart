@@ -149,7 +149,7 @@ class _ActionSheetLauncherState extends State<_ActionSheetLauncher> {
                   final result = await showAcquisitionRemoveDialog(context: context, endpointName: 'Readarr');
 
                   if (mounted) {
-                    setState(() => _removeResult = result?.toString() ?? 'null');
+                    setState(() => _removeResult = result.toString());
                   }
                 },
                 child: const Text('Open removal'),

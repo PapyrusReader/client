@@ -195,6 +195,13 @@ void main() {
         expect(await service.hasBookFile('cached-book'), isFalse);
         await service.storeBookFile('cached-book', 'epub', Uint8List.fromList([1, 2, 3]));
         expect(await service.hasBookFile('cached-book'), isTrue);
+        await service.storeBookFile('kindle-book', 'azw', Uint8List(1));
+        expect(await service.hasBookFile('kindle-book'), isTrue);
+        await service.storeBookFile('unknown-format', 'bin', Uint8List(1));
+        expect(await service.hasBookFile('unknown-format'), isTrue);
+        await File(p.join(tempDir.path, 'books', 'partial.pdf.tmp')).create();
+        expect(await service.hasBookFile('partial'), isFalse);
+        expect(await service.hasBookFile('../books/cached-book'), isFalse);
       });
     });
 
@@ -214,6 +221,15 @@ void main() {
     });
 
     group('storeBookFile', () {
+      test('rejects unsafe download names before replacing a stored book', () async {
+        final bytes = Uint8List.fromList([7]);
+        await service.storeBookFile('book', '.EPUB', bytes);
+        await expectLater(service.storeBookFile('book', 'ep.ub', bytes), throwsArgumentError);
+        await expectLater(service.storeBookFile('book', 'other', bytes), throwsArgumentError);
+        await expectLater(service.storeBookFile('bad/id', 'txt', bytes), throwsArgumentError);
+        expect(await service.getBookFile('book'), bytes);
+      });
+
       test('stores downloaded book bytes with the provided extension', () async {
         final bytes = Uint8List.fromList('downloaded epub bytes'.codeUnits);
         await service.storeBookFile('downloaded-book', 'epub', bytes);
@@ -221,6 +237,16 @@ void main() {
         final storedFile = File(p.join(tempDir.path, 'books', 'downloaded-book.epub'));
         expect(storedFile.existsSync(), isTrue);
         expect(retrieved, bytes);
+      });
+
+      test('concurrent replacements retain the last requested format', () async {
+        await Future.wait([
+          service.storeBookFile('book', 'epub', Uint8List.fromList([1])),
+          service.storeBookFile('book', 'pdf', Uint8List.fromList([2])),
+        ]);
+
+        expect(await service.getBookFile('book'), [2]);
+        expect(Directory(p.join(tempDir.path, 'books')).listSync(), hasLength(1));
       });
 
       test('normalizes extension and replaces existing cached file', () async {
@@ -232,6 +258,18 @@ void main() {
     });
 
     group('deleteBookFile', () {
+      test('batch deletion removes only selected files and their temporary copies', () async {
+        final directory = await Directory(p.join(tempDir.path, 'books')).create();
+
+        for (final name in ['a.epub', 'a.epub.tmp', 'b.pdf', 'ab.pdf', 'other.txt']) {
+          await File(p.join(directory.path, name)).create();
+        }
+
+        await service.deleteBookFiles({'other'}, isCurrent: () => false);
+        await service.deleteBookFiles({'a', 'b'});
+        expect(directory.listSync().map((file) => p.basename(file.path)), unorderedEquals(['ab.pdf', 'other.txt']));
+      });
+
       test('removes stored file', () async {
         final bytes = loadTestFile('book1.epub');
 

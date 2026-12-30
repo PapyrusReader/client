@@ -488,6 +488,220 @@ void main() {
     );
   });
 
+  testWidgets('linked illustrations navigate from their image area', (
+    tester,
+  ) async {
+    final engine = testEpubEngine();
+    await engine.load(
+      document(
+        syntheticEpub(
+          firstChapterBody:
+              '<a href="chapter2.xhtml"><img alt="Jump" src="../images/pixel.png"/></a>',
+        ),
+      ),
+      preferences: const ReaderPreferences(),
+    );
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Builder(builder: engine.buildViewport),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Image));
+    await tester.pumpAndSettle();
+    expect(engine.locator.spineIndex, 1);
+  });
+
+  testWidgets('wide table cells scroll without turning pages', (tester) async {
+    final engine = testEpubEngine();
+    await engine.load(
+      document(
+        syntheticEpub(
+          firstChapterBody:
+              '<table><tr><td>A</td><td>B</td><td>C</td><td>D</td><td>E</td></tr></table>',
+        ),
+      ),
+      preferences: const ReaderPreferences(
+        layoutMode: ReaderLayoutMode.paginated,
+        pageMargins: EdgeInsets.zero,
+      ),
+    );
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: SizedBox(
+            width: 240,
+            height: 400,
+            child: Builder(builder: engine.buildViewport),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final cell = find.text('B');
+    final before = tester.getCenter(cell);
+    final gesture = await tester.startGesture(before);
+    for (final dx in [6, 8, 12, 24, 38]) {
+      await gesture.moveBy(Offset(-dx.toDouble(), 0));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(engine.locator.spineIndex, 0);
+    expect(tester.getCenter(cell).dx, lessThan(before.dx));
+  });
+
+  for (final mode in ReaderLayoutMode.values) {
+    testWidgets('wide tables restore link columns in $mode', (tester) async {
+      final engine = testEpubEngine();
+
+      await engine.load(
+        document(
+          syntheticEpub(
+            firstChapterBody: '''
+              <table><tr><td>A</td><td>B</td><td>C</td><td>D</td>
+              <td><a href="chapter2.xhtml#far">Note</a></td></tr></table>''',
+            secondChapterBody: '''
+              <table><tr><td>First</td><td>2</td><td>3</td><td>4</td>
+              <td id="far">Last</td></tr></table>
+              <table><tr><td>Next</td><td>6</td><td>7</td><td>8</td><td>9</td></tr></table>''',
+          ),
+        ),
+        preferences: ReaderPreferences(
+          layoutMode: mode,
+          pageMargins: EdgeInsets.zero,
+        ),
+      );
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SizedBox(
+              width: 240,
+              height: 400,
+              child: Builder(builder: engine.buildViewport),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('B'), const Offset(-550, 0));
+      await tester.pumpAndSettle();
+      final note = tester.getTopLeft(find.text('Note'));
+      await tester.tapAt(note + const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(engine.locator.spineIndex, 1);
+      expect(find.text('Last').hitTestable(), findsOneWidget);
+      expect(find.text('Next').hitTestable(), findsOneWidget);
+
+      await tester.drag(find.text('Last'), const Offset(550, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('First').hitTestable(), findsOneWidget);
+      await pumpReaderCommand(tester, engine.returnToPrevious());
+      expect(tester.getTopLeft(find.text('Note')).dx, closeTo(note.dx, 1));
+      await pumpReaderCommand(tester, engine.goForward());
+      expect(find.text('First').hitTestable(), findsOneWidget);
+    });
+  }
+
+  testWidgets(
+    'table cells align across rows and preserve nested link offsets',
+    (tester) async {
+      final engine = testEpubEngine();
+      await engine.load(
+        document(
+          syntheticEpub(
+            firstChapterBody: """
+        <table><tr><th>A</th><th>B</th></tr>
+        <tr><td><p>First cell</p></td><td><a href="chapter2.xhtml">Note</a></td></tr>
+        <tr><td colspan="2">Merged</td></tr></table>""",
+          ),
+        ),
+        preferences: const ReaderPreferences(
+          layoutMode: ReaderLayoutMode.scroll,
+        ),
+      );
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Builder(builder: engine.buildViewport),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final a = tester.getTopLeft(find.text('A'));
+      final b = tester.getTopLeft(find.text('B'));
+      final note = tester.getTopLeft(find.text('Note'));
+      expect(a.dx, lessThan(b.dx));
+      expect(note.dx, b.dx);
+      expect(tester.getTopLeft(find.text('First cell')).dx, a.dx);
+      expect(
+        tester.getSize(find.text('Merged')).width,
+        greaterThan(tester.getSize(find.text('B')).width),
+      );
+      await tester.tapAt(note + const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(engine.locator.spineIndex, 1);
+    },
+  );
+
+  testWidgets('in-page link jumps to the referenced chapter', (tester) async {
+    final engine = testEpubEngine();
+    await engine.load(
+      document(
+        syntheticEpub(
+          firstChapterBody:
+              '<p><a href="chapter2.xhtml#part-a">Read note</a></p>',
+          secondChapterBody: '<p id="part-a">Note text</p>',
+        ),
+      ),
+      preferences: const ReaderPreferences(),
+    );
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Builder(builder: engine.buildViewport),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final text = find.text('Read note');
+    await tester.tapAt(tester.getTopLeft(text) + const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(engine.locator.spineIndex, 1);
+  });
+
+  testWidgets('missing files show a notice and preserve adjacent locations', (
+    tester,
+  ) async {
+    final engine = testEpubEngine();
+    await engine.load(
+      document(syntheticEpub(missingSecondChapter: true)),
+      preferences: const ReaderPreferences(
+        layoutMode: ReaderLayoutMode.paginated,
+      ),
+    );
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Builder(builder: engine.buildViewport),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await pumpReaderCommand(tester, engine.goNext());
+    expect(engine.locator.spineIndex, 1);
+    expect(find.textContaining('missing from the EPUB file'), findsOneWidget);
+    expect(engine.snapshot.coverage, isEmpty);
+    await pumpReaderCommand(tester, engine.goNext());
+    expect(engine.locator.spineIndex, 2);
+    expect(engine.currentChapterHtml, contains('Chapter Three'));
+    await pumpReaderCommand(tester, engine.goPrevious());
+    await pumpReaderCommand(tester, engine.goPrevious());
+    expect(engine.locator.spineIndex, 0);
+  });
+
   testWidgets(
     'scroll viewport renders sanitized EPUB content and local image',
     (tester) async {
@@ -606,7 +820,8 @@ void main() {
       '• List two',
       'Quoted words',
       'line one\n  line two',
-      'Heading | Cell value',
+      'Heading',
+      'Cell value',
     ]);
   });
 

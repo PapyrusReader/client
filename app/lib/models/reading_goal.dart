@@ -10,7 +10,7 @@ String formatDuration(int minutes) {
 }
 
 enum GoalType {
-  books('Books finished'),
+  books('Books completed'),
   pages('Pages read'),
   minutes('Reading time'),
   days('Reading days');

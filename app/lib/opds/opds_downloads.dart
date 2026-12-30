@@ -11,18 +11,32 @@ import 'package:papyrus/widgets/add_book/book_import_controller.dart';
 enum OpdsDownloadStatus { downloading, importing, committing, complete, failed, cancelled }
 
 class OpdsDownloadJob {
-  OpdsDownloadJob({required this.key, required this.catalog, required this.publication, required this.link});
+  OpdsDownloadJob({required this.key, required this.catalog, required this.publication, required this.link}) {
+    _reportProgress(0, null);
+  }
+
   final String key;
   final OpdsCatalog catalog;
   final OpdsPublication publication;
   final OpdsLink link;
-  final cancellation = OpdsCancellation();
+  final _cancellation = OpdsCancellation();
+  final _downloadPercent = ValueNotifier<int?>(null);
   OpdsDownloadStatus status = OpdsDownloadStatus.downloading;
   String? error;
   bool networkFailure = false;
   String? bookId;
-  bool get isCancellable => status == OpdsDownloadStatus.downloading || status == OpdsDownloadStatus.importing;
-  bool get isActive => isCancellable || status == OpdsDownloadStatus.committing;
+
+  bool get isActive => switch (status) {
+    OpdsDownloadStatus.downloading || OpdsDownloadStatus.importing || OpdsDownloadStatus.committing => true,
+    OpdsDownloadStatus.complete || OpdsDownloadStatus.failed || OpdsDownloadStatus.cancelled => false,
+  };
+
+  ValueListenable<int?> get downloadPercent => _downloadPercent;
+
+  void _reportProgress(int received, int? total) {
+    final size = total ?? link.length ?? 0;
+    _downloadPercent.value = size > 0 && received <= size ? received * 100 ~/ size : null;
+  }
 }
 
 class OpdsDownloads extends ChangeNotifier {
@@ -116,7 +130,7 @@ class OpdsDownloads extends ChangeNotifier {
     var committed = false;
 
     void check() {
-      job.cancellation.check();
+      job._cancellation.check();
 
       if (_disposed || !identical(_jobs[job.key], job) || (session != null && !session.isCurrent())) {
         throw const OpdsCancelled();
@@ -136,30 +150,13 @@ class OpdsDownloads extends ChangeNotifier {
         job.catalog,
         job.link.uri,
         credentials: credentials,
-        cancellation: job.cancellation,
+        cancellation: job._cancellation,
+        onProgress: job._reportProgress,
         maxBytes: 256 * 1024 * 1024,
       );
 
       check();
-      final contentType = response.headers['content-type']?.split(';').first.trim().toLowerCase();
-
-      final prefix = utf8
-          .decode(response.bytes.take(1024).toList(), allowMalformed: true)
-          .replaceFirst('\uFEFF', '')
-          .trimLeft();
-
-      final isHtml = RegExp(
-        r'^(?:<\?xml[^>]*>\s*)?(?:<!doctype\s+html\b|<html\b|<head\b|<body\b)',
-        caseSensitive: false,
-      ).hasMatch(prefix);
-
-      if (isHtml ||
-          contentType == 'text/html' ||
-          contentType == 'application/xhtml+xml' ||
-          contentType == 'application/json') {
-        throw const OpdsException('The catalog returned a page instead of a book file. Check access and retry.');
-      }
-
+      _validateBookResponse(response);
       final extension = job.link.supportedExtension!;
       final filename = 'book.$extension';
       job.status = OpdsDownloadStatus.importing;
@@ -175,7 +172,7 @@ class OpdsDownloads extends ChangeNotifier {
             job.catalog,
             job.publication.coverLink!.uri,
             credentials: credentials,
-            cancellation: job.cancellation,
+            cancellation: job._cancellation,
           );
 
           coverMime = response.headers['content-type']?.split(';').first.trim().toLowerCase();
@@ -222,14 +219,24 @@ class OpdsDownloads extends ChangeNotifier {
     }
   }
 
-  void cancel(String key) {
-    final job = _jobs[key];
+  static void _validateBookResponse(OpdsResponse response) {
+    final contentType = response.headers['content-type']?.split(';').first.trim().toLowerCase();
 
-    if (job != null && job.isCancellable) {
-      job.cancellation.cancel();
+    final prefix = utf8
+        .decode(response.bytes.take(1024).toList(), allowMalformed: true)
+        .replaceFirst('\uFEFF', '')
+        .trimLeft();
+
+    final isHtml = RegExp(
+      r'^(?:<\?xml[^>]*>\s*)?(?:<!doctype\s+html\b|<html\b|<head\b|<body\b)',
+      caseSensitive: false,
+    ).hasMatch(prefix);
+
+    const pageTypes = {'text/html', 'application/xhtml+xml', 'application/json'};
+
+    if (isHtml || pageTypes.contains(contentType)) {
+      throw const OpdsException('The catalog returned a page instead of a book file. Check access and retry.');
     }
-
-    _notify();
   }
 
   void dismiss(String key) {
@@ -245,7 +252,7 @@ class OpdsDownloads extends ChangeNotifier {
 
   void reset() {
     for (final job in _jobs.values) {
-      job.cancellation.cancel();
+      job._cancellation.cancel();
     }
 
     _jobs.clear();

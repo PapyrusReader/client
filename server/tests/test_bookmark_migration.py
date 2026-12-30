@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+from runpy import run_path
 
 import pytest
 from alembic.autogenerate import compare_metadata
@@ -24,6 +25,8 @@ async def test_bookmark_revision_upgrade_downgrade_and_metadata(db_session):
         with Operations.context(MigrationContext.configure(session.connection())):
             fn()
 
+    ownership = run_path(str(Path(__file__).parents[1] / "alembic/versions/01803b6b9ff1_scope_library_references.py"))
+    await db_session.run_sync(lambda session: migrate(session, ownership["downgrade"]))
     await db_session.run_sync(lambda session: migrate(session, revision.downgrade))
     assert not await db_session.run_sync(lambda session: inspect(session.connection()).has_table("bookmarks"))
     await db_session.run_sync(lambda session: migrate(session, revision.upgrade))
@@ -33,6 +36,8 @@ async def test_bookmark_revision_upgrade_downgrade_and_metadata(db_session):
     location_revision = importlib.util.module_from_spec(location_spec)
     location_spec.loader.exec_module(location_revision)
     await db_session.run_sync(lambda session: migrate(session, location_revision.upgrade))
+
+    await db_session.run_sync(lambda session: migrate(session, ownership["upgrade"]))
 
     differences = await db_session.run_sync(
         lambda session: compare_metadata(MigrationContext.configure(session.connection()), Base.metadata)

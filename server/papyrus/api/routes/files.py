@@ -2,54 +2,47 @@
 
 from datetime import UTC, datetime
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, File, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from papyrus.api.deps import CurrentUserId
+from papyrus.api.file_upload import FileUploadRoute
+from papyrus.config import get_settings
+from papyrus.core.database import get_db
+from papyrus.core.rate_limit import get_authenticated_user_key, limiter
 from papyrus.schemas.file import FileInfo
+from papyrus.services import files, media
 
 router = APIRouter()
+uploads = APIRouter(route_class=FileUploadRoute)
 
 
-@router.post(
+async def available_storage(user_id: CurrentUserId, db: Annotated[AsyncSession, Depends(get_db)]) -> int:
+    _, _, available = await media.usage(db, user_id)
+    return available
+
+
+@uploads.post(
     "/upload",
     response_model=FileInfo,
     status_code=status.HTTP_201_CREATED,
     summary="Upload a book file",
+    responses={413: {"description": "Upload exceeds the storage limit"}},
 )
+@limiter.limit(lambda: f"{get_settings().rate_limit_upload}/minute", key_func=get_authenticated_user_key)
 async def upload_file(
-    user_id: CurrentUserId,
+    request: Request,
+    available: Annotated[int, Depends(available_storage)],
     file: Annotated[UploadFile, File()],
     storage_backend_id: UUID | None = None,
 ) -> FileInfo:
     """Upload a book file to storage."""
-    # In a real implementation, this would:
-    # 1. Validate the file type
-    # 2. Calculate file hash
-    # 3. Store the file in the specified or default storage backend
-    # 4. Return the file info
+    return await files.inspect_book_file(available, file, storage_backend_id)
 
-    file_content = await file.read()
-    file_size = len(file_content)
 
-    # Determine format from filename
-    file_format = None
-
-    if file.filename:
-        ext = file.filename.rsplit(".", 1)[-1].lower()
-
-        if ext in ("epub", "pdf", "mobi", "azw3", "txt", "cbr", "cbz"):
-            file_format = ext
-
-    return FileInfo(
-        file_path=f"books/{uuid4()}/{file.filename}",
-        file_format=file_format,
-        file_size=file_size,
-        file_hash="sha256_placeholder_hash",
-        storage_backend_id=storage_backend_id,
-        uploaded_at=datetime.now(UTC),
-    )
+router.include_router(uploads)
 
 
 @router.get(

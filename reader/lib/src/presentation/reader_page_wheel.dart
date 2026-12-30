@@ -13,6 +13,7 @@ import 'reader_interaction_scope.dart';
 final class ReaderPageWheel extends StatefulWidget {
   const ReaderPageWheel({
     required this.canTurn,
+    this.horizontalScrollAt,
     required this.onTurn,
     this.onScroll,
     required this.child,
@@ -22,6 +23,7 @@ final class ReaderPageWheel extends StatefulWidget {
   });
 
   final bool Function(Offset delta) canTurn;
+  final bool Function(Offset position)? horizontalScrollAt;
   final Future<void> Function(int direction) onTurn;
 
   /// Replays the requested distance after confirmation in continuous mode.
@@ -223,6 +225,12 @@ final class _ReaderPageWheelState extends State<ReaderPageWheel> {
 
   void _signal(PointerSignalEvent event, ValueChanged<double>? scroll) {
     if (event is! PointerScrollEvent) return;
+    if (event.scrollDelta.dx.abs() > event.scrollDelta.dy.abs() &&
+        widget.horizontalScrollAt?.call(event.position) == true) {
+      _clearTail();
+      _resetResistance();
+      return;
+    }
 
     if (HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed) {

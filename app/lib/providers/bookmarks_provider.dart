@@ -43,7 +43,7 @@ class BookmarksProvider extends ChangeNotifier {
   String get searchQuery => _searchQuery;
 
   /// Whether there are any bookmarks at all (unfiltered).
-  bool get hasBookmarks => _dataStore != null && _dataStore!.bookmarks.isNotEmpty;
+  bool get hasBookmarks => (_dataStore?.bookmarkCount ?? 0) > 0;
 
   /// Whether current filters yield results.
   bool get hasResults => bookmarks.isNotEmpty;
@@ -60,7 +60,7 @@ class BookmarksProvider extends ChangeNotifier {
       return [];
     }
 
-    var list = List<Bookmark>.from(_dataStore!.bookmarks);
+    var list = _dataStore!.bookmarks;
     list = _applyFilters(list);
     _applySorting(list);
     return list;
@@ -81,15 +81,6 @@ class BookmarksProvider extends ChangeNotifier {
   /// Resolve book title from DataStore.
   String getBookTitle(String bookId) {
     return _dataStore?.getBook(bookId)?.title ?? 'Unknown book';
-  }
-
-  /// Resolve book cover URL from DataStore.
-  String? getBookCoverUrl(String bookId) {
-    return _dataStore?.getBook(bookId)?.coverUrl;
-  }
-
-  String? getBookCoverMediaId(String bookId) {
-    return _dataStore?.getBook(bookId)?.coverMediaId;
   }
 
   void setSortOption(BookmarkSortOption option) {

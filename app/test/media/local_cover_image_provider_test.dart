@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as image;
 import 'package:papyrus/media/cover_storage_bucket.dart';
 import 'package:papyrus/media/local_cover_image_provider.dart';
 
@@ -40,6 +41,38 @@ void main() {
     expect(_provider(scopeKey: 'official--user-2').key, isNot(key));
     expect(_provider(bucket: CoverStorageBucket.pending).key, isNot(key));
     expect(_provider(fileId: 'asset-2').key, isNot(key));
+  });
+
+  testWidgets('thumbnails decode at a smaller width and are evicted with the original', (tester) async {
+    final bytes = image.encodePng(image.Image(width: 384, height: 576));
+    final original = _provider(loadBytes: () async => bytes);
+    final thumbnail = original.withSize(CoverDecodeSize.thumbnail(80));
+
+    Future<int> decodedWidth(LocalCoverImageProvider provider) async {
+      await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+
+      await tester.runAsync(
+        () => precacheImage(provider, tester.element(find.byType(MaterialApp))).timeout(const Duration(seconds: 5)),
+      );
+
+      await tester.pumpWidget(MaterialApp(home: Image(image: provider)));
+      return tester.widget<RawImage>(find.byType(RawImage)).image!.width;
+    }
+
+    expect(await decodedWidth(thumbnail), 96);
+    expect(await decodedWidth(original), 384);
+    final cache = PaintingBinding.instance.imageCache;
+    expect(cache.containsKey(thumbnail.key), isTrue);
+    expect(cache.containsKey(original.key), isTrue);
+
+    LocalCoverImageProvider.evictKey(
+      scopeKey: original.key.scopeKey,
+      bucket: original.key.bucket,
+      fileId: original.key.fileId,
+    );
+
+    expect(cache.containsKey(thumbnail.key), isFalse);
+    expect(cache.containsKey(original.key), isFalse);
   });
 
   testWidgets('null bytes surface an image-stream error', (tester) async {

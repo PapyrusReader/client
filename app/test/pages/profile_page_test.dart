@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter/gestures.dart';
@@ -7,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:papyrus/themes/app_theme.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/auth/account_security.dart';
+import 'package:papyrus/pages/account_security_page.dart';
 import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/auth/auth_models.dart';
 import 'package:papyrus/auth/auth_repository.dart';
@@ -22,6 +25,7 @@ import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
 import 'package:papyrus/widgets/profile/account_profile_form.dart';
+import 'package:papyrus/widgets/profile/active_sessions.dart';
 import 'package:papyrus/widgets/settings/settings_row.dart';
 import 'package:papyrus/widgets/settings/settings_section.dart';
 import 'package:powersync/powersync.dart' hide Column;
@@ -41,11 +45,50 @@ class _MemoryStorage implements RefreshTokenStorage {
   Future<void> write(String val) async => token = val;
 }
 
+class _SecurityApi extends AuthApiClient {
+  _SecurityApi() : super(config: PapyrusApiConfig(serverBaseUri: Uri.parse('https://api.test')));
+  bool other = true;
+  int revocations = 0;
+  bool failRefresh = false;
+  Completer<void>? gate;
+
+  @override
+  Future<Map<String, dynamic>> securityStatus(String token) async {
+    await gate?.future;
+    if (failRefresh) {
+      throw const AuthApiException(statusCode: 0, message: 'Unavailable');
+    }
+    return {
+      'has_password': true,
+      'two_factor': false,
+      'recovery_codes_left': 0,
+      'sessions': [
+        for (final current in [true, if (other) false])
+          {
+            'session_id': current ? 'here' : 'other',
+            'current': current,
+            'client_type': current ? 'web' : 'mobile',
+            'created_at': '2026-01-01T10:00:00Z',
+          },
+      ],
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> securityAction(String token, String path, Map<String, Object?> body) async {
+    expect(path, '/auth/sessions/revoke');
+    expect(body, {'target': 'other'});
+    revocations++;
+    other = false;
+    return {};
+  }
+}
+
 class _MockAuthRepo extends AuthRepository {
-  _MockAuthRepo()
+  _MockAuthRepo(_SecurityApi api)
     : super(
-        apiClient: AuthApiClient(config: PapyrusApiConfig(serverBaseUri: Uri.parse('https://api.test'))),
-        tokenStore: TokenStore(_MemoryStorage()),
+        apiClient: api,
+        tokenStore: TokenStore(_MemoryStorage())..setAccessToken('access-token'),
       );
 
   @override
@@ -91,6 +134,7 @@ void main() {
   group('ProfilePage Full Integration', () {
     late SharedPreferences prefs;
     late AuthProvider authProvider;
+    late _SecurityApi api;
     late _MockPowerSyncService powerSync;
     late SyncSettingsProvider syncSettings;
     late DataStore dataStore;
@@ -101,7 +145,8 @@ void main() {
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
       prefs = await SharedPreferences.getInstance();
-      authProvider = AuthProvider(prefs, repository: _MockAuthRepo(), bootstrapOnCreate: false);
+      api = _SecurityApi();
+      authProvider = AuthProvider(prefs, repository: _MockAuthRepo(api), bootstrapOnCreate: false);
       await authProvider.bootstrap();
       powerSync = _MockPowerSyncService();
 
@@ -131,6 +176,17 @@ void main() {
                 GoRoute(
                   path: section.path,
                   builder: (_, _) => ProfilePage(section: section),
+                  routes: [
+                    if (section == ProfileSection.account)
+                      for (final page in SecurityPage.values)
+                        GoRoute(
+                          path: page.path,
+                          pageBuilder: (_, state) => NoTransitionPage(
+                            key: state.pageKey,
+                            child: AccountSecurityPage(page: page, uri: state.uri),
+                          ),
+                        ),
+                  ],
                 ),
             ],
           ),
@@ -161,6 +217,139 @@ void main() {
       );
     }
 
+    testWidgets('security detail pages keep the account rows visible through a slow refresh', (tester) async {
+      const size = Size(390, 840);
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(buildApp(screenSize: size));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Account'));
+      await tester.pumpAndSettle();
+
+      for (final (title, row) in [('Two-factor authentication', 'Set up'), ('Active sessions', 'Mobile')]) {
+        final gate = api.gate = Completer<void>();
+        await tester.tap(find.text(title));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text(row), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        if (title == 'Active sessions') api.other = false;
+        gate.complete();
+        await tester.pumpAndSettle();
+        if (title == 'Active sessions') expect(find.text(row), findsNothing);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+      }
+    });
+
+    test('security status cannot be reused after changing server profiles', () async {
+      final original = authProvider.security;
+      await original.status();
+      expect(original.latestStatus?.sessions, hasLength(2));
+      await authProvider.replaceRepository(_MockAuthRepo(_SecurityApi()), profileKey: 'other-server');
+      expect(original.latestStatus, isNull);
+      expect(authProvider.security.latestStatus, isNull);
+      await expectLater(original.status(), throwsStateError);
+    });
+
+    testWidgets('sessions distinguish nearby sign-ins and place bulk logout below the list', (tester) async {
+      final security = authProvider.security;
+      final status = await security.status();
+      final sessions = [
+        ...status.sessions,
+        for (final second in [12, 45])
+          AccountSession.fromJson({
+            'session_id': 'desktop-$second',
+            'current': false,
+            'client_type': 'desktop',
+            'device_label': 'flutter-macOS',
+            'created_at': '2026-01-02T10:00:${second}Z',
+            'last_seen_at': '2026-12-29T11:00:00Z',
+          }),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark,
+          home: Scaffold(
+            body: SettingsCard(
+              children: [
+                ActiveSessions(security: security, sessions: sessions, onChanged: security.status),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('This session'), findsOneWidget);
+      expect(find.text('Log out'), findsNWidgets(3));
+      expect(find.textContaining('Signed in'), findsNWidgets(4));
+      expect(find.textContaining(RegExp(r':\d\d:12')), findsOneWidget);
+      expect(find.textContaining(RegExp(r':\d\d:45')), findsOneWidget);
+      expect(find.textContaining('Last connected'), findsNothing);
+      final left = tester.getTopLeft(find.text('Web')).dx;
+      for (final (label, icon) in [
+        ('Web', Icons.language_outlined),
+        ('Mobile', Icons.smartphone_outlined),
+        ('macOS', Icons.desktop_mac_outlined),
+      ]) {
+        expect(
+          find.descendant(of: find.widgetWithText(SettingsRow, label).first, matching: find.byIcon(icon)),
+          findsOneWidget,
+        );
+        expect(tester.getTopLeft(find.text(label).first).dx, left);
+      }
+      expect(tester.getTopLeft(find.textContaining('Signed in').first).dx, left);
+      final logout = find.widgetWithText(ListTile, 'Log out all other sessions');
+      expect(find.descendant(of: logout, matching: find.byIcon(Icons.logout)), findsOneWidget);
+      expect(tester.getSize(logout).width, tester.getSize(find.byType(ActiveSessions)).width);
+      expect(tester.getTopLeft(logout).dy, greaterThan(tester.getBottomLeft(find.text('Log out').last).dy));
+      expect(tester.getBottomLeft(find.byType(Divider)).dy, tester.getTopLeft(logout).dy);
+      await tester.tap(logout);
+      await tester.pumpAndSettle();
+      expect(find.text('Log out all other sessions?'), findsOneWidget);
+    });
+
+    testWidgets('remote logout refreshes Account when returning from the session list', (tester) async {
+      const size = Size(390, 840);
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(buildApp(screenSize: size));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Account'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 sessions'), findsOneWidget);
+      await tester.tap(find.text('Active sessions'));
+      await tester.pumpAndSettle();
+      expect(find.text('Log out all other sessions'), findsNothing);
+      await tester.tap(find.text('Log out'));
+      await tester.pumpAndSettle();
+      expect(find.text('Log out of this mobile\u00a0session?'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(AlertDialog), matching: find.textContaining(RegExp('^Signed in '))),
+        findsOneWidget,
+      );
+      api.failRefresh = true;
+      await tester.tap(find.widgetWithText(FilledButton, 'Log out'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mobile'), findsOneWidget);
+      expect(find.text('Couldn’t update sessions.'), findsOneWidget);
+      expect(api.revocations, 1);
+      api.failRefresh = false;
+      final refresh = api.gate = Completer<void>();
+      await tester.tap(find.text('Refresh'));
+      await tester.pump();
+      expect(find.text('Mobile'), findsOneWidget);
+      refresh.complete();
+      await tester.pumpAndSettle();
+      expect(api.revocations, 1);
+      expect(find.text('Couldn’t update sessions.'), findsNothing);
+      expect(find.text('Mobile'), findsNothing);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Only this session'), findsOneWidget);
+      expect(authProvider.isSignedIn, isTrue);
+    });
+
     testWidgets('mobile index opens focused pages and Back restores the index', (tester) async {
       await tester.binding.setSurfaceSize(const Size(400, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -181,7 +370,7 @@ void main() {
         ('Account', 'Change password'),
         ('Appearance', 'Theme'),
         ('Library', 'Search source'),
-        ('Storage', 'Clear local library'),
+        ('Storage', 'Clear local data'),
         ('Accessibility', 'Reduce animations'),
         ('About', 'Version'),
       ]) {
@@ -453,7 +642,7 @@ void main() {
       // Navigate to Storage
       await tester.tap(find.widgetWithText(InkWell, 'Storage'));
       await tester.pumpAndSettle();
-      expect(find.text('Library storage'), findsOneWidget);
+      expect(find.text('File storage'), findsOneWidget);
 
       // Navigate to Accessibility
       await tester.tap(find.widgetWithText(InkWell, 'Accessibility'));

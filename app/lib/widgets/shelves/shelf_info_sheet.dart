@@ -77,7 +77,11 @@ class ShelfInfoSheet extends StatelessWidget {
               runSpacing: Spacing.xs,
               children: [
                 for (final entry in counts.entries)
-                  if (entry.value > 0) Chip(label: Text('${entry.value} ${entry.key.label.toLowerCase()}')),
+                  if (entry.value > 0)
+                    Chip(
+                      avatar: Icon(entry.key.icon, size: IconSizes.small),
+                      label: Text('${entry.key.label} · ${entry.value}'),
+                    ),
               ],
             ),
           ],

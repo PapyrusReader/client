@@ -3,9 +3,9 @@ import 'package:go_router/go_router.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/platform/web_redirect.dart';
 import 'package:papyrus/widgets/profile/account_deletion_dialog.dart';
-import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:provider/provider.dart';
-import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
+import 'package:papyrus/widgets/auth/app_loading_screen.dart';
 
 class OAuthCallbackPage extends StatefulWidget {
   final Uri callbackUri;
@@ -56,6 +56,11 @@ class _OAuthCallbackPageState extends State<OAuthCallbackPage> {
       return;
     }
 
+    if (authProvider.needsFactor) {
+      context.go('/login/two-factor');
+      return;
+    }
+
     if (authProvider.pendingVerification != null) {
       context.go('/verification');
       return;
@@ -81,8 +86,6 @@ class _OAuthCallbackPageState extends State<OAuthCallbackPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
     if (_showingConfirmation) {
       return Scaffold(
         body: SizedBox.expand(
@@ -95,36 +98,25 @@ class _OAuthCallbackPageState extends State<OAuthCallbackPage> {
       );
     }
 
+    if (_errorMessage == null) {
+      return const AppLoadingScreen(semanticsLabel: 'Completing sign-in');
+    }
+
     return Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(Spacing.xl),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_errorMessage == null) ...[
-                  const AppCircularProgressIndicator(),
-                  const SizedBox(height: Spacing.lg),
-                  Text('Completing sign-in...', style: theme.textTheme.titleMedium, textAlign: TextAlign.center),
-                ] else ...[
-                  Icon(Icons.error_outline, color: theme.colorScheme.error, size: IconSizes.large),
-                  const SizedBox(height: Spacing.md),
-                  Text(_errorMessage!, style: theme.textTheme.titleMedium, textAlign: TextAlign.center),
-                  const SizedBox(height: Spacing.lg),
-                  FilledButton(onPressed: () => context.go('/login'), child: const Text('Back to sign in')),
-                  if (_auth?.errorCode == 'verification_unavailable')
-                    TextButton(
-                      onPressed: () => context.go('/verification'),
-                      child: const Text('Request verification email'),
-                    ),
-                  if (_auth?.errorCode == 'email_required')
-                    TextButton(onPressed: () => context.go('/register'), child: const Text('Register with email')),
-                ],
-              ],
-            ),
-          ),
+      body: ErrorState(
+        _errorMessage!,
+        action: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FilledButton(onPressed: () => context.go('/login'), child: const Text('Back to sign in')),
+            if (_auth?.errorCode == 'verification_unavailable')
+              TextButton(
+                onPressed: () => context.go('/verification'),
+                child: const Text('Request verification email'),
+              ),
+            if (_auth?.errorCode == 'email_required')
+              TextButton(onPressed: () => context.go('/register'), child: const Text('Register with email')),
+          ],
         ),
       ),
     );

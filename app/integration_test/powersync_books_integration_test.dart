@@ -234,6 +234,7 @@ void main() {
           config: config,
           trackingSchemaVersion: () => db.trackingSchemaVersion,
           supportsStatisticsReset: () => db.supportsStatisticsReset,
+          supportsArchivedGoalDeletion: () => db.supportsArchivedGoalDeletion,
         ),
         pathResolver: (mode, profileKey, userId) async =>
             path.join(root.path, '$label-${mode.name}-${profileKey ?? 'default'}-${userId ?? 'none'}.db'),

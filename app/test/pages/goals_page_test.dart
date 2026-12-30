@@ -1,14 +1,18 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/data/repositories/activity_repository.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
+import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/pages/goals_page.dart';
 import 'package:papyrus/models/reading_goal.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/widgets/goals/goal_card.dart';
+import 'package:papyrus/widgets/goals/goals_loading.dart';
 import 'package:go_router/go_router.dart';
 import 'package:papyrus/themes/app_theme.dart';
 import 'package:papyrus/themes/design_tokens.dart';
@@ -17,88 +21,64 @@ import 'package:provider/provider.dart';
 
 import '../helpers/test_helpers.dart';
 
-void main() {
-  Future<void> pumpGoalsRouter(WidgetTester tester, DataStore store) async {
-    final router = GoRouter(
-      routes: [
-        GoRoute(
-          path: '/',
-          builder: (_, _) => const GoalsPage(),
-          routes: [
-            GoRoute(
-              path: 'history',
-              name: 'GOAL_HISTORY',
-              builder: (_, state) => GoalsPage.history(goalId: state.uri.queryParameters['goal']),
-            ),
-          ],
-        ),
-      ],
-    );
-
-    addTearDown(router.dispose);
-    await tester.pumpWidget(
-      ChangeNotifierProvider.value(
-        value: store,
-        child: MaterialApp.router(theme: AppTheme.dark, routerConfig: router),
+Future<void> pumpGoalsRouter(WidgetTester tester, DataStore store) async {
+  final router = GoRouter(
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, _) => const GoalsPage(),
+        routes: [
+          GoRoute(
+            path: 'history',
+            name: 'GOAL_HISTORY',
+            builder: (_, state) => GoalsPage.history(goalId: state.uri.queryParameters['goal']),
+          ),
+        ],
       ),
-    );
-    await tester.pumpAndSettle();
-  }
+    ],
+  );
 
-  testWidgets('first-sync failure shows a recoverable offline state on Goals', (tester) async {
-    final repository = _LoadingLibraryRepository();
-    final store = DataStore(bookRepository: repository);
-    addTearDown(store.dispose);
-    addTearDown(repository.snapshots.close);
-    await tester.pumpWidget(createTestPage(page: const GoalsPage(), dataStore: store));
-    await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsWidgets);
-    repository.snapshots.add(LibrarySnapshot(isLoaded: false, loadError: StateError('Connection unavailable')));
-    await tester.pumpAndSettle();
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.text('Waiting for your library').hitTestable(), findsOneWidget);
-    expect(find.text('Your reading goals will appear when the connection is restored.').hitTestable(), findsOneWidget);
-    repository.snapshots.add(const LibrarySnapshot());
-    await tester.pumpAndSettle();
-    expect(find.text('Waiting for your library'), findsNothing);
-    expect(find.text('No goals pending'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+  addTearDown(router.dispose);
+  await tester.pumpWidget(
+    ChangeNotifierProvider.value(
+      value: store,
+      child: MaterialApp.router(theme: AppTheme.dark, routerConfig: router),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
 
-  void expectSectionsInOrder(WidgetTester tester) {
-    final headings = ['In progress', 'Not started', 'Completed', 'Paused'];
-    final positions = [
-      for (final title in headings) tester.getTopLeft(find.byKey(ValueKey('goal-section-$title'))).dy,
-    ];
+void main() {
+  testWidgets(
+    'goal creation, pause and resume keep cards visible through the save and its snapshot',
+    _checkGoalUpdates,
+  );
 
-    expect(positions, orderedEquals([...positions]..sort()));
-  }
+  testWidgets(
+    'Goals shows a skeleton and recovers from first-sync failure',
+    (tester) => _checkInitialLoading(tester, const GoalsPage()),
+  );
 
-  Future<void> pumpEmptyGoalsPage(WidgetTester tester, Size size) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = size;
-    addTearDown(tester.view.reset);
-    final dataStore = DataStore()..loadData(readingGoals: const []);
-    addTearDown(dataStore.dispose);
-    await tester.pumpWidget(createTestPage(page: const GoalsPage(), dataStore: dataStore, screenSize: size));
-    await tester.pumpAndSettle();
-  }
+  testWidgets(
+    'Goal history shows a skeleton and recovers from first-sync failure',
+    (tester) => _checkInitialLoading(tester, const GoalsPage.history()),
+  );
 
   for (final size in [const Size(400, 800), const Size(1200, 800), const Size(1600, 800)]) {
     testWidgets('empty state keeps creation and logging actions available at ${size.width.toInt()}px', (tester) async {
-      await pumpEmptyGoalsPage(tester, size);
-      expectSectionsInOrder(tester);
+      await _pumpEmptyGoalsPage(tester, size);
       expect(find.text('No goals pending'), findsOneWidget);
       expect(find.text('No goals yet'), findsNothing);
       final heading = tester.getRect(find.text('In progress'));
-      final message = tester.getRect(find.text('No goals in progress'));
-      final icon = tester.getRect(find.byIcon(Icons.auto_stories_outlined));
-      expect((icon.left + message.right) / 2, closeTo(heading.center.dx, 1));
+      _expectEmptyPanel(tester, heading);
       final pageTitle = tester.widget<Text>(find.text('Goals')).style!;
       final sectionTitle = tester.widget<Text>(find.text('In progress')).style!;
       expect(sectionTitle.fontSize!, lessThan(pageTitle.fontSize!));
       expect(find.text('No completed goals yet'), findsOneWidget);
-      expect(find.text('No paused goals'), findsOneWidget);
+      await tester.drag(find.byType(ListView), const Offset(0, -220));
+      await tester.pumpAndSettle();
+      _expectSectionsInOrder(tester);
+      expect(find.text('No paused goals').hitTestable(), findsOneWidget);
       expect(find.text('0'), findsNothing);
       final history = size.width < Breakpoints.desktopSmall
           ? find.byTooltip('Goal history')
@@ -106,38 +86,20 @@ void main() {
       expect(heading.top, greaterThanOrEqualTo(tester.getRect(history).bottom));
       expect(find.text('Goals').hitTestable(), findsOneWidget);
       expect(find.byType(TabBar), findsNothing);
-      expect(history.hitTestable(), findsOneWidget);
 
-      if (size.width < 840) {
+      if (size.width < Breakpoints.desktopSmall) {
+        _expectCompactActions();
         expect(find.text('Goal history'), findsNothing);
-        expect(find.byTooltip('New goal').hitTestable(), findsOneWidget);
-        expect(find.byTooltip('Log reading').hitTestable(), findsOneWidget);
         expect(find.text('New goal'), findsNothing);
       } else {
-        expect(find.text('New goal').hitTestable(), findsOneWidget);
-        expect(find.text('Log reading').hitTestable(), findsOneWidget);
-        final create = find.widgetWithText(FilledButton, 'New goal');
-        final log = find.widgetWithText(OutlinedButton, 'Log reading');
-
-        expect(
-          tester.widget<FilledButton>(create).style!.minimumSize!.resolve({})!.height,
-          TouchTargets.desktopRecommended,
-        );
-
-        expect(tester.getSize(log).height, TouchTargets.desktopRecommended);
-        expect(tester.getSize(create).height, TouchTargets.desktopRecommended);
-        expect(tester.getRect(find.text('Goals')).left, heading.left);
-        expect(tester.getRect(log).left - tester.getRect(history).right, Spacing.sm);
-        expect(find.byType(Divider), findsNothing);
-        expect(tester.getRect(create).right, size.width - Spacing.lg);
-        expect(find.widgetWithText(LibraryAddButton, 'New goal'), findsOneWidget);
+        _expectDesktopActions(tester, history, heading, size);
       }
 
       expect(find.byType(ActionChip), findsNothing);
       expect(find.byType(AppBar), findsNothing);
       await tester.tap(size.width < Breakpoints.desktopSmall ? find.byTooltip('New goal') : find.text('New goal'));
       await tester.pumpAndSettle();
-      expect(find.text('Books finished'), findsOneWidget);
+      expect(find.text('Books completed'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -165,13 +127,11 @@ void main() {
 
     await tester.pumpAndSettle();
     expect(find.byType(FloatingActionButton), findsNothing);
-    expect(find.byTooltip('Log reading').hitTestable(), findsOneWidget);
-    expect(find.byTooltip('New goal').hitTestable(), findsOneWidget);
-    expect(find.byTooltip('Goal history').hitTestable(), findsOneWidget);
+    _expectCompactActions();
     expect(find.text('Goals').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('New goal'));
     await tester.pumpAndSettle();
-    expect(find.text('Books finished'), findsOneWidget);
+    expect(find.text('Books completed'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -192,19 +152,19 @@ void main() {
     );
 
     await tester.pumpAndSettle();
-    final log = find.byTooltip('Log reading');
-    final fab = find.byTooltip('New goal');
     expect(find.text('Goals').hitTestable(), findsOneWidget);
     expect(find.byType(Divider), findsNothing);
+    final log = find.byTooltip('Log reading');
+    final history = find.byTooltip('Goal history');
     expect(tester.getRect(log).right, greaterThan(340));
-    expect(tester.getCenter(log).dy, closeTo(tester.getCenter(find.byTooltip('Goal history')).dy, 1));
+    expect(tester.getCenter(log).dy, closeTo(tester.getCenter(history).dy, 1));
     expect(tester.getSize(log).width, lessThanOrEqualTo(48));
+    final fab = find.byTooltip('New goal');
     expect(tester.getRect(fab).bottom, lessThanOrEqualTo(812));
-
     expect(find.byType(FloatingActionButton), findsOneWidget);
     await tester.tap(fab);
     await tester.pumpAndSettle();
-    expect(find.text('Books finished'), findsOneWidget);
+    expect(find.text('Books completed'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     await tester.tap(log);
@@ -296,6 +256,12 @@ void main() {
     expect(find.text('Previous periods'), findsNothing);
     expect(find.byType(GoalCard), findsWidgets);
     expect(find.text('Archived second'), findsNothing);
+    await tester.tap(find.byType(GoalCard).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete'), findsNothing);
+    expect(find.text('Restore goal'), findsNothing);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Show all goals'));
     await tester.pumpAndSettle();
     expect(find.text('Archived second'), findsOneWidget);
@@ -469,7 +435,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Achieved'), findsNothing);
     expect(find.text('No completed goals yet'), findsOneWidget);
-    expectSectionsInOrder(tester);
+    _expectSectionsInOrder(tester);
     expect(
       find.descendant(of: find.byKey(const ValueKey('goal-section-Completed')), matching: find.byType(GoalCard)),
       findsNothing,
@@ -487,8 +453,12 @@ void main() {
   });
 
   for (final theme in [AppTheme.light, AppTheme.dark, AppTheme.eink]) {
-    for (final size in [const Size(320, 720), const Size(768, 1024), const Size(1440, 1000)]) {
-      testWidgets('active Goals supports large text at $size in ${theme.brightness}', (tester) async {
+    for (final (size, scale, target) in [
+      (const Size(320, 720), 2.0, MaterialTapTargetSize.padded),
+      (const Size(768, 1024), 1.3, MaterialTapTargetSize.padded),
+      (const Size(1440, 1000), 1.0, MaterialTapTargetSize.shrinkWrap),
+    ]) {
+      testWidgets('Goals card layout at $size with ${scale}x text in ${theme.brightness}', (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         addTearDown(tester.view.reset);
@@ -524,9 +494,9 @@ void main() {
           ChangeNotifierProvider.value(
             value: store,
             child: MaterialApp(
-              theme: theme,
+              theme: theme.copyWith(materialTapTargetSize: target),
               builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(size.width == 320 ? 2 : 1)),
+                data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
                 child: child!,
               ),
               home: const GoalsPage(),
@@ -535,6 +505,12 @@ void main() {
         );
 
         await tester.pumpAndSettle();
+
+        // The narrow layout wraps the card's text onto multiple lines.
+        if (size.width >= Breakpoints.tablet) {
+          final empty = find.ancestor(of: find.text('No goals in progress'), matching: find.byType(Card));
+          expect(tester.getSize(empty).height, tester.getSize(find.byType(GoalCard).first).height);
+        }
 
         if (size.width < 840) {
           expect(find.byTooltip('New goal').hitTestable(), findsOneWidget);
@@ -555,12 +531,153 @@ void main() {
   }
 }
 
-class _LoadingLibraryRepository extends InMemoryBookRepository implements LibraryRepository {
+void _expectDesktopActions(WidgetTester tester, Finder history, Rect heading, Size size) {
+  expect(history.hitTestable(), findsOneWidget);
+  expect(find.text('New goal').hitTestable(), findsOneWidget);
+  expect(find.text('Log reading').hitTestable(), findsOneWidget);
+  final create = find.widgetWithText(FilledButton, 'New goal');
+  final log = find.widgetWithText(OutlinedButton, 'Log reading');
+  final minimum = tester.widget<FilledButton>(create).style!.minimumSize!.resolve({})!;
+  expect([
+    minimum.height,
+    tester.getSize(log).height,
+    tester.getSize(create).height,
+  ], everyElement(TouchTargets.desktopRecommended));
+  expect(find.byType(Divider), findsNothing);
+  expect(find.widgetWithText(LibraryAddButton, 'New goal'), findsOneWidget);
+  final title = tester.getRect(find.text('Goals'));
+  expect(title.left, heading.left);
+  expect(tester.getRect(log).left - tester.getRect(history).right, Spacing.sm);
+  expect(tester.getRect(create).right, size.width - Spacing.lg);
+}
+
+void _expectCompactActions() {
+  for (final label in ['Goal history', 'Log reading', 'New goal']) {
+    expect(find.byTooltip(label).hitTestable(), findsOneWidget);
+  }
+}
+
+void _expectSectionsInOrder(WidgetTester tester) {
+  final headings = ['In progress', 'Not started', 'Completed', 'Paused'];
+  final positions = [
+    for (final title in headings) tester.getTopLeft(find.byKey(ValueKey('goal-section-$title'))).dy,
+  ];
+
+  expect(positions, orderedEquals([...positions]..sort()));
+}
+
+Future<void> _pumpEmptyGoalsPage(WidgetTester tester, Size size) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.reset);
+  final dataStore = DataStore()..loadData(readingGoals: const []);
+  addTearDown(dataStore.dispose);
+  await tester.pumpWidget(createTestPage(page: const GoalsPage(), dataStore: dataStore, screenSize: size));
+  await tester.pumpAndSettle();
+}
+
+void _expectEmptyPanel(WidgetTester tester, Rect heading) {
+  final message = tester.getRect(find.text('No goals in progress'));
+  final icon = tester.getRect(find.byIcon(Icons.auto_stories_outlined));
+  final panel = tester.getRect(find.ancestor(of: find.text('No goals in progress'), matching: find.byType(Card)));
+  expect((panel.left, panel.right), (heading.left, heading.right));
+  expect([icon.center.dx, message.center.dx], everyElement(closeTo(panel.center.dx, 1)));
+  expect(message.top, greaterThan(icon.bottom));
+}
+
+Future<void> _checkInitialLoading(WidgetTester tester, GoalsPage page) async {
+  final repository = _LoadingLibraryRepository();
+  final store = DataStore(bookRepository: repository);
+  addTearDown(store.dispose);
+  addTearDown(repository.snapshots.close);
+  await tester.pumpWidget(createTestPage(page: page, dataStore: store));
+  expect(find.bySemanticsLabel(page.history ? 'Loading goal history' : 'Loading goals'), findsOneWidget);
+  expect(find.byType(CircularProgressIndicator), findsNothing);
+  expect(find.byType(GoalCardSurface), findsWidgets);
+
+  repository.snapshots.add(LibrarySnapshot(isLoaded: false, loadError: StateError('Connection unavailable')));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 199));
+  expect(find.byType(GoalsLoading), findsOneWidget);
+  expect(find.text(page.history ? 'Goal history' : 'Goals'), findsOneWidget);
+  await tester.pump(const Duration(milliseconds: 1));
+  expect(find.byType(GoalsLoading), findsNothing);
+  expect(find.text('Waiting for your library').hitTestable(), findsOneWidget);
+  expect(find.text('Your reading goals will appear when the connection is restored.').hitTestable(), findsOneWidget);
+  repository.snapshots.add(const LibrarySnapshot());
+  await tester.pumpAndSettle();
+  expect(find.text('Waiting for your library'), findsNothing);
+  expect(find.text(page.history ? 'No goal history yet' : 'No goals pending'), findsOneWidget);
+  expect(tester.takeException(), isNull);
+}
+
+Future<void> _checkGoalUpdates(WidgetTester tester) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(1100, 1300);
+  const channel = MethodChannel('flutter_timezone');
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(channel, (_) async => 'UTC');
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  addTearDown(tester.view.reset);
+  final repository = _LoadingLibraryRepository();
+  final store = DataStore(bookRepository: repository);
+  addTearDown(store.dispose);
+  addTearDown(repository.snapshots.close);
+  var history = _GoalHistory();
+  repository.snapshots.add(LibrarySnapshot(history: history));
+  await pumpGoalsRouter(tester, store);
+
+  final empty = find.ancestor(of: find.text('No goals pending'), matching: find.byType(Card));
+  final emptyHeight = tester.getSize(empty).height;
+  await tester.tap(find.text('New goal'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Make time for reading'));
+  await tester.pumpAndSettle();
+
+  Future<void> checkPending(String section) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(GoalsLoading), findsNothing);
+    final group = find.byKey(ValueKey('goal-section-$section'));
+    expect(find.descendant(of: group, matching: find.byType(GoalCard)), findsOneWidget);
+    expect(tester.getSize(find.byType(GoalCard)).height, emptyHeight);
+    history.pending.complete([]);
+    await tester.pumpAndSettle();
+  }
+
+  for (final action in ['Create goal', 'Pause', 'Resume']) {
+    if (action != 'Create goal') {
+      await tester.tap(find.byTooltip('Goal actions'));
+      await tester.pumpAndSettle();
+    }
+
+    final section = action == 'Pause' ? 'Paused' : 'Not started';
+    history.pending = Completer<List<ReadingActivity>>();
+    await tester.tap(find.text(action));
+    await checkPending(section);
+
+    history = _GoalHistory();
+    repository.snapshots.add(LibrarySnapshot(goals: store.goalDefinitions, history: history));
+    await checkPending(section);
+  }
+}
+
+class _LoadingLibraryRepository extends InMemoryBookRepository implements LibraryRepository, EditableBookRepository {
   final snapshots = StreamController<LibrarySnapshot>();
+
+  @override
+  EditableBookRepository get scopedBooks => this;
 
   @override
   Stream<LibrarySnapshot> watchLibrary() => snapshots.stream;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _GoalHistory extends Fake implements ActivityRepository {
+  var pending = Completer<List<ReadingActivity>>();
+
+  @override
+  Future<List<ReadingActivity>> entries({GoalRange? range, String? bookId, Set<String>? ids}) => pending.future;
 }

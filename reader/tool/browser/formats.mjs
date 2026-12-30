@@ -95,7 +95,8 @@ export async function checkFormats(browser, origin, reader) {
       const deadline = Date.now() + 60000;
       while (!await next.isVisible() && Date.now() < deadline) {
         await page.getByRole('progressbar').waitFor({ state: 'hidden', timeout: 60000 });
-        await page.mouse.click(550, 400);
+        // Use the margin. The center can be a link in the book.
+        await page.mouse.click(20, 400);
         try { await next.waitFor({ timeout: 1500 }); }
         catch (error) { if (error.name !== 'TimeoutError') throw error; }
       }

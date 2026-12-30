@@ -7,7 +7,7 @@ import 'package:papyrus/data/repositories/library_repository.dart';
 import 'package:papyrus/models/bookmark.dart';
 import 'package:papyrus/providers/bookmarks_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
-import 'package:papyrus/widgets/shared/book_group_header.dart';
+import 'package:papyrus/widgets/shared/book_group_list.dart';
 import 'package:papyrus/widgets/bookmarks/bookmark_action_sheet.dart';
 import 'package:papyrus/widgets/bookmarks/bookmark_list_item.dart';
 import 'package:papyrus/widgets/library/library_drawer.dart';
@@ -42,7 +42,6 @@ class _BookmarksPageState extends State<BookmarksPage> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late BookmarksProvider _provider;
   final _searchController = TextEditingController();
-  final Set<String> _collapsedGroups = {};
 
   @override
   void initState() {
@@ -235,77 +234,27 @@ class _BookmarksPageState extends State<BookmarksPage> {
       );
     }
 
-    if (!provider.hasResults) {
-      return EmptyState(
-        icon: Icons.search_off,
-        title: 'No bookmarks found',
-        subtitle: 'Try adjusting your search or filters',
-        action: EmptyStateAction(
-          onPressed: () {
-            _searchController.clear();
-            provider.clearAllFilters();
-          },
-          label: 'Clear filters',
+    final isDesktop = MediaQuery.sizeOf(context).width >= Breakpoints.desktopSmall;
+
+    return BookGroupList<Bookmark>(
+      groups: provider.bookmarksByBook,
+      itemLabel: 'bookmark',
+      onClearFilters: () {
+        _searchController.clear();
+        provider.clearAllFilters();
+      },
+      itemBuilder: (bookmark) => BookmarkListItem(
+        bookmark: bookmark,
+        bookTitle: provider.getBookTitle(bookmark.bookId),
+        showActionMenu: isDesktop,
+        onTap: () => openSavedReadingLocation(
+          context,
+          bookId: bookmark.bookId,
+          anchor: bookmark.readerLocator,
+          pageNumber: bookmark.pageNumber,
         ),
-      );
-    }
-
-    return _buildBookmarkList(context, provider);
-  }
-
-  Widget _buildBookmarkList(BuildContext context, BookmarksProvider provider) {
-    final groups = provider.bookmarksByBook;
-    final items = <Widget>[];
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isDesktop = screenWidth >= Breakpoints.desktopSmall;
-
-    for (final entry in groups.entries) {
-      final isCollapsed = _collapsedGroups.contains(entry.key);
-
-      items.add(
-        BookGroupHeader(
-          bookId: entry.key,
-          bookTitle: provider.getBookTitle(entry.key),
-          coverUrl: provider.getBookCoverUrl(entry.key),
-          coverMediaId: provider.getBookCoverMediaId(entry.key),
-          count: entry.value.length,
-          itemLabel: 'bookmark',
-          isCollapsed: isCollapsed,
-          onToggle: () {
-            setState(() {
-              if (_collapsedGroups.contains(entry.key)) {
-                _collapsedGroups.remove(entry.key);
-              } else {
-                _collapsedGroups.add(entry.key);
-              }
-            });
-          },
-        ),
-      );
-
-      if (!isCollapsed) {
-        for (final bookmark in entry.value) {
-          items.add(
-            BookmarkListItem(
-              bookmark: bookmark,
-              bookTitle: provider.getBookTitle(bookmark.bookId),
-              showActionMenu: isDesktop,
-              onTap: () => openSavedReadingLocation(
-                context,
-                bookId: bookmark.bookId,
-                anchor: bookmark.readerLocator,
-                pageNumber: bookmark.pageNumber,
-              ),
-              onLongPress: () => _onBookmarkActions(context, provider, bookmark),
-            ),
-          );
-        }
-      }
-    }
-
-    return ListView(
-      padding: EdgeInsets.symmetric(horizontal: libraryPageHorizontalPadding(context)),
-      children: items,
+        onLongPress: () => _onBookmarkActions(context, provider, bookmark),
+      ),
     );
   }
 

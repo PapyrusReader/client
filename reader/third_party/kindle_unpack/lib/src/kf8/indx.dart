@@ -87,14 +87,13 @@ class IndxData {
 
     // CTOC sits after `count` extra INDX records.
     final ctocStart = recordIndex + mainHdr.indexCount + 1;
+    if (ctocStart + mainHdr.nctoc > pdb.records.length) {
+      throw HeaderException('INDX cluster extends past the PDB record list');
+    }
+
     final ctoc = <int, Uint8List>{};
     for (var i = 0; i < mainHdr.nctoc; i++) {
       final r = ctocStart + i;
-      if (r >= pdb.records.length) {
-        throw HeaderException(
-          'CTOC record $r past end of PDB (${pdb.records.length})',
-        );
-      }
       _readCtoc(pdb.records[r].data, ctoc, recordOffset: i * 0x10000);
     }
 
@@ -206,15 +205,18 @@ List<TagxEntry> _readTagx(Uint8List record, int start) {
   return entries;
 }
 
-void _readCtoc(Uint8List data, Map<int, Uint8List> sink,
-    {required int recordOffset}) {
+void _readCtoc(
+  Uint8List data,
+  Map<int, Uint8List> sink, {
+  required int recordOffset,
+}) {
   // CTOC strings: <var-int length><N bytes name>, repeated until we see
   // a 0 byte (terminator).
   var offset = 0;
   while (offset < data.length) {
     if (data[offset] == 0) break;
     final keyOffset = offset + recordOffset;
-    final (consumed, length) = _readVarWidth(data, offset);
+    final (consumed, length) = _readVarWidth(data, offset, data.length);
     offset += consumed;
     if (offset + length > data.length) {
       throw HeaderException(
@@ -250,18 +252,18 @@ void _readEntries(
   for (var j = 0; j < entryCount; j++) {
     final start = positions[j];
     final end = positions[j + 1];
-    if (start >= record.length || start + 1 > end) continue;
+    if (start < hdr.headerLength || start >= end || end > idxtStart) {
+      throw HeaderException('Invalid INDX entry boundaries');
+    }
+
     final nameLen = record[start];
     final nameStart = start + 1;
     final nameEnd = nameStart + nameLen;
     if (nameEnd > end) {
-      throw HeaderException(
-        'INDX entry $j name length overflows entry bounds',
-      );
+      throw HeaderException('INDX entry $j name length overflows entry bounds');
     }
     final name = Uint8List.sublistView(record, nameStart, nameEnd);
-    final tagMap =
-        _decodeTagMap(record, tagx, start: nameEnd, end: end);
+    final tagMap = _decodeTagMap(record, tagx, start: nameEnd, end: end);
     sink.add(IndxEntry(name: name, tagMap: tagMap));
   }
 }
@@ -279,10 +281,11 @@ Map<int, List<int>> _decodeTagMap(
   // First, walk TAGX to figure out how many control bytes this entry
   // consumes. With endFlag rows partitioning groups, controlByteCount
   // equals the number of endFlag rows (= number of control bytes).
-  // KindleUnpack stores controlByteCount in the TAGX header itself; we
-  // pulled it from there too — reading from `record[start]` for the
-  // first byte.
   final controlByteCount = _controlByteCountFromTagx(tagx);
+  if (start + controlByteCount > end || end > record.length) {
+    throw HeaderException('INDX control bytes exceed the entry bounds');
+  }
+
   final tagsToRead = <_PendingTag>[];
   var controlByteIndex = 0;
   for (final t in tagx) {
@@ -290,6 +293,10 @@ Map<int, List<int>> _decodeTagMap(
       controlByteIndex++;
       continue;
     }
+    if (controlByteIndex >= controlByteCount) {
+      throw HeaderException('Missing TAGX control byte');
+    }
+
     final cbyte = record[start + controlByteIndex];
     final masked = cbyte & t.mask;
     if (masked == 0) continue;
@@ -297,19 +304,23 @@ Map<int, List<int>> _decodeTagMap(
       if (_countSetBits(t.mask) > 1) {
         // All bits set + multi-bit mask → variable-width "byte length"
         // follows the control bytes.
-        tagsToRead.add(_PendingTag(
-          tag: t.tag,
-          valueCount: null,
-          valueBytes: null, // filled in below
-          valuesPerEntry: t.valuesPerEntry,
-        ));
+        tagsToRead.add(
+          _PendingTag(
+            tag: t.tag,
+            valueCount: null,
+            valueBytes: null, // filled in below
+            valuesPerEntry: t.valuesPerEntry,
+          ),
+        );
       } else {
-        tagsToRead.add(_PendingTag(
-          tag: t.tag,
-          valueCount: 1,
-          valueBytes: null,
-          valuesPerEntry: t.valuesPerEntry,
-        ));
+        tagsToRead.add(
+          _PendingTag(
+            tag: t.tag,
+            valueCount: 1,
+            valueBytes: null,
+            valuesPerEntry: t.valuesPerEntry,
+          ),
+        );
       }
     } else {
       // Shift mask + value down to extract the small embedded count.
@@ -319,12 +330,14 @@ Map<int, List<int>> _decodeTagMap(
         mask >>= 1;
         value >>= 1;
       }
-      tagsToRead.add(_PendingTag(
-        tag: t.tag,
-        valueCount: value,
-        valueBytes: null,
-        valuesPerEntry: t.valuesPerEntry,
-      ));
+      tagsToRead.add(
+        _PendingTag(
+          tag: t.tag,
+          valueCount: value,
+          valueBytes: null,
+          valuesPerEntry: t.valuesPerEntry,
+        ),
+      );
     }
   }
 
@@ -335,7 +348,7 @@ Map<int, List<int>> _decodeTagMap(
   for (var i = 0; i < tagsToRead.length; i++) {
     final p = tagsToRead[i];
     if (p.valueCount == null && p.valueBytes == null) {
-      final (consumed, len) = _readVarWidth(record, dataStart);
+      final (consumed, len) = _readVarWidth(record, dataStart, end);
       dataStart += consumed;
       tagsToRead[i] = _PendingTag(
         tag: p.tag,
@@ -352,36 +365,35 @@ Map<int, List<int>> _decodeTagMap(
     if (p.valueCount != null) {
       final total = p.valueCount! * p.valuesPerEntry;
       for (var k = 0; k < total; k++) {
-        final (consumed, v) = _readVarWidth(record, dataStart);
+        final (consumed, v) = _readVarWidth(record, dataStart, end);
         dataStart += consumed;
         values.add(v);
       }
     } else {
       // Read until we've consumed exactly `valueBytes` bytes of input.
       final target = dataStart + p.valueBytes!;
+      if (target < dataStart || target > end) {
+        throw HeaderException('INDX tag values exceed the entry bounds');
+      }
+
       while (dataStart < target) {
-        final (consumed, v) = _readVarWidth(record, dataStart);
+        final (consumed, v) = _readVarWidth(record, dataStart, target);
         dataStart += consumed;
         values.add(v);
       }
     }
     out[p.tag] = values;
-    if (dataStart > end) {
-      throw HeaderException(
-        'INDX entry tag ${p.tag} consumed past entry end',
-      );
-    }
   }
   return out;
 }
 
 /// Forward-reading variable-width int. Each byte contributes 7 bits;
 /// the byte with the high bit set marks the end of the integer.
-(int consumed, int value) _readVarWidth(Uint8List data, int offset) {
+(int consumed, int value) _readVarWidth(Uint8List data, int offset, int end) {
   var value = 0;
   var consumed = 0;
   while (true) {
-    if (offset + consumed >= data.length) {
+    if (offset + consumed >= end) {
       throw HeaderException(
         'variable-width int at offset $offset runs past buffer end',
       );

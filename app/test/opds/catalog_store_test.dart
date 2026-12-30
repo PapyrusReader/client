@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/opds/opds_catalog_store.dart';
 import 'package:papyrus/opds/opds_models.dart';
+import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 // The platform fake exercises the real SharedPreferences cache and write path.
 // ignore: depend_on_referenced_packages
@@ -30,6 +31,16 @@ class _FailingPreferences extends InMemorySharedPreferencesStore {
 
   bool rejectWrites = false;
   Object? writeError;
+  bool rejectRemoval = false;
+
+  @override
+  Future<bool> remove(String key) async {
+    if (rejectRemoval) {
+      throw StateError('Storage unavailable');
+    }
+
+    return super.remove(key);
+  }
 
   @override
   Future<bool> setValue(String valueType, String key, Object value) async {
@@ -84,6 +95,8 @@ void main() {
       credentials: const OpdsCredentials(username: 'alice', password: 'secret'),
     );
 
+    await store.setViewMode('server--alice', 'one', LibraryViewMode.list);
+    expect(store.viewMode('server--bob', 'one'), isNull);
     expect(store.load('server--alice').single.name, 'Private');
     expect(store.load('server--bob'), isEmpty);
     expect(store.load('local--guest'), isEmpty);
@@ -91,7 +104,34 @@ void main() {
     expect(await store.credentials('server--bob', 'one'), isNull);
     expect(prefs.getKeys().map(prefs.get).join(), isNot(contains('secret')));
     await store.remove('server--alice', 'one');
+    expect(store.viewMode('server--alice', 'one'), isNull);
     expect(store.load('server--alice'), isEmpty);
+    expect(secrets.values, isEmpty);
+
+    final builtin = BuiltInCatalog.defaults.first.id;
+    await store.setViewMode('server--alice', builtin, LibraryViewMode.grid);
+    await store.setViewMode('server--bob', builtin, LibraryViewMode.list);
+    await store.clearScope('server--alice');
+    expect(store.viewMode('server--alice', builtin), isNull);
+    expect(store.viewMode('server--bob', builtin), LibraryViewMode.list);
+  });
+
+  test('layout storage failures do not prevent catalog and credential removal', () async {
+    final platform = _FailingPreferences();
+    final secrets = MemorySecrets();
+    final store = OpdsCatalogStore(await failingPreferences(platform), secrets: secrets);
+    await store.save(
+      scope,
+      originA,
+      credentials: const OpdsCredentials(username: 'alice', password: 'secret'),
+    );
+
+    platform.writeError = StateError('Storage unavailable');
+    expect(await store.setViewMode(scope, originA.id, LibraryViewMode.list), isFalse);
+    platform.writeError = null;
+    platform.rejectRemoval = true;
+    await store.remove(scope, originA.id);
+    expect(store.load(scope), isEmpty);
     expect(secrets.values, isEmpty);
   });
 

@@ -3,7 +3,6 @@ import 'package:papyrus/opds/opds_feed_controls.dart';
 import 'package:papyrus/opds/opds_models.dart';
 import 'package:papyrus/opds/opds_filters.dart';
 import 'package:papyrus/providers/collection_grid_density.dart';
-import 'package:papyrus/providers/enums/library_view_mode.dart';
 import 'package:papyrus/widgets/library/collection_view_sheet.dart';
 import 'package:papyrus/widgets/library/collection_multi_choice_chip.dart';
 import 'package:papyrus/widgets/library/collection_choice_chip.dart';
@@ -32,15 +31,9 @@ class OpdsFilterRow extends StatelessWidget {
   final ValueChanged<OpdsLink> onSort;
 
   bool get _showView => feed.hasBooks || filters.base.hasBooks;
-  bool get _listView => _showView && view.viewMode == LibraryViewMode.list;
-  bool get _canClear =>
-      _listView || order != OpdsPageOrder.original || filters.selected.isNotEmpty || filters.hasCustomSort;
+  bool get _canClear => order != OpdsPageOrder.original || filters.selected.isNotEmpty || filters.hasCustomSort;
 
   void _clear() {
-    if (_listView) {
-      view.setViewMode(LibraryViewMode.grid);
-    }
-
     if (order != OpdsPageOrder.original) {
       onOrder(OpdsPageOrder.original);
     }

@@ -1,10 +1,7 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:epub_pro/epub_pro.dart';
 import 'package:html/dom.dart' as html_dom;
-import 'package:html/parser.dart' as html_parser;
-
 import 'package:kindle_unpack/kindle_unpack.dart';
 import 'package:koni_archive_core/koni_archive_core.dart'
     show EncryptedArchiveException;
@@ -12,11 +9,16 @@ import 'package:koni_archive_core/koni_archive_core.dart'
 import '../../formats/comic_document.dart';
 import '../../formats/reflow_document.dart';
 import 'epub_content.dart';
+import 'epub_fonts.dart';
+import 'epub_images.dart';
+import 'epub_package.dart';
+import 'epub_styles.dart';
 
 /// Pure Dart document session, shared by native isolates and browser workers.
 final class EpubProcessor {
   EpubBookRef? _book;
   List<EpubChapterRef> _spine = const [];
+  final _missing = <int>{};
   final Map<int, Map<String, Object?>> _chapters = {};
 
   Future<Map<String, Object?>> dispatch(
@@ -36,12 +38,25 @@ final class EpubProcessor {
         ),
       };
     }
+    if (command == 'font') {
+      return readEpubFont(_book!, argument as String);
+    }
+
+    if (command == 'image') {
+      final bytes = readEpubImage(_book!, argument as String);
+      // The web transport transfers ownership. Never detach the ZIP buffer.
+      return {
+        'bytes': bytes.buffer.lengthInBytes == bytes.length
+            ? bytes
+            : Uint8List.fromList(bytes),
+      };
+    }
     if (command == 'chapter') return _chapter(argument as int);
     throw ArgumentError('Unknown EPUB worker command: $command');
   }
 
   Future<Map<String, Object?>> _open(Uint8List bytes) async {
-    final book = await EpubReader.openBook(bytes);
+    final book = await openEpubPackage(bytes);
     final metadata = book.schema?.package?.metadata;
     if (metadata?.metaItems.any(
           (item) =>
@@ -56,7 +71,10 @@ final class EpubProcessor {
         'Fixed-layout EPUB documents are not supported.',
       );
     }
-    final chapters = book.getChapters();
+    final points = book.schema?.navigation?.navMap?.points;
+    // getChapters validates every optional navigation target against the raw
+    // manifest keys. A stale link must not prevent reading a valid spine.
+    late final chapters = book.getChapters();
     final package = book.schema?.package;
     final html = book.content?.html ?? {};
     final manifest = {
@@ -74,8 +92,7 @@ final class EpubProcessor {
       if (path == null) continue;
       if (item.isLinear) filteredSpine.add(spine.length);
 
-      // Keep missing manifest resources in order: opening that chapter should
-      // fail explicitly rather than silently skipping durable locator indices.
+      // Missing sections retain their indices so saved locations stay valid.
       final content = html[path];
       spine.add(
         EpubChapterRef(
@@ -113,38 +130,13 @@ final class EpubProcessor {
       };
     }
 
-    List<Map<String, Object?>> navigation(List<EpubNavigationPoint> points) {
-      final result = <Map<String, Object?>>[];
-      for (final point in points) {
-        final uri = Uri.tryParse(point.content?.source ?? '');
-        if (uri == null || uri.hasScheme) continue;
-        final path = Uri.decodeComponent(uri.path);
-        final index = spine.indexWhere((item) => item.contentFileName == path);
-        final children = navigation(point.childNavigationPoints);
-        if (index < 0) {
-          result.addAll(children);
-          continue;
-        }
-        final title = point.navigationLabels
-            .map((label) => label.text?.trim() ?? '')
-            .firstWhere((title) => title.isNotEmpty, orElse: () => 'Chapter');
-        result.add({
-          'title': title,
-          'index': index,
-          'anchor': uri.hasFragment ? Uri.decodeComponent(uri.fragment) : null,
-          'children': children,
-        });
-      }
-      return result;
-    }
-
-    final points = book.schema?.navigation?.navMap?.points;
     final tableOfContents = points == null || points.isEmpty
         ? chapters.map(toc).toList()
-        : navigation(points);
+        : epubNavigation(book, spine, points);
     _book = book;
     _spine = spine;
     _chapters.clear();
+    _missing.clear();
     final lengths = <int>[];
     final targets = await _pageTargets(book);
     final pages = <List<int>>[];
@@ -163,7 +155,8 @@ final class EpubProcessor {
         final content = collectEpubContent(sanitized, pageBreaks: breaks);
         final length = content['length'] as int;
         final anchors = content['anchors'] as Map<String, int>;
-        final chapterTargets = targets[chapter.contentFileName];
+        final chapterTargets =
+            targets[decodedEpubPath(chapter.contentFileName ?? '')];
 
         if (chapterTargets != null) {
           for (final entry in chapterTargets.entries) {
@@ -179,16 +172,28 @@ final class EpubProcessor {
 
         lengths.add(length);
       } catch (_) {
-        // Keep broken resources in the spine; visiting them still reports the
-        // original chapter error instead of shifting durable locator indices.
+        // Distinguish an absent ZIP entry from a corrupt or unsupported file.
+        // Leave genuine parsing errors to the foreground chapter request.
+        final file = html[chapter.contentFileName];
+        if (file != null) {
+          try {
+            file.getContentFileEntry();
+          } on Exception {
+            _missing.add(lengths.length);
+          }
+        }
         lengths.add(0);
       }
 
       start += lengths.last > 0 ? lengths.last : 1;
     }
 
+    if (_missing.length == spine.length) {
+      throw const FormatException('All EPUB sections are missing.');
+    }
     return {
       'count': spine.length,
+      'paths': [for (final chapter in spine) chapter.contentFileName ?? ''],
       if (filteredSpine.isNotEmpty &&
           filteredSpine.last >= filteredSpine.length)
         'filteredSpine': filteredSpine,
@@ -233,7 +238,7 @@ final class EpubProcessor {
         final source = await book.content?.allFiles[path]?.readContentAsText();
 
         if (source == null || (ncx && !source.contains('pageList'))) continue;
-        final document = html_parser.parse(source);
+        final document = parseEpubMarkup(source);
 
         if (ncx) {
           // Read the original links. Some decoded NCX targets retain only labels.
@@ -289,10 +294,28 @@ final class EpubProcessor {
     if (_book == null || index < 0 || index >= _spine.length) {
       throw const FormatException('Chapter is outside the EPUB spine.');
     }
+    if (_missing.contains(index)) {
+      // A notice is navigable but contributes no text or reading coverage.
+      const notice = 'This section is missing from the EPUB file.';
+      return {
+        'missing': true,
+        'html': '<p>$notice</p>',
+        'length': 0,
+        'anchors': <String, int>{},
+        'blocks': [
+          {'kind': 'missing', 'offset': 0, 'length': 0, 'alt': notice},
+        ],
+      };
+    }
     final chapter = _spine[index];
     final raw = await chapter.readHtmlContent();
-    final sanitized = await _sanitize(raw, chapter, _book!);
-    final content = collectEpubContent(sanitized);
+    final styles = EpubStyles(
+      chapterPath: chapter.contentFileName ?? '',
+      resolveImage: (base, source) => epubBackgroundImage(_book!, base, source),
+    );
+
+    final sanitized = await _sanitize(raw, chapter, _book!, styles: styles);
+    final content = collectEpubContent(sanitized, styles: styles);
     final result = <String, Object?>{'html': sanitized, ...content};
     _chapters[index] = result;
     // Bound by both count and encoded chapter size; a large chapter is returned
@@ -308,13 +331,68 @@ final class EpubProcessor {
     return result;
   }
 
+  Future<void> _readStyles(
+    html_dom.Document document,
+    EpubStyles styles,
+    String path,
+    EpubBookRef book,
+  ) async {
+    var remaining = 512 * 1024;
+
+    for (final element in document.querySelectorAll(
+      'style, link[rel~="stylesheet"]',
+    )) {
+      if (element.attributes['media'] == 'print') {
+        continue;
+      }
+
+      if (element.localName == 'style') {
+        final source = element.text;
+
+        if (source.length <= remaining) {
+          remaining -= source.length;
+          styles.add(source, path);
+        }
+
+        continue;
+      }
+
+      final uri = Uri.tryParse(element.attributes['href'] ?? '');
+
+      if (uri == null ||
+          uri.hasScheme ||
+          uri.hasAuthority ||
+          uri.path.isEmpty) {
+        continue;
+      }
+
+      try {
+        final resolved = _resolvePath(path, Uri.decodeComponent(uri.path));
+        final file = book.content?.css[resolved];
+
+        if (file == null || file.getContentFileEntry().size > remaining) {
+          continue;
+        }
+
+        final source = await file.readContentAsText();
+        remaining -= source.length;
+        styles.add(source, resolved);
+      } catch (_) {
+        // Missing or malformed optional resources do not invalidate the text.
+      }
+    }
+  }
+
   Future<String> _sanitize(
     String raw,
     EpubChapterRef chapter,
     EpubBookRef book, {
     bool embedImages = true,
+    EpubStyles? styles,
   }) async {
-    final document = html_parser.parse(raw);
+    final document = parseEpubMarkup(raw);
+    final images = EpubImages(book);
+
     // Gutenberg and Calibre commonly wrap a raster cover in an SVG image.
     // Normalize that wrapper before applying the regular image sanitizer.
     for (final svg in document.querySelectorAll('svg').toList()) {
@@ -360,6 +438,10 @@ final class EpubProcessor {
       svg.replaceWith(replacement);
     }
 
+    if (styles != null) {
+      await _readStyles(document, styles, chapter.contentFileName ?? '', book);
+    }
+
     const blockedTags = {
       'script',
       'form',
@@ -400,11 +482,18 @@ final class EpubProcessor {
                 .map((entry) => entry.value)
                 .firstOrNull
           : element.attributes['src'];
+      if (element.localName == 'hr') {
+        styles?.rememberRuleStyle(element.attributes['style']);
+      }
+
       _sanitizeAttributes(element);
       if (element.localName != 'img' && !isSvgImage) {
         continue;
       }
 
+      element.attributes.remove('data-papyrus-image');
+      element.attributes.remove('data-papyrus-width');
+      element.attributes.remove('data-papyrus-aspect');
       final source = imageSource?.trim();
       final uri = source == null ? null : Uri.tryParse(source);
       if (source == null ||
@@ -422,24 +511,20 @@ final class EpubProcessor {
       );
       final image = book.content?.images.entries
           .where((entry) => _normalized(entry.key) == _normalized(resolved))
-          .map((entry) => entry.value)
           .firstOrNull;
       if (image == null) {
         element.remove();
         continue;
       }
 
-      final mime = image.contentMimeType ?? 'application/octet-stream';
+      final mime = image.value.contentMimeType ?? 'application/octet-stream';
       if (!mime.toLowerCase().startsWith('image/')) {
         element.remove();
         continue;
       }
-      if (embedImages) {
-        final bytes = await image.readContent();
-        element.attributes[isSvgImage ? 'href' : 'src'] =
-            'data:$mime;base64,${base64Encode(bytes)}';
-      }
+      if (embedImages) images.add(element, image.key);
     }
+    images.apply();
     return document.outerHtml;
   }
 

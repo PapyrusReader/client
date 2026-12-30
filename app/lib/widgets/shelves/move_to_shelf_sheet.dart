@@ -225,7 +225,13 @@ class _MoveToShelfSheetState extends State<MoveToShelfSheet> with PersistentSave
       return placeholder;
     }
 
-    return CoverImage(bookId: book.id, imageUrl: book.coverUrl, mediaId: book.coverMediaId, placeholder: placeholder);
+    return CoverImage(
+      thumbnail: true,
+      bookId: book.id,
+      imageUrl: book.coverUrl,
+      mediaId: book.coverMediaId,
+      placeholder: placeholder,
+    );
   }
 
   Widget _buildEmptyState(BuildContext context) {
@@ -337,7 +343,7 @@ class _MoveToShelfSheetState extends State<MoveToShelfSheet> with PersistentSave
           description: description,
           colorHex: colorHex,
           icon: icon,
-          sortOrder: dataStore.shelves.length,
+          sortOrder: dataStore.shelfCount,
           createdAt: now,
           updatedAt: now,
         );

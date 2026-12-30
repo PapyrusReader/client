@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/auth/auth_hero_panel.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 
 /// Mobile auth layout with a scrolling hero and a form that fills available space.
 class MobileAuthLayout extends StatelessWidget {
@@ -10,6 +11,7 @@ class MobileAuthLayout extends StatelessWidget {
 
   /// The form widget (login form, register form, etc.)
   final Widget form;
+  final String? formError;
 
   /// Widgets placed below the form (divider, social button, switch link).
   final List<Widget> footer;
@@ -28,6 +30,7 @@ class MobileAuthLayout extends StatelessWidget {
     this.headingIcon,
     required this.subtitle,
     required this.form,
+    this.formError,
     required this.footer,
     this.bottomActions = const [],
     this.showHeader = true,
@@ -76,7 +79,8 @@ class MobileAuthLayout extends StatelessWidget {
                                 style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                               ),
                             ),
-                            SizedBox(height: headerBottomSpacing),
+                            SizedBox(height: formError == null ? headerBottomSpacing : Spacing.sm),
+                            FormError(formError),
                           ],
                           form,
                           ...footer,
@@ -104,6 +108,7 @@ class DesktopAuthLayout extends StatefulWidget {
 
   /// The form widget (login form, register form, etc.)
   final Widget form;
+  final String? formError;
 
   /// Widgets placed below the form (divider, social button, switch link).
   final List<Widget> footer;
@@ -119,6 +124,7 @@ class DesktopAuthLayout extends StatefulWidget {
     this.headingIcon,
     required this.subtitle,
     required this.form,
+    this.formError,
     required this.footer,
     this.showHeader = true,
     this.announceSubtitle = false,
@@ -182,7 +188,8 @@ class _DesktopAuthLayoutState extends State<DesktopAuthLayout> {
                         style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                       ),
                     ),
-                    SizedBox(height: widget.headerBottomSpacing),
+                    SizedBox(height: widget.formError == null ? widget.headerBottomSpacing : Spacing.sm),
+                    FormError(widget.formError),
                   ],
                   widget.form,
                   ...widget.footer,

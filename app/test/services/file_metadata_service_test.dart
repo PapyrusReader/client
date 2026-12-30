@@ -12,6 +12,15 @@ void main() {
     service = FileMetadataService();
   });
 
+  test('CBR metadata extraction never overwrites the original source path', () async {
+    final folder = await Directory.systemTemp.createTemp('papyrus_source_');
+    addTearDown(() => folder.delete(recursive: true));
+    final file = File('${folder.path}/source.cbr');
+    await file.writeAsString('original');
+    await service.extractMetadata(Uint8List(20), file.path);
+    expect(await file.readAsString(), 'original');
+  });
+
   Uint8List? loadTestFile(String name) {
     final file = File('test/data/files/$name');
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/library/library_filter_fields.dart';
 import 'package:papyrus/widgets/shared/app_motion_control.dart';
 
 class CollectionFilterChip extends StatelessWidget {
@@ -25,7 +26,9 @@ class CollectionFilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isEink = isLibraryFilterEinkTheme(theme);
     final foregroundColor = isSelected ? colorScheme.onSecondaryContainer : colorScheme.onSurfaceVariant;
 
     return AppMotionControl(
@@ -64,8 +67,10 @@ class CollectionFilterChip extends StatelessWidget {
           ),
           labelStyle: TextStyle(color: foregroundColor, fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal),
           backgroundColor: isSelected ? colorScheme.secondaryContainer : colorScheme.surfaceContainerLow,
-          side: BorderSide(color: isSelected ? colorScheme.secondaryContainer : colorScheme.outlineVariant),
-          shape: const StadiumBorder(),
+          side: isEink
+              ? theme.chipTheme.side
+              : BorderSide(color: isSelected ? colorScheme.secondaryContainer : colorScheme.outlineVariant),
+          shape: isEink ? const RoundedRectangleBorder() : const StadiumBorder(),
           onPressed: onPressed,
         ),
       ),
@@ -77,19 +82,15 @@ class CollectionFilterRow extends StatelessWidget {
   const CollectionFilterRow({
     super.key,
     required this.chips,
-    this.height,
     this.gridAvailableWidth,
     this.horizontalPadding,
     this.onClear,
-    this.clearButtonShape,
   });
 
   final List<({String id, Widget child})> chips;
-  final double? height;
   final ValueNotifier<double>? gridAvailableWidth;
   final double? horizontalPadding;
   final VoidCallback? onClear;
-  final OutlinedBorder? clearButtonShape;
 
   @override
   Widget build(BuildContext context) {
@@ -143,7 +144,7 @@ class CollectionFilterRow extends StatelessWidget {
                 minimumSize: const Size(0, TouchTargets.mobileMin),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 visualDensity: VisualDensity.compact,
-                shape: clearButtonShape,
+                shape: isLibraryFilterEinkTheme(Theme.of(context)) ? const RoundedRectangleBorder() : null,
               ),
               icon: const Icon(Icons.filter_alt_off_outlined, size: IconSizes.small),
               label: const Text('Clear all'),
@@ -154,7 +155,7 @@ class CollectionFilterRow extends StatelessWidget {
     ];
 
     return SizedBox(
-      height: height ?? _chipHeight(context),
+      height: _chipHeight(context),
       child: AnimatedSwitcher(
         key: ValueKey(AppMotion.disabled(context)),
         duration: AppMotion.duration(context, AnimationDurations.standard),

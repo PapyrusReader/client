@@ -1,19 +1,26 @@
+import 'dart:async';
 import 'dart:convert';
-import 'package:papyrus/data/repositories/reading_timer_repository.dart';
-import 'package:papyrus/timer/reading_timer.dart';
-import 'package:papyrus/providers/enums/library_reading_status.dart';
-import 'package:papyrus/powersync/tracking_schema_version.dart';
-import 'package:papyrus/data/repositories/tracking_repository.dart';
-import 'package:papyrus/models/reading_goal.dart';
-import 'package:papyrus/models/reading_activity.dart';
-import 'package:papyrus/models/goal_period_record.dart';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
+import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
+import 'package:papyrus/data/repositories/reading_timer_repository.dart';
+import 'package:papyrus/data/repositories/tracking_repository.dart';
 import 'package:papyrus/models/book.dart';
+import 'package:papyrus/models/goal_period_record.dart';
+import 'package:papyrus/models/reading_activity.dart';
+import 'package:papyrus/models/reading_goal.dart';
+import 'package:papyrus/powersync/activity_history.dart';
 import 'package:papyrus/powersync/library_row_mapper.dart';
 import 'package:papyrus/powersync/powersync_book_mapper.dart';
+import 'package:papyrus/powersync/removed_books.dart';
+import 'package:papyrus/powersync/tracking_schema_version.dart';
+import 'package:papyrus/providers/enums/library_reading_status.dart';
+import 'package:papyrus/timer/reading_timer.dart';
 import 'package:powersync/powersync.dart';
 import 'package:sqlite_async/sqlite_async.dart';
+import 'package:uuid/uuid.dart';
 
 /// A handle bound to one opened library, invalidated before a profile switch.
 class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, ReadingTimerRepository {
@@ -21,7 +28,17 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
   final Future<void> Function() onWrite;
   final String? profileId;
   bool supportsStatisticsReset = false;
-  bool active = true;
+  bool supportsArchivedGoalDeletion = false;
+  bool _active = true;
+  StreamIterator<bool>? _replacement;
+  bool get active => _active;
+
+  set active(bool value) {
+    _active = value;
+    if (!value) unawaited(_replacement?.cancel());
+  }
+
+  bool restoring = false;
   int trackingSchemaVersion = 0;
   bool get trackingSupported => trackingSchemaVersion == currentTrackingSchemaVersion;
   set trackingSupported(bool value) => trackingSchemaVersion = value ? currentTrackingSchemaVersion : 0;
@@ -29,7 +46,10 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
   @override
   bool get isCurrent => active;
 
-  LibraryDatabase(this.database, this.onWrite, {this.profileId});
+  final Future<bool> Function(String attempt)? resolveRestore;
+  final Future<void> Function()? onRestoreFinished;
+
+  LibraryDatabase(this.database, this.onWrite, {this.profileId, this.resolveRestore, this.onRestoreFinished});
 
   late final shelves = SqlEntityRepository(this, shelfRowMapper);
   late final tags = SqlEntityRepository(this, tagRowMapper);
@@ -46,17 +66,153 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     }
   }
 
+  static Future<void> clearLocalData(SqliteWriteContext tx) async {
+    await tx.execute('DELETE FROM reading_timer');
+    await tx.execute('DELETE FROM reading_timers');
+
+    for (final table in libraryTableNames.reversed) {
+      await tx.execute('DELETE FROM $table');
+    }
+  }
+
   Future<void> write(Future<void> Function(SqliteWriteContext) action) async {
     checkActive();
 
     await database.writeTransaction((tx) async {
       checkActive();
+      if (restoring) {
+        throw StateError('Wait for your restored library to finish syncing before making changes.');
+      }
       await action(tx);
     });
 
     if (active) {
-      await onWrite();
+      try {
+        await onWrite();
+      } catch (error) {
+        // The transaction has committed. A failed status refresh must not cause a retry.
+        debugPrint('Could not refresh pending library writes: $error');
+      }
     }
+  }
+
+  // The server assigns new IDs on restore. The statistics reset keeps its
+  // account ID, so use its server-assigned modification time instead.
+  static final _restoreKeys = {
+    for (final name in libraryTableNames)
+      if (name != 'tracking_staging') name: name == 'statistics_resets' ? 'updated_at' : 'id',
+  };
+  static final _previousRows = _restoreKeys.entries
+      .map((entry) => '(SELECT json_group_array(${entry.value}) FROM ${entry.key}) AS ${entry.key}')
+      .join(', ');
+  static final _remainingRows = _restoreKeys.entries
+      .map((entry) => 'SELECT 1 FROM ${entry.key} WHERE ${entry.value} IN (SELECT value FROM json_each(?))')
+      .join(' UNION ALL ');
+
+  Future<void> replaceFromServer({
+    required Future<Set<String>> Function(SqliteWriteContext) prepare,
+    required Future<bool> Function(String attempt) replace,
+    required Future<void> Function(Set<String>) clearDownloads,
+  }) async {
+    final attempt = const Uuid().v4();
+    final (previous, downloads) = await database.writeTransaction((tx) async {
+      checkActive();
+      if (restoring) throw StateError('A restore is already in progress.');
+      final ids = await prepare(tx);
+      final keys = await tx.get('SELECT $_previousRows');
+      final previous = [for (final name in _restoreKeys.keys) keys[name]];
+      await tx.execute(
+        "INSERT INTO account_restore (id, attempt, previous_rows, downloads) VALUES ('pending', ?, ?, ?)",
+        [attempt, jsonEncode(previous), jsonEncode(ids.toList())],
+      );
+      return (previous, ids);
+    });
+    restoring = true;
+    final bool acknowledged;
+    try {
+      acknowledged = await replace(attempt);
+    } catch (_) {
+      // Validation and explicit rejection leave the original library intact.
+      await _releaseRestore();
+      rethrow;
+    }
+
+    await _finishReplacement(previous, () => clearDownloads(downloads), acknowledged ? null : attempt).timeout(
+      const Duration(seconds: 30),
+      onTimeout: () {
+        throw StateError('Restore pending. Reconnect to finish syncing.');
+      },
+    );
+  }
+
+  Future<void> resumeAccountRestore(Future<void> Function(Set<String>) clearDownloads) async {
+    final row = await database.getOptional("SELECT * FROM account_restore WHERE id = 'pending'");
+    if (row == null) return;
+    final previous = jsonDecode(row['previous_rows'] as String) as List;
+    final downloads = (jsonDecode(row['downloads'] as String) as List).cast<String>().toSet();
+    restoring = true;
+    unawaited(
+      _finishReplacement(previous, () => clearDownloads(downloads), row['attempt'] as String?).catchError((
+        Object error,
+      ) {
+        if (active) debugPrint('Could not finish the pending restore: $error');
+      }),
+    );
+  }
+
+  Future<void> _releaseRestore() async {
+    await database.execute("DELETE FROM account_restore WHERE id = 'pending'");
+    restoring = false;
+    if (active) await onRestoreFinished?.call();
+  }
+
+  Future<bool> _resolveAttempt(String attempt) async {
+    final resolve = resolveRestore;
+    if (resolve == null) throw StateError('No account restore resolver.');
+    while (active) {
+      try {
+        return await resolve(attempt);
+      } catch (_) {
+        await Future<void>.delayed(const Duration(seconds: 10));
+      }
+    }
+    throw StateError('Library closed before restore completed.');
+  }
+
+  Future<void> _finishReplacement(
+    List<Object?> previous,
+    Future<void> Function() clearDownloads,
+    String? attempt,
+  ) async {
+    if (attempt != null && !await _resolveAttempt(attempt)) {
+      checkActive();
+      await _releaseRestore();
+      throw StateError('Restore was cancelled. Your library is unchanged.');
+    }
+    checkActive();
+    // A restart can also resolve the original attempt if this update fails.
+    try {
+      await database.execute("UPDATE account_restore SET attempt = NULL WHERE id = 'pending'");
+    } catch (error) {
+      debugPrint('Could not save restore acknowledgement: $error');
+    }
+    final pending = database.watch(
+      '$_remainingRows LIMIT 1',
+      parameters: previous,
+      triggerOnTables: _restoreKeys.keys.toList(),
+    );
+    checkActive();
+    final changes = _replacement = StreamIterator(pending.map((rows) => rows.isEmpty).where((applied) => applied));
+    try {
+      if (!await changes.moveNext()) throw StateError('Library closed before restore completed.');
+    } finally {
+      _replacement = null;
+      await changes.cancel();
+    }
+    checkActive();
+    await database.execute('DELETE FROM local_removed_books');
+    await _releaseRestore();
+    if (active) await clearDownloads();
   }
 
   Future<void> upsert(String table, Map<String, Object?> row, {Map<String, Object?>? previous}) =>
@@ -143,24 +299,40 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     }
   }
 
-  Future<void> delete(String table, String id) => write((tx) async {
-    if (table == 'books') {
-      for (final dependent in ['notes', 'annotations', 'bookmarks', 'book_shelves', 'book_tags']) {
-        await tx.execute('DELETE FROM $dependent WHERE book_id = ?', [id]);
-      }
-    } else if (table == 'shelves') {
-      await tx.execute('DELETE FROM book_shelves WHERE shelf_id = ?', [id]);
+  late final removedBooks = RemovedBooks(synced: profileId != null);
 
-      await tx.execute('UPDATE shelves SET parent_shelf_id = NULL, updated_at = ? WHERE parent_shelf_id = ?', [
-        DateTime.now().toUtc().toIso8601String(),
-        id,
-      ]);
-    } else if (table == 'tags') {
-      await tx.execute('DELETE FROM book_tags WHERE tag_id = ?', [id]);
+  Future<void> deleteBooks(Map<String, String?> thumbnails) => write((tx) async {
+    final ids = jsonEncode(thumbnails.keys.toList());
+    await removedBooks.retain(tx, ids, await _statisticsResetAt(tx), thumbnails);
+
+    for (final dependent in ['notes', 'annotations', 'bookmarks', 'book_shelves', 'book_tags']) {
+      await tx.execute('DELETE FROM $dependent WHERE book_id IN (SELECT value FROM json_each(?))', [ids]);
     }
 
-    await tx.execute('DELETE FROM $table WHERE id = ?', [id]);
+    await tx.execute('DELETE FROM books WHERE id IN (SELECT value FROM json_each(?))', [ids]);
+    checkActive();
   });
+
+  Future<void> delete(String table, String id, {String? thumbnail}) {
+    if (table == 'books') {
+      return deleteBooks({id: thumbnail});
+    }
+
+    return write((tx) async {
+      if (table == 'shelves') {
+        await tx.execute('DELETE FROM book_shelves WHERE shelf_id = ?', [id]);
+
+        await tx.execute('UPDATE shelves SET parent_shelf_id = NULL, updated_at = ? WHERE parent_shelf_id = ?', [
+          DateTime.now().toUtc().toIso8601String(),
+          id,
+        ]);
+      } else if (table == 'tags') {
+        await tx.execute('DELETE FROM book_tags WHERE tag_id = ?', [id]);
+      }
+
+      await tx.execute('DELETE FROM $table WHERE id = ?', [id]);
+    });
+  }
 
   @override
   Future<void> updateMemberships({
@@ -211,7 +383,10 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
   // server corrections can reuse an ID with a different payload.
   Map<String, (String, ReadingActivity)> _activityCache = {};
 
-  Future<LibrarySnapshot> snapshot() => database.readTransaction((tx) async {
+  Future<LibrarySnapshot> snapshot({bool indexed = false}) =>
+      database.readTransaction((tx) => readSnapshot(tx, indexed: indexed));
+
+  Future<LibrarySnapshot> readSnapshot(SqliteReadContext tx, {bool indexed = false}) async {
     Future<List<T>> rows<T>(LibraryRowMapper<T> mapper) async => (await tx.getAll(
       'SELECT * FROM ${mapper.table}',
     )).map((row) => mapper.fromRow(Map<String, dynamic>.from(row))).toList();
@@ -257,10 +432,24 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
       return next.values.map((row) => row.$2).toList();
     }
 
+    final cutoff = await _statisticsResetAt(tx);
+    final history = LocalActivityHistory(database, cutoff, checkActive);
+    final index = indexed ? await history.index(tx) : null;
+    final ledger = index?.completions ?? await activities();
+    final readIds =
+        index?.books ??
+        {
+          for (final entry in ledger)
+            if (entry.kind != 'reversal' && (cutoff == null || entry.endTime.isAfter(cutoff))) entry.bookId,
+        };
+
     return LibrarySnapshot(
-      statisticsResetAt: await _statisticsResetAt(tx),
+      history: indexed ? history : null,
+      readBookIds: readIds,
+      removedBooks: await removedBooks.load(tx, readIds, cutoff),
+      statisticsResetAt: cutoff,
       goals: await trackingRows('reading_goals', ReadingGoal.fromJson),
-      activities: await activities(),
+      activities: ledger,
       goalPeriods: await trackingRows('goal_periods', GoalPeriodRecord.fromJson),
       books: (await tx.getAll(
         'SELECT * FROM books ORDER BY added_at DESC',
@@ -273,7 +462,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
       bookShelves: await rows(bookShelfRowMapper),
       bookTags: await rows(bookTagRowMapper),
     );
-  });
+  }
 
   Future<DateTime?> _statisticsResetAt(SqliteReadContext tx) async {
     final rows = await tx.getAll(
@@ -293,7 +482,12 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     return latest;
   }
 
-  Future<void> enableTracking({int schemaVersion = currentTrackingSchemaVersion, bool statisticsReset = false}) async {
+  Future<void> enableTracking({
+    int schemaVersion = currentTrackingSchemaVersion,
+    bool statisticsReset = false,
+    bool archivedGoalDeletion = false,
+  }) async {
+    final previousDeletion = supportsArchivedGoalDeletion;
     final previousReset = supportsStatisticsReset;
     final previous = trackingSchemaVersion;
 
@@ -302,19 +496,20 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
         trackingSchemaVersion = schemaVersion;
 
         supportsStatisticsReset = statisticsReset;
+        supportsArchivedGoalDeletion = archivedGoalDeletion;
 
         final staged = await tx.getAll('SELECT * FROM tracking_staging ORDER BY table_name DESC');
 
         for (final table in trackingTableNames) {
-          if (!_canUploadTrackingTable(table)) {
-            continue;
-          }
-
           for (final row in staged.where((row) => row['table_name'] == table)) {
             final payload = Map<String, dynamic>.from(jsonDecode(row['payload'] as String) as Map);
+            final deleted = row['deleted'] == 1;
+            if (!trackingCapability.allows(table, deleting: deleted, archived: payload['is_archived'] == true)) {
+              continue;
+            }
 
-            if (row['deleted'] == 1) {
-              await tx.execute('DELETE FROM $table WHERE id = ?', [row['row_id']]);
+            if (deleted) {
+              await _replayGoalDeletion(tx, table, payload);
             } else {
               if (table == 'statistics_resets') {
                 payload['reset_at'] = (await _statisticsResetAt(tx))!.toIso8601String();
@@ -330,12 +525,33 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     } catch (_) {
       trackingSchemaVersion = previous;
       supportsStatisticsReset = previousReset;
+      supportsArchivedGoalDeletion = previousDeletion;
       rethrow;
     }
   }
 
-  bool _canUploadTrackingTable(String table) =>
-      table == 'statistics_resets' ? supportsStatisticsReset : trackingSupported;
+  Future<void> _replayGoalDeletion(SqliteWriteContext tx, String table, Map<String, dynamic> payload) async {
+    final id = payload['id'] as String;
+
+    // The server preserves an active goal's last period. Send the archive rule
+    // before its deletion in the same transaction so it stays removed.
+    if (table == 'reading_goals' && payload['is_archived'] == true) {
+      await _trackingRow(tx, table, payload, force: true);
+    }
+
+    if (await tx.getOptional('SELECT id FROM $table WHERE id = ?', [id]) != null) {
+      await tx.execute('DELETE FROM $table WHERE id = ?', [id]);
+    } else if (table == 'reading_goals' || table == 'goal_periods') {
+      // An SQL delete affecting zero rows would enqueue nothing.
+      await tx.execute('INSERT INTO goal_deletions (id, target_table) VALUES (?, ?)', [id, table]);
+    }
+  }
+
+  TrackingCapability get trackingCapability => (
+    version: trackingSchemaVersion,
+    statisticsReset: supportsStatisticsReset,
+    archivedGoalDeletion: supportsArchivedGoalDeletion,
+  );
 
   Future<void> _trackingRow(
     SqliteWriteContext tx,
@@ -347,10 +563,19 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     final id = payload['id'] as String;
 
     final staged = deleted
-        ? await tx.getOptional('SELECT id FROM tracking_staging WHERE id = ?', ['$table:$id'])
+        ? await tx.getOptional('SELECT payload FROM tracking_staging WHERE id = ?', ['$table:$id'])
         : null;
 
-    if (!_canUploadTrackingTable(table) || staged != null) {
+    if (deleted && table == 'reading_goals') {
+      final goal = staged ?? await tx.getOptional('SELECT payload FROM reading_goals WHERE id = ?', [id]);
+      if (goal != null) {
+        final definition = jsonDecode(goal['payload'] as String) as Map<String, dynamic>;
+        if (definition['is_archived'] == true) payload = definition;
+      }
+    }
+
+    if (!trackingCapability.allows(table, deleting: deleted, archived: payload['is_archived'] == true) ||
+        staged != null) {
       await tx.execute(
         'INSERT OR REPLACE INTO tracking_staging (id, table_name, row_id, payload, deleted) VALUES (?, ?, ?, ?, ?)',
         ['$table:$id', table, id, jsonEncode(payload), deleted ? 1 : 0],
@@ -562,6 +787,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     List<GoalPeriodRecord> periods = const [],
     DateTime? statisticsResetAt,
     String? deleteGoalId,
+    String? deleteArchivedPeriodId,
     Book? book,
     Book? previousBook,
     ReadingActivity? readerCompletion,
@@ -572,6 +798,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
       final latest = await _statisticsResetAt(tx);
 
       if (latest == null || statisticsResetAt.isAfter(latest)) {
+        await removedBooks.prune(tx, statisticsResetAt);
         await _trackingRow(tx, 'statistics_resets', {
           'id': profileId ?? '00000000-0000-0000-0000-000000000000',
           'reset_at': statisticsResetAt.toUtc().toIso8601String(),
@@ -639,6 +866,10 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
       await _trackingRow(tx, 'goal_periods', period.toJson());
     }
 
+    if (deleteArchivedPeriodId != null) {
+      await _trackingRow(tx, 'goal_periods', {'id': deleteArchivedPeriodId}, deleted: true);
+    }
+
     if (deleteGoalId != null) {
       await _trackingRow(tx, 'reading_goals', {'id': deleteGoalId}, deleted: true);
     }
@@ -682,7 +913,7 @@ class SqlEntityRepository<T> implements EntityRepository<T> {
   Future<void> delete(String id) => library.delete(mapper.table, id);
 }
 
-class ScopedBooks implements EditableBookRepository {
+class ScopedBooks implements EditableBookRepository, BookHistoryWriter, BulkBookRepository {
   final LibraryDatabase library;
   ScopedBooks(this.library);
 
@@ -709,5 +940,11 @@ class ScopedBooks implements EditableBookRepository {
       library.upsert('books', PowerSyncBookMapper.toRow(book), previous: PowerSyncBookMapper.toRow(previous));
 
   @override
-  Future<void> delete(String id) => library.delete('books', id);
+  Future<void> delete(String id) => deleteBooks({id: null});
+
+  @override
+  Future<void> deleteWithThumbnail(String id, String thumbnail) => deleteBooks({id: thumbnail});
+
+  @override
+  Future<void> deleteBooks(Map<String, String?> thumbnails) => library.deleteBooks(thumbnails);
 }

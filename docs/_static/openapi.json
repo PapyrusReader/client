@@ -8,6 +8,18 @@
             "minLength": 1,
             "title": "Authorization Token",
             "type": "string"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
           }
         },
         "required": [
@@ -46,6 +58,11 @@
             "format": "date-time",
             "title": "Expires At",
             "type": "string"
+          },
+          "two_factor": {
+            "default": false,
+            "title": "Two Factor",
+            "type": "boolean"
           },
           "user_id": {
             "format": "uuid",
@@ -163,6 +180,18 @@
             ],
             "title": "Client Type",
             "type": "string"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
           },
           "device_label": {
             "anyOf": [
@@ -1317,6 +1346,7 @@
             "items": {
               "$ref": "#/components/schemas/BookCreate"
             },
+            "maxItems": 100,
             "title": "Books",
             "type": "array"
           }
@@ -1611,6 +1641,20 @@
           "payload"
         ],
         "title": "Body_create_support_issue_v1_support_issues_post",
+        "type": "object"
+      },
+      "Body_restore_backup_v1_sync_backup__owner__post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_restore_backup_v1_sync_backup__owner__post",
         "type": "object"
       },
       "Body_upload_avatar_v1_users_me_avatar_post": {
@@ -2475,6 +2519,29 @@
         "title": "BookCreate",
         "type": "object"
       },
+      "BookFormat": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "extension": {
+            "title": "Extension",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "size_bytes",
+          "extension"
+        ],
+        "title": "BookFormat",
+        "type": "object"
+      },
       "BookList": {
         "description": "Paginated book list response.",
         "properties": {
@@ -2494,6 +2561,42 @@
           "pagination"
         ],
         "title": "BookList",
+        "type": "object"
+      },
+      "BookSizeRange": {
+        "description": "The lower bound is inclusive and the upper bound is exclusive.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bytes"
+          },
+          "min_bytes": {
+            "title": "Min Bytes",
+            "type": "integer"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "size_bytes",
+          "min_bytes",
+          "max_bytes"
+        ],
+        "title": "BookSizeRange",
         "type": "object"
       },
       "BookSummary": {
@@ -2949,6 +3052,18 @@
       "ChangePasswordRequest": {
         "description": "Password change request.",
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
           "current_password": {
             "title": "Current Password",
             "type": "string"
@@ -3809,6 +3924,11 @@
           "file_storage": {
             "$ref": "#/components/schemas/FileStorageSettings"
           },
+          "supports_archived_goal_deletion": {
+            "default": true,
+            "title": "Supports Archived Goal Deletion",
+            "type": "boolean"
+          },
           "supports_statistics_reset": {
             "default": true,
             "title": "Supports Statistics Reset",
@@ -3905,6 +4025,28 @@
           "used_bytes"
         ],
         "title": "DirectoryUser",
+        "type": "object"
+      },
+      "EndSessions": {
+        "properties": {
+          "target": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "const": "others",
+                "type": "string"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "EndSessions",
         "type": "object"
       },
       "EndpointKind": {
@@ -4042,6 +4184,20 @@
         ],
         "title": "ExportFormat",
         "type": "string"
+      },
+      "FactorProof": {
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "FactorProof",
+        "type": "object"
       },
       "FileFormat": {
         "description": "Supported ebook file formats.",
@@ -4390,6 +4546,49 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "LoginProof": {
+        "properties": {
+          "challenge": {
+            "maxLength": 256,
+            "title": "Challenge",
+            "type": "string"
+          },
+          "client_type": {
+            "default": "unknown",
+            "enum": [
+              "mobile",
+              "desktop",
+              "web",
+              "unknown"
+            ],
+            "title": "Client Type",
+            "type": "string"
+          },
+          "code": {
+            "maxLength": 64,
+            "title": "Code",
+            "type": "string"
+          },
+          "device_label": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Label"
+          }
+        },
+        "required": [
+          "code",
+          "challenge"
+        ],
+        "title": "LoginProof",
+        "type": "object"
+      },
       "LoginRequest": {
         "description": "User login request.",
         "properties": {
@@ -4554,6 +4753,29 @@
           "available_bytes"
         ],
         "title": "MediaUsageResponse",
+        "type": "object"
+      },
+      "MediaVolume": {
+        "properties": {
+          "available_bytes": {
+            "title": "Available Bytes",
+            "type": "integer"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "used_bytes": {
+            "title": "Used Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_bytes",
+          "used_bytes",
+          "available_bytes"
+        ],
+        "title": "MediaVolume",
         "type": "object"
       },
       "MessageResponse": {
@@ -5196,6 +5418,44 @@
           "has_prev"
         ],
         "title": "Pagination",
+        "type": "object"
+      },
+      "Pairing": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "ticket": {
+            "maxLength": 4096,
+            "title": "Ticket",
+            "type": "string"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "key",
+          "uri"
+        ],
+        "title": "Pairing",
+        "type": "object"
+      },
+      "PendingSetup": {
+        "properties": {
+          "ticket": {
+            "maxLength": 4096,
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket"
+        ],
+        "title": "PendingSetup",
         "type": "object"
       },
       "PendingVerificationResponse": {
@@ -5951,6 +6211,28 @@
         "title": "ReadingStatus",
         "type": "string"
       },
+      "RecoverySet": {
+        "properties": {
+          "codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Codes",
+            "type": "array"
+          },
+          "ticket": {
+            "maxLength": 4096,
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "codes"
+        ],
+        "title": "RecoverySet",
+        "type": "object"
+      },
       "RefreshTokenRequest": {
         "description": "Token refresh request.",
         "properties": {
@@ -6349,6 +6631,42 @@
         "title": "SearchRequest",
         "type": "object"
       },
+      "SecurityStatus": {
+        "properties": {
+          "can_replace_after_recovery": {
+            "title": "Can Replace After Recovery",
+            "type": "boolean"
+          },
+          "has_password": {
+            "title": "Has Password",
+            "type": "boolean"
+          },
+          "recovery_codes_left": {
+            "title": "Recovery Codes Left",
+            "type": "integer"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/SessionInfo"
+            },
+            "title": "Sessions",
+            "type": "array"
+          },
+          "two_factor": {
+            "title": "Two Factor",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_password",
+          "two_factor",
+          "recovery_codes_left",
+          "can_replace_after_recovery",
+          "sessions"
+        ],
+        "title": "SecurityStatus",
+        "type": "object"
+      },
       "Series": {
         "description": "Series response schema.",
         "properties": {
@@ -6564,6 +6882,96 @@
           "name"
         ],
         "title": "SeriesWithBooks",
+        "type": "object"
+      },
+      "ServerStorage": {
+        "properties": {
+          "by_format": {
+            "items": {
+              "$ref": "#/components/schemas/BookFormat"
+            },
+            "title": "By Format",
+            "type": "array"
+          },
+          "by_size": {
+            "items": {
+              "$ref": "#/components/schemas/BookSizeRange"
+            },
+            "title": "By Size",
+            "type": "array"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaVolume"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "volume",
+          "by_format",
+          "by_size"
+        ],
+        "title": "ServerStorage",
+        "type": "object"
+      },
+      "SessionInfo": {
+        "properties": {
+          "client_type": {
+            "title": "Client Type",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "device_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Label"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "current",
+          "client_type",
+          "device_label",
+          "created_at",
+          "last_seen_at"
+        ],
+        "title": "SessionInfo",
         "type": "object"
       },
       "SetPrimaryRequest": {
@@ -6807,6 +7215,46 @@
           "shelves"
         ],
         "title": "ShelvesResponse",
+        "type": "object"
+      },
+      "StartSetup": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "google_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Google Code"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          }
+        },
+        "title": "StartSetup",
         "type": "object"
       },
       "StatisticsPeriod": {
@@ -8334,6 +8782,26 @@
         ],
         "title": "VerifyEmailRequest",
         "type": "object"
+      },
+      "VerifySetup": {
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "title": "Code",
+            "type": "string"
+          },
+          "ticket": {
+            "maxLength": 4096,
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "ticket"
+        ],
+        "title": "VerifySetup",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -8348,13 +8816,13 @@
       "name": "Papyrus Support",
       "url": "https://github.com/PapyrusReader/client"
     },
-    "description": "\nREST API for Papyrus - a cross-platform book management application.\n\n## Overview\n\nThe Papyrus Server handles metadata storage and synchronization for the Papyrus\ne-book reader application. It provides endpoints for:\n\n- **Authentication**: User registration, login, OAuth, and session management\n- **Books**: CRUD operations for book metadata and file references\n- **Organization**: Shelves, tags, and series management\n- **Annotations**: Highlights, notes, and bookmarks\n- **Progress**: Reading sessions and statistics\n- **Goals**: Reading goal tracking\n- **Sync**: Cross-device synchronization\n- **Storage**: File storage backend configuration\n- **Files**: File upload/download (when server is file backend)\n\n## Authentication\n\nMost endpoints require authentication via JWT Bearer token. Obtain tokens\nafter email verification through `/v1/auth/login` or the\nbrowser-based `/v1/auth/oauth/google/start` flow.\n\n```\nAuthorization: Bearer <access_token>\n```\n\nAccess tokens expire after `60` minutes.\nUse the refresh token to obtain new access tokens via `/v1/auth/refresh`.\n\n## Rate Limiting\n\nSync and file-upload limits are enforced per authenticated user, across sessions.\nAuthentication and OPDS relay limits are enforced per client IP. Limits are configurable:\n\n| Endpoint Category | Limit |\n|-------------------|-------|\n| Authentication | 5 requests/minute |\n| OPDS relay | 100 requests/minute |\n| File uploads | 60 requests/minute |\n| Sync transactions | 300 requests/minute |\n",
+    "description": "\nREST API for Papyrus - a cross-platform book management application.\n\n## Overview\n\nThe Papyrus Server handles metadata storage and synchronization for the Papyrus\ne-book reader application. It provides endpoints for:\n\n- **Authentication**: User registration, login, OAuth, and session management\n- **Books**: CRUD operations for book metadata and file references\n- **Organization**: Shelves, tags, and series management\n- **Annotations**: Highlights, notes, and bookmarks\n- **Progress**: Reading sessions and statistics\n- **Goals**: Reading goal tracking\n- **Sync**: Cross-device synchronization\n- **Storage**: File storage backend configuration\n- **Files**: File upload/download (when server is file backend)\n\n## Authentication\n\nSign in via `/v1/auth/login` or `/v1/auth/oauth/google/start`.\nFor `TWO_FACTOR_REQUIRED`, submit the challenge and an authenticator or recovery code to\n`/v1/auth/two-factor/login` to obtain bearer tokens.\n\n```\nAuthorization: Bearer <access_token>\n```\n\nAccess tokens expire after `60` minutes.\nUse the refresh token to obtain new access tokens via `/v1/auth/refresh`.\n\n## Rate Limiting\n\nSync and file-upload limits are enforced per authenticated user, across sessions.\nAuthentication and OPDS relay limits are enforced per client IP. Limits are configurable:\n\n| Endpoint Category | Limit |\n|-------------------|-------|\n| Authentication | 5 requests/minute |\n| OPDS relay | 100 requests/minute |\n| File uploads | 60 requests/minute |\n| Sync transactions | 300 requests/minute |\n",
     "license": {
       "name": "AGPL-3.0",
       "url": "https://www.gnu.org/licenses/agpl-3.0.html"
     },
     "title": "Papyrus Server API",
-    "version": "0.8.0"
+    "version": "0.9.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -8578,6 +9046,47 @@
           }
         },
         "summary": "Google Start",
+        "tags": [
+          "Account deletion"
+        ]
+      }
+    },
+    "/v1/account-deletion/keep": {
+      "post": {
+        "operationId": "keep_v1_account_deletion_keep_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Keep",
         "tags": [
           "Account deletion"
         ]
@@ -9606,6 +10115,32 @@
         "summary": "Submit Release Batch Route",
         "tags": [
           "Acquisition"
+        ]
+      }
+    },
+    "/v1/admin/storage": {
+      "get": {
+        "operationId": "storage_v1_admin_storage_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerStorage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Inspect media volume capacity and uploaded book files across accounts",
+        "tags": [
+          "Administration"
         ]
       }
     },
@@ -11563,6 +12098,403 @@
         ]
       }
     },
+    "/v1/auth/security": {
+      "get": {
+        "operationId": "security_status_v1_auth_security_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecurityStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Security Status",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/sessions/revoke": {
+      "post": {
+        "operationId": "revoke_sessions_v1_auth_sessions_revoke_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndSessions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Sessions",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/two-factor/confirm": {
+      "post": {
+        "operationId": "confirm_v1_auth_two_factor_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PendingSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/two-factor/disable": {
+      "post": {
+        "operationId": "disable_v1_auth_two_factor_disable_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactorProof"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Disable",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/two-factor/google": {
+      "post": {
+        "operationId": "confirm_google_v1_auth_two_factor_google_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationUrlResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm Google",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/two-factor/login": {
+      "post": {
+        "operationId": "verify_login_v1_auth_two_factor_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginProof"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokens"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Login",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/two-factor/regenerate": {
+      "post": {
+        "operationId": "regenerate_v1_auth_two_factor_regenerate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactorProof"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoverySet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Regenerate",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/two-factor/start": {
+      "post": {
+        "operationId": "start_v1_auth_two_factor_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pairing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/two-factor/verify": {
+      "post": {
+        "operationId": "verify_v1_auth_two_factor_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifySetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RecoverySet"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MessageResponse"
+                    }
+                  ],
+                  "title": "Response Verify V1 Auth Two Factor Verify Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Verify",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
     "/v1/auth/verify-email": {
       "post": {
         "description": "Verify the user's email address using a one-time token.",
@@ -13137,6 +14069,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "413": {
+            "description": "Upload exceeds the storage limit"
           },
           "422": {
             "content": {
@@ -16114,6 +17049,175 @@
         ]
       }
     },
+    "/v1/sync/backup/{owner}": {
+      "get": {
+        "operationId": "export_backup_v1_sync_backup__owner__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export a portable library backup",
+        "tags": [
+          "Sync"
+        ]
+      },
+      "post": {
+        "operationId": "restore_backup_v1_sync_backup__owner__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Attempt"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_restore_backup_v1_sync_backup__owner__post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Replace the signed-in library with a verified backup",
+        "tags": [
+          "Sync"
+        ]
+      }
+    },
+    "/v1/sync/backup/{owner}/resolve/{attempt}": {
+      "post": {
+        "operationId": "resolve_restore_v1_sync_backup__owner__resolve__attempt__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Attempt",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Resolve Restore V1 Sync Backup  Owner  Resolve  Attempt  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm a restore or cancel its pending upload",
+        "tags": [
+          "Sync"
+        ]
+      }
+    },
     "/v1/sync/powersync-upload": {
       "post": {
         "description": "Apply one PowerSync CRUD transaction atomically.",
@@ -16567,7 +17671,7 @@
     },
     "/v1/users/me/change-password": {
       "post": {
-        "description": "Change the user's password and revoke existing sessions.",
+        "description": "Change the user's password and revoke other sessions.",
         "operationId": "change_password_v1_users_me_change_password_post",
         "requestBody": {
           "content": {

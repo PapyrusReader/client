@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/folders/directory_access.dart';
 import 'package:papyrus/folders/folder_models.dart';
@@ -48,7 +49,7 @@ Future<void> connectBookFolder(BuildContext context, {Future<dynamic>? afterDism
         context,
         builder: (context) => FolderSheet(
           title: 'Could not connect folder',
-          body: Text(_folderErrorMessage(error)),
+          body: InlineError(_folderErrorMessage(error)),
           footer: BottomSheetActions(
             primary: OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
           ),
@@ -190,9 +191,9 @@ class _ConnectFolderSheetState extends State<ConnectFolderSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (_error != null) ...[
-            Semantics(
-              liveRegion: true,
-              child: Text(_error!, style: TextStyle(color: colors.error)),
+            InlineError(
+              _error!,
+              action: TextButton(onPressed: _startScan, child: const Text('Check folder again')),
             ),
             const SizedBox(height: Spacing.md),
           ],

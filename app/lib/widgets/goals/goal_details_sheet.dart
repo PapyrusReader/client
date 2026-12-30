@@ -13,6 +13,8 @@ import 'package:papyrus/widgets/goals/goal_card.dart';
 import 'package:papyrus/widgets/goals/goal_controls.dart';
 import 'package:papyrus/widgets/goals/reading_activity_timeline.dart';
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
+import 'package:papyrus/widgets/shared/bottom_sheet_actions.dart';
+import 'package:papyrus/widgets/shared/destructive_confirmation.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 
 class GoalDetailsSheet extends StatefulWidget {
@@ -49,19 +51,21 @@ class _GoalDetailsSheetState extends State<GoalDetailsSheet> {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: widget.provider,
     builder: (context, _) {
-      final goal = widget.provider.store.getReadingGoal(widget.goal.id) ?? widget.goal;
+      final stored = widget.provider.store.getReadingGoal(widget.goal.id);
+      final goal = stored ?? widget.goal;
       final history = widget.historical;
 
       final progress = projectGoal(
         history?.goal ?? goal,
-        widget.provider.store.readingActivities,
+        widget.provider.progressEntries,
         widget.provider.now,
         period: history?.range,
         collectContributions: true,
       );
 
       final hasPreviousPeriods = history == null && widget.provider.periodHistory(goalId: goal.id).isNotEmpty;
-      final canRestore = goal.isArchived && widget.provider.store.getReadingGoal(goal.id) != null;
+      final canRestore = history == null && stored?.isArchived == true;
+      final canDelete = history == null ? stored != null : widget.provider.archivedPeriod(history) != null;
       final colors = Theme.of(context).colorScheme;
 
       return GoalControls(
@@ -131,7 +135,7 @@ class _GoalDetailsSheetState extends State<GoalDetailsSheet> {
                     iconSize: IconSizes.medium,
                     padding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.lg),
                     title: switch (progress.goal.type) {
-                      GoalType.books => 'No books finished yet',
+                      GoalType.books => 'No books completed yet',
                       GoalType.pages => 'No pages counted yet',
                       GoalType.minutes => 'No reading time yet',
                       GoalType.days => 'No qualifying reading days yet',
@@ -173,12 +177,15 @@ class _GoalDetailsSheetState extends State<GoalDetailsSheet> {
               if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ],
           ),
-          footer: BottomSheetFormActions(
+          footer: BottomSheetActions(
             equalWidths: true,
-            onCancel: _saving || widget.provider.store.getReadingGoal(goal.id) == null ? null : _delete,
-            cancelLabel: 'Delete',
-            onSave: _saving ? null : () => Navigator.pop(context),
-            saveLabel: 'Done',
+            secondary: canDelete
+                ? OutlinedButton(
+                    onPressed: _saving ? null : () => _delete(stored),
+                    child: const Text('Delete'),
+                  )
+                : null,
+            primary: FilledButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Done')),
           ),
         ),
       );
@@ -276,14 +283,22 @@ class _GoalDetailsSheetState extends State<GoalDetailsSheet> {
     }
   }
 
-  Future<void> _delete() async {
-    final confirmed = await confirmGoalDeletion(context);
+  Future<void> _delete(ReadingGoal? stored) async {
+    final archivedPeriod = widget.historical;
+    final confirmed = await confirmGoalDeletion(
+      context,
+      archived: archivedPeriod != null || stored?.isArchived == true,
+    );
 
-    if (confirmed != true || !mounted) {
+    if (!confirmed || !mounted) {
       return;
     }
 
-    await _action(() => widget.provider.deleteGoal(widget.goal.id, repository: _repository));
+    await _action(
+      () => archivedPeriod == null
+          ? widget.provider.deleteGoal(widget.goal.id, repository: _repository)
+          : widget.provider.deleteArchivedPeriod(archivedPeriod, repository: _repository),
+    );
 
     if (mounted && _error == null) {
       Navigator.pop(context);
@@ -291,17 +306,10 @@ class _GoalDetailsSheetState extends State<GoalDetailsSheet> {
   }
 }
 
-Future<bool> confirmGoalDeletion(BuildContext context) async =>
-    await showDialog<bool>(
-      context: context,
-      animationStyle: AppMotion.animationStyle(context),
-      builder: (context) => AlertDialog(
-        title: const Text('Delete goal?'),
-        content: const Text('Reading activity and previous periods remain in your history.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete')),
-        ],
-      ),
-    ) ??
-    false;
+Future<bool> confirmGoalDeletion(BuildContext context, {bool archived = false}) => showDestructiveConfirmation(
+  context: context,
+  title: archived ? 'Delete archived goal?' : 'Delete goal?',
+  message: archived
+      ? 'This entry will be removed from goal history.'
+      : 'Reading activity and previous periods remain in your history.',
+);

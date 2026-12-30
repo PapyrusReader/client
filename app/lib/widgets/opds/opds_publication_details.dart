@@ -38,6 +38,7 @@ class OpdsPublicationDetails extends StatelessWidget {
       final cover = ClipRRect(
         borderRadius: BorderRadius.circular(AppRadius.lg),
         child: OpdsCover(
+          thumbnail: false,
           catalog: catalog,
           uri: publication.coverLink?.uri,
           httpClient: httpClient,
@@ -154,7 +155,7 @@ class _PublicationActionsState extends State<_PublicationActions> {
       if (active != null) {
         return SizedBox(
           height: size.height,
-          child: OpdsTransferProgress(job: active, downloads: widget.downloads),
+          child: OpdsTransferProgress(job: active),
         );
       }
 

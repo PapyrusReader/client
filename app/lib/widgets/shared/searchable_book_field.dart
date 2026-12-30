@@ -91,6 +91,7 @@ class _BookDetails extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: CoverImage(
+        thumbnail: true,
         bookId: book?.id,
         imageUrl: book?.coverUrl,
         mediaId: book?.coverMediaId,

@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/models/daily_activity.dart';
 import 'package:papyrus/providers/statistics_provider.dart';
+import 'package:papyrus/providers/book_statistics.dart';
 import 'package:papyrus/themes/design_tokens.dart';
-import 'package:papyrus/themes/app_motion.dart';
 
 double _readingMinutes(DailyActivity activity) =>
     activity is StatisticsActivity ? activity.minutes : activity.readingMinutes.toDouble();
@@ -103,31 +103,24 @@ Widget _buildYAxisLabel(double value, TextTheme textTheme, ColorScheme colorSche
   );
 }
 
-String _activityAxisLabel(DailyActivity activity, int index, int count) {
-  if (activity is StatisticsActivity && activity.bucketSize != StatisticsBucketSize.day) {
-    return activity.axisLabel;
-  }
+class ReadingBar {
+  const ReadingBar({required this.label, required this.value, required this.tooltip, this.highlight = false});
 
-  if (count <= 7) {
-    return activity.dayLabel;
-  }
-
-  if (index == 0 || index == count - 1 || activity.date.day == 1) {
-    return '${_months[activity.date.month - 1]} ${activity.date.day}';
-  }
-
-  return '${activity.date.day}';
+  final String label;
+  final double value;
+  final String tooltip;
+  final bool highlight;
 }
 
-int _bottomLabelStep(BuildContext context, double width, List<DailyActivity> activities) {
+int _bottomLabelStep(BuildContext context, double width, List<ReadingBar> bars) {
   final textScaler = MediaQuery.textScalerOf(context);
   final availableWidth = math.max(1.0, width - textScaler.scale(60));
   final style = Theme.of(context).textTheme.labelSmall?.copyWith(fontWeight: FontWeight.bold);
   var labelWidth = 0.0;
 
-  for (var index = 0; index < activities.length; index++) {
+  for (var index = 0; index < bars.length; index++) {
     final painter = TextPainter(
-      text: TextSpan(text: _activityAxisLabel(activities[index], index, activities.length), style: style),
+      text: TextSpan(text: bars[index].label, style: style),
       textDirection: Directionality.of(context),
       textScaler: textScaler,
     )..layout();
@@ -136,51 +129,9 @@ int _bottomLabelStep(BuildContext context, double width, List<DailyActivity> act
     painter.dispose();
   }
 
-  final bucketWidth = availableWidth / math.max(1, activities.length);
+  final bucketWidth = availableWidth / math.max(1, bars.length);
   final step = math.max(1, ((labelWidth + 12) / bucketWidth).ceil());
   return step;
-}
-
-/// Builds a bottom axis label for chart data points.
-Widget _buildBottomLabel(
-  double value,
-  List<DailyActivity> activities,
-  TextTheme textTheme,
-  ColorScheme colorScheme, {
-  int labelStep = 1,
-}) {
-  final index = value.toInt();
-
-  if (index < 0 || index >= activities.length || value != index.toDouble()) {
-    return const SizedBox.shrink();
-  }
-
-  final count = activities.length;
-  final showLabel = (count - 1 - index) % labelStep == 0;
-  final activity = activities[index];
-  final label = _activityAxisLabel(activity, index, count);
-
-  return Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Container(
-        key: ValueKey('activity-axis-tick-$index'),
-        width: 1,
-        height: 4,
-        color: colorScheme.outline,
-      ),
-      if (showLabel) ...[
-        const SizedBox(height: 4),
-        Text(
-          label,
-          style: textTheme.labelSmall?.copyWith(
-            color: activity.isToday ? colorScheme.primary : colorScheme.onSurfaceVariant,
-            fontWeight: activity.isToday ? FontWeight.bold : FontWeight.normal,
-          ),
-        ),
-      ],
-    ],
-  );
 }
 
 enum ReadingActivityMetric { time, pages }
@@ -190,23 +141,44 @@ class ReadingActivityBarChart extends StatelessWidget {
   final List<DailyActivity> activities;
   final ReadingActivityMetric metric;
   final bool isDesktop;
+  final ValueChanged<int>? onSelected;
 
   const ReadingActivityBarChart({
     super.key,
     required this.activities,
     this.metric = ReadingActivityMetric.time,
     this.isDesktop = false,
+    this.onSelected,
   });
+
+  String _activityAxisLabel(DailyActivity activity, int index) {
+    final count = activities.length;
+
+    if (activity is StatisticsActivity && activity.bucketSize != StatisticsBucketSize.day) {
+      return activity.axisLabel;
+    }
+
+    if (count <= 7) {
+      return activity.dayLabel;
+    }
+
+    if (index == 0 || index == count - 1 || activity.date.day == 1) {
+      return '${_months[activity.date.month - 1]} ${activity.date.day}';
+    }
+
+    return '${activity.date.day}';
+  }
 
   double _value(DailyActivity activity) =>
       metric == ReadingActivityMetric.time ? _readingMinutes(activity) : _pagesRead(activity);
 
   String _valueLabel(DailyActivity activity) {
     if (metric == ReadingActivityMetric.time) {
-      return activity.readingTimeLabel;
+      return activity is StatisticsActivity ? chartDuration(activity.seconds) : activity.readingTimeLabel;
     }
 
     final pages = _pagesRead(activity);
+    if (pages > 0 && pages < 1) return '<1 page';
     final count = pages == pages.roundToDouble() ? '${pages.round()}' : pages.toStringAsFixed(1);
     return '$count ${pages == 1 ? 'page' : 'pages'}';
   }
@@ -217,40 +189,131 @@ class ReadingActivityBarChart extends StatelessWidget {
       return _buildEmptyState(context);
     }
 
-    return _buildDailyChart(context, Theme.of(context).colorScheme, Theme.of(context).textTheme, isDesktop ? 200 : 160);
+    return ReadingBarChart(
+      bars: [
+        for (final (index, activity) in activities.indexed)
+          ReadingBar(
+            label: _activityAxisLabel(activity, index),
+            value: _value(activity),
+            tooltip: '${_activityLabel(activity)}\n${_valueLabel(activity)}',
+            highlight: activity.isToday,
+          ),
+      ],
+      rangeKey: (activities.first.date, activities.last.date, activities.length),
+      metric: metric,
+      isDesktop: isDesktop,
+      onSelected: onSelected,
+    );
   }
 
-  Widget _buildDailyChart(BuildContext context, ColorScheme colorScheme, TextTheme textTheme, double chartHeight) {
-    final maxValue = activities.map(_value).reduce(math.max);
+  Widget _buildEmptyState(BuildContext context) {
+    return SizedBox(
+      height: ReadingBarChart.chartHeight(isDesktop),
+      child: const EmptyState.compact(icon: Icons.bar_chart_outlined, title: 'No reading data for this period'),
+    );
+  }
+}
+
+String chartDuration(int seconds) {
+  final remainder = seconds % 60;
+
+  if (seconds >= 60 && seconds < 3600 && remainder > 0) {
+    return '${seconds ~/ 60}m ${remainder}s';
+  }
+
+  return statisticsTime(seconds);
+}
+
+class ReadingBarChart extends StatelessWidget {
+  static double chartHeight(bool isDesktop) => isDesktop ? 200 : 160;
+
+  const ReadingBarChart({
+    super.key,
+    required this.bars,
+    required this.rangeKey,
+    required this.isDesktop,
+    this.metric = ReadingActivityMetric.time,
+    this.onSelected,
+  });
+
+  final List<ReadingBar> bars;
+  final Object rangeKey;
+  final bool isDesktop;
+  final ReadingActivityMetric metric;
+  final ValueChanged<int>? onSelected;
+
+  Widget _buildBottomLabel(BuildContext context, double value, int labelStep) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final index = value.toInt();
+
+    if (index < 0 || index >= bars.length || value != index.toDouble()) {
+      return const SizedBox.shrink();
+    }
+
+    final count = bars.length;
+    final showLabel = (count - 1 - index) % labelStep == 0;
+    final bar = bars[index];
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          key: ValueKey('activity-axis-tick-$index'),
+          width: 1,
+          height: 4,
+          color: colorScheme.outline,
+        ),
+        if (showLabel) ...[
+          const SizedBox(height: 4),
+          Text(
+            bar.label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: bar.highlight ? colorScheme.primary : colorScheme.onSurfaceVariant,
+              fontWeight: bar.highlight ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final maxValue = bars.map((bar) => bar.value).reduce(math.max);
     final yAxis = _niceYAxis(maxValue, minutes: metric == ReadingActivityMetric.time);
 
     return SizedBox(
-      height: chartHeight,
+      height: chartHeight(isDesktop),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final availableWidth = constraints.maxWidth - MediaQuery.textScalerOf(context).scale(60);
-          final barWidth = (availableWidth / activities.length * 0.6).clamp(4.0, isDesktop ? 20.0 : 16.0);
-          final labelStep = _bottomLabelStep(context, constraints.maxWidth, activities);
+          final barWidth = (availableWidth / bars.length * 0.7).clamp(1.0, isDesktop ? 24.0 : 20.0);
+          final labelStep = _bottomLabelStep(context, constraints.maxWidth, bars);
 
-          final duration = AppMotion.duration(context, AnimationDurations.standard);
-
-          // A new range has different buckets. Interpolating by index can put a new bar above the old scale.
-          final chart = BarChart(
-            key: ValueKey((activities.first.date, activities.last.date, activities.length)),
+          return BarChart(
+            key: ValueKey((metric, rangeKey)),
             BarChartData(
               alignment: BarChartAlignment.spaceAround,
               minY: 0,
               maxY: yAxis.maxY,
               barTouchData: BarTouchData(
                 enabled: true,
+                touchCallback: (event, response) {
+                  final index = response?.spot?.touchedBarGroupIndex;
+
+                  if (event is FlTapUpEvent && index != null && bars[index].value > 0) {
+                    onSelected?.call(index);
+                  }
+                },
                 touchTooltipData: BarTouchTooltipData(
                   getTooltipColor: (group) => colorScheme.inverseSurface,
                   tooltipBorderRadius: BorderRadius.circular(AppRadius.md),
                   getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                    final activity = activities[groupIndex];
-
                     return BarTooltipItem(
-                      '${_activityLabel(activity)}\n${_valueLabel(activity)}',
+                      bars[groupIndex].tooltip,
                       textTheme.bodySmall!.copyWith(color: colorScheme.onInverseSurface),
                     );
                   },
@@ -264,13 +327,7 @@ class ReadingActivityBarChart extends StatelessWidget {
                   sideTitles: SideTitles(
                     showTitles: true,
                     interval: 1,
-                    getTitlesWidget: (value, meta) => _buildBottomLabel(
-                      value,
-                      activities,
-                      textTheme,
-                      colorScheme,
-                      labelStep: labelStep,
-                    ),
+                    getTitlesWidget: (value, meta) => _buildBottomLabel(context, value, labelStep),
                     reservedSize: MediaQuery.textScalerOf(context).scale(28),
                   ),
                 ),
@@ -302,16 +359,15 @@ class ReadingActivityBarChart extends StatelessWidget {
                   bottom: BorderSide(color: colorScheme.outline),
                 ),
               ),
-              barGroups: activities.asMap().entries.map((entry) {
-                final index = entry.key;
-                final activity = entry.value;
+              barGroups: bars.indexed.map((entry) {
+                final (index, bar) = entry;
 
                 return BarChartGroupData(
                   x: index,
                   barRods: [
                     BarChartRodData(
-                      toY: _value(activity),
-                      color: activity.isToday ? colorScheme.primary : colorScheme.primary.withValues(alpha: 0.6),
+                      toY: bar.value,
+                      color: bar.highlight ? colorScheme.primary : colorScheme.primary.withValues(alpha: 0.6),
                       width: barWidth,
                       borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
                     ),
@@ -319,25 +375,10 @@ class ReadingActivityBarChart extends StatelessWidget {
                 );
               }).toList(),
             ),
-            duration: duration,
-          );
-
-          return AnimatedSwitcher(
-            key: ValueKey((AppMotion.disabled(context), metric)),
-            duration: duration,
-            // Let the switcher distinguish repeated visits to a range while its previous chart is fading out.
-            transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: child),
-            child: chart,
+            duration: Duration.zero,
           );
         },
       ),
-    );
-  }
-
-  Widget _buildEmptyState(BuildContext context) {
-    return SizedBox(
-      height: isDesktop ? 200 : 160,
-      child: const EmptyState.compact(icon: Icons.bar_chart_outlined, title: 'No reading data for this period'),
     );
   }
 }

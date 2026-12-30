@@ -68,15 +68,18 @@ abstract final class Gutenberg {
     );
   }
 
-  static bool matchesEdition(OpdsPublication work, String id) {
+  static String? workNumber(OpdsPublication work) {
     final feed = work.editionFeed;
+    return feed == null ? null : _number(feed.uri);
+  }
 
-    if (feed == null) {
-      return false;
-    }
+  static final _edition = RegExp(r'^urn:gutenberg:(\d+):');
 
-    final number = _number(feed.uri);
-    return number != null && id.startsWith('urn:gutenberg:$number:');
+  static String? editionNumber(String id) => _edition.firstMatch(id)?.group(1);
+
+  static bool matchesEdition(OpdsPublication work, String id) {
+    final number = workNumber(work);
+    return number != null && editionNumber(id) == number;
   }
 
   static OpdsPublication? resolve(OpdsPublication work, List<OpdsPublication> entries) {

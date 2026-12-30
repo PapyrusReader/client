@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/error_feedback.dart';
+import 'package:papyrus/widgets/input/validated_text_form_field.dart';
 import 'package:papyrus/widgets/shared/expandable_bottom_sheet.dart';
 import 'package:intl/intl.dart';
 import 'package:papyrus/data/data_store.dart';
@@ -67,6 +69,10 @@ class _PhysicalBookContent extends StatefulWidget {
 }
 
 class _PhysicalBookContentState extends State<_PhysicalBookContent> {
+  String? _saveError;
+  bool _saving = false;
+  final _bookId = const Uuid().v4();
+
   final _formKey = GlobalKey<FormState>();
 
   // Existing controllers
@@ -261,8 +267,8 @@ class _PhysicalBookContentState extends State<_PhysicalBookContent> {
     return null;
   }
 
-  void _onSave() {
-    if (!_formKey.currentState!.validate()) {
+  Future<void> _onSave() async {
+    if (_saving || !validateAndFocusForm(_formKey.currentState!)) {
       return;
     }
 
@@ -279,7 +285,7 @@ class _PhysicalBookContentState extends State<_PhysicalBookContent> {
     }
 
     final book = Book(
-      id: const Uuid().v4(),
+      id: _bookId,
       title: _titleController.text.trim(),
       author: _authorController.text.trim(),
       subtitle: _nullIfEmpty(_subtitleController.text),
@@ -301,7 +307,26 @@ class _PhysicalBookContentState extends State<_PhysicalBookContent> {
       addedAt: now,
     );
 
-    dataStore.addBook(book);
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+
+    try {
+      await dataStore.addBookAndWait(book);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _saveError = 'Couldn’t add the book. Try again.';
+        });
+      }
+      return;
+    }
+
+    if (!mounted) {
+      return;
+    }
 
     // Capture the scaffold messenger before popping (context becomes invalid after pop)
     final messenger = ScaffoldMessenger.of(context);
@@ -322,6 +347,11 @@ class _PhysicalBookContentState extends State<_PhysicalBookContent> {
   Widget build(BuildContext context) {
     return Form(
       key: _formKey,
+      onChanged: () {
+        if (_saveError != null) {
+          setState(() => _saveError = null);
+        }
+      },
       child: AddBookSheetScaffold(
         title: 'Add physical book',
         onClose: () => Navigator.of(context).pop(),
@@ -333,6 +363,7 @@ class _PhysicalBookContentState extends State<_PhysicalBookContent> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                FormError(_saveError),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(Spacing.md, Spacing.md, Spacing.md, Spacing.md + Spacing.xs),
                   child: CoverImagePicker(
@@ -363,7 +394,7 @@ class _PhysicalBookContentState extends State<_PhysicalBookContent> {
         footerPadding: const EdgeInsets.symmetric(horizontal: Spacing.md, vertical: Spacing.sm),
         footer: BottomSheetFormActions(
           onCancel: () => Navigator.of(context).pop(),
-          onSave: _canSave ? _onSave : null,
+          onSave: _canSave && !_saving ? _onSave : null,
           saveLabel: 'Add',
         ),
       ),

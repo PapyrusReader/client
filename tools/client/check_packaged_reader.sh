@@ -37,10 +37,11 @@ sudo apt-get remove -y papyrus
 # Allow nested WebKit namespaces only in this disposable test container.
 # No system WebKit or GTK is installed; the AppImage must supply them.
 chmod 777 "$reports"
+debian_image="${PAPYRUS_DEBIAN_REGISTRY:-}$(cat ../tools/client/debian-image.txt)"
 docker run --rm --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
   --security-opt "apparmor=${PAPYRUS_APPARMOR_PROFILE:-unconfined}" \
   -v "$image:/papyrus.AppImage:ro" -v "$reports:/reports" \
-  -v "$PWD/../tools/client/run_packaged_smoke.py:/run-smoke.py:ro" debian:13-slim bash -ec '
+  -v "$PWD/../tools/client/run_packaged_smoke.py:/run-smoke.py:ro" "$debian_image" bash -ec '
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap xdg-dbus-proxy \
       xvfb xauth dbus-x11 libgl1 libegl1 libgles2 libgl1-mesa-dri fonts-dejavu-core libnss3 python3

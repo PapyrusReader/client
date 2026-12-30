@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/models/book.dart';
-import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/book_details/book_action_buttons.dart';
 import 'package:papyrus/widgets/book_details/book_cover_image.dart';
@@ -82,10 +81,6 @@ class BookHeader extends StatelessWidget {
                 book.allAuthors,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(color: colorScheme.onSurfaceVariant),
               ),
-              if (book.readingStatus == LibraryReadingStatus.completed) ...[
-                const SizedBox(height: Spacing.xs),
-                Text(book.readingStatus.label, style: Theme.of(context).textTheme.labelMedium),
-              ],
               const SizedBox(height: Spacing.md),
 
               // Action buttons
@@ -154,10 +149,6 @@ class BookHeader extends StatelessWidget {
             style: Theme.of(context).textTheme.titleMedium?.copyWith(color: colorScheme.onSurfaceVariant),
             textAlign: TextAlign.center,
           ),
-          if (book.readingStatus == LibraryReadingStatus.completed) ...[
-            const SizedBox(height: Spacing.xs),
-            Text(book.readingStatus.label, style: Theme.of(context).textTheme.labelMedium),
-          ],
           const SizedBox(height: Spacing.md),
 
           // Action buttons

@@ -18,11 +18,17 @@ sealed class ReaderSnapshot {
 
   ReaderLocator? get locator;
 
+  /// The durable reading position while a temporary reference is displayed.
+  ReaderLocator? get resumeLocator => locator;
+
   List<ReaderTocEntry> get toc;
 
   ReaderCapabilities? get capabilities;
 
   ReaderException? get error;
+
+  /// Set when an engine commits a locator after its navigation command ends.
+  ReaderNavigationCause? get navigationCause => null;
 
   String? get locationLabel => null;
   List<ReaderContentCoverage> get coverage => const [];
@@ -92,10 +98,13 @@ final class ReaderReadySnapshot extends ReaderSnapshot {
     this.locator,
     List<ReaderTocEntry> toc = const [],
     this.locationLabel,
+    this.navigationCause,
     List<ReaderContentCoverage> coverage = const [],
     this.contentReady = true,
     this.atEnd = false,
-  }) : toc = List.unmodifiable(toc),
+    ReaderLocator? resumeLocator,
+  }) : resumeLocator = resumeLocator ?? locator,
+       toc = List.unmodifiable(toc),
        coverage = List.unmodifiable(coverage);
 
   @override
@@ -108,7 +117,11 @@ final class ReaderReadySnapshot extends ReaderSnapshot {
   @override
   final bool atEnd;
   @override
+  final ReaderLocator? resumeLocator;
+  @override
   final String? locationLabel;
+  @override
+  final ReaderNavigationCause? navigationCause;
 
   @override
   final ReaderDocument document;

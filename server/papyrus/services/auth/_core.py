@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from papyrus.config import get_settings
 from papyrus.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError, ValidationError
@@ -15,9 +16,10 @@ from papyrus.core.security import (
     create_access_token,
     generate_opaque_token,
     hash_opaque_token,
+    verify_password,
 )
 from papyrus.models import AuthExchangeCode, AuthSession, EmailActionToken, User, VerificationDelivery
-from papyrus.services.auth.types import AuthResult, GoogleIdentity
+from papyrus.services.auth.types import AuthResult, GoogleIdentity, SessionClient
 from papyrus.services.email import render_email_html
 
 
@@ -53,16 +55,18 @@ def _get_client_metadata(client_type: str, device_label: str | None, user_agent:
 async def _create_session_for_user(
     session: AsyncSession,
     user: User,
-    client_type: str,
-    device_label: str | None,
-    user_agent: str | None,
+    client: SessionClient,
+    *,
+    recovered: bool = False,
 ) -> AuthResult:
     if user.disabled_at is not None or user.deletion_due_at is not None:
         raise ForbiddenError("User account is disabled")
 
     refresh_token = generate_opaque_token()
     refresh_token_hash = hash_opaque_token(refresh_token)
-    normalized_client_type, normalized_device_label = _get_client_metadata(client_type, device_label, user_agent)
+    normalized_client_type, normalized_device_label = _get_client_metadata(
+        client.client_type, client.device_label, client.user_agent
+    )
 
     auth_session = AuthSession(
         user_id=user.user_id,
@@ -78,12 +82,47 @@ async def _create_session_for_user(
     await session.flush()
     access_token = create_access_token({"sub": str(user.user_id), "sid": str(auth_session.session_id)})
 
+    if recovered:
+        await grant_authenticator_replacement(session, user.user_id, auth_session.session_id)
+
     return AuthResult(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=_expires_in_seconds(),
         user=user,
     )
+
+
+async def grant_authenticator_replacement(session: AsyncSession, user_id: UUID, session_id: UUID) -> None:
+    """Allow a short, session-bound retry after consuming a single-use recovery code."""
+    await _create_exchange_code(
+        session,
+        purpose="recovered_session",
+        redirect_uri="",
+        user_id=user_id,
+        code_challenge=str(session_id),
+    )
+
+
+async def authenticate_credentials(session: AsyncSession, email: str, password: str) -> User:
+    """Lock the account before reading its password. The caller checks account status."""
+    result = await session.execute(
+        select(User)
+        .options(selectinload(User.password_credential))
+        .where(User.primary_email == _normalize_email(email))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+    user = result.scalar_one_or_none()
+
+    if user is None or user.password_credential is None:
+        raise UnauthorizedError("Invalid email or password")
+
+    if not verify_password(password, user.password_credential.password_hash):
+        raise UnauthorizedError("Invalid email or password")
+
+    return user
 
 
 async def _get_user_by_email(session: AsyncSession, email: str) -> User | None:

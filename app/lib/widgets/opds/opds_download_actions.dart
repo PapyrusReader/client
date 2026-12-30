@@ -75,46 +75,61 @@ Future<void> retryOpdsDownload(BuildContext context, OpdsDownloadJob job) async 
   }
 }
 
-/// Keep the same ring mounted until the import finishes. Only the stop
-/// button disappears when the library starts committing the book.
+/// Keep the same ring mounted through download, import and commit.
 class OpdsTransferProgress extends StatelessWidget {
-  const OpdsTransferProgress({super.key, required this.job, required this.downloads});
+  const OpdsTransferProgress({super.key, required this.job});
 
   final OpdsDownloadJob job;
-  final OpdsDownloads downloads;
 
   @override
-  Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.primary;
-    return Center(
-      widthFactor: 1,
-      heightFactor: 1,
-      child: SizedBox.square(
-        dimension: TouchTargets.mobileRecommended,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            SizedBox.square(
-              dimension: 32,
-              child: AppCircularProgressIndicator(
-                strokeWidth: 2.5,
-                color: color,
-                backgroundColor: color.withValues(alpha: 0.2),
-                semanticsLabel: 'Adding to library',
-              ),
-            ),
-            if (job.isCancellable)
-              Positioned.fill(
-                child: IconButton(
-                  tooltip: 'Cancel download',
-                  onPressed: () => downloads.cancel(job.key),
-                  icon: const Icon(Icons.stop_rounded),
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: job.downloadPercent,
+    builder: (context, progress, _) {
+      final theme = Theme.of(context);
+      final color = theme.colorScheme.primary;
+      final downloading = job.status == OpdsDownloadStatus.downloading;
+      final percent = downloading ? progress : null;
+
+      return Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: SizedBox.square(
+          dimension: TouchTargets.mobileRecommended,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              SizedBox.square(
+                dimension: 40,
+                child: AppCircularProgressIndicator(
+                  value: percent == null ? null : percent / 100,
+                  strokeWidth: 2.5,
                   color: color,
+                  backgroundColor: color.withValues(alpha: 0.2),
+                  semanticsLabel: downloading ? 'Downloading' : 'Adding to library',
                 ),
               ),
-          ],
+              if (percent != null)
+                SizedBox.square(
+                  dimension: 32,
+                  child: _percentage(theme, percent),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _percentage(ThemeData theme, int percent) => ExcludeSemantics(
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(
+        '$percent%',
+        style: theme.textTheme.labelMedium?.copyWith(
+          color: theme.colorScheme.primary,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
-    );
-  }
+    ),
+  );
 }

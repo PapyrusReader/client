@@ -26,7 +26,7 @@ void main() {
     for (final (title, control) in [
       ('Account', 'Display name'),
       ('Appearance', 'Theme'),
-      ('Storage', 'Clear local library'),
+      ('Storage', 'Clear local data'),
       ('Accessibility', 'Reduce animations'),
       ('About', 'Version'),
     ]) {

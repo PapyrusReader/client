@@ -14,18 +14,19 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from papyrus.config import get_settings
 from papyrus.core.exceptions import AppError, ForbiddenError, UnauthorizedError, ValidationError
-from papyrus.core.security import generate_opaque_token, hash_opaque_token, verify_password
+from papyrus.core.security import generate_opaque_token, hash_opaque_token
 from papyrus.models import (
     AccountMediaCleanup,
     AuthExchangeCode,
     AuthSession,
-    PasswordCredential,
+    TwoFactorCredential,
     User,
 )
 from papyrus.schemas.account_deletion import AccountDeletionAuthorization, AccountDeletionStatus, AccountPasswordRequest
 from papyrus.services.account_notifications import deliver_pending_notifications, queue_account_notification
-from papyrus.services.auth._core import _create_session_for_user, _revoke_credentials
-from papyrus.services.auth.types import AuthResult
+from papyrus.services.auth._core import _create_session_for_user, _revoke_credentials, authenticate_credentials
+from papyrus.services.auth.two_factor import is_recovery_code, require_factor
+from papyrus.services.auth.types import AuthResult, SessionClient
 from papyrus.services.media import media_root
 
 RECOVERY_WINDOW = timedelta(days=30)
@@ -47,13 +48,16 @@ async def _lock_user(session: AsyncSession, user_id: UUID) -> User:
     if user is None:
         raise UnauthorizedError("Account is unavailable")
 
+    _check_available(user)
+    return user
+
+
+def _check_available(user: User) -> None:
     if user.deletion_due_at is not None and user.deletion_due_at <= _now():
         raise ForbiddenError("The recovery deadline has passed")
 
     if user.disabled_at is not None and user.deletion_due_at is None:
         raise ForbiddenError("User account is disabled")
-
-    return user
 
 
 async def _authorize(session: AsyncSession, user: User) -> AccountDeletionAuthorization:
@@ -78,6 +82,7 @@ async def _authorize(session: AsyncSession, user: User) -> AccountDeletionAuthor
         authorization_token=token,
         user_id=user.user_id,
         email=user.primary_email,
+        two_factor=await session.get(TwoFactorCredential, user.user_id) is not None,
         deletion_pending=user.deletion_due_at is not None,
         deletion_due_at=user.deletion_due_at or now + RECOVERY_WINDOW,
         expires_at=expires_at,
@@ -105,21 +110,11 @@ async def authenticate_password(
     session: AsyncSession,
     request: AccountPasswordRequest,
 ) -> AccountDeletionAuthorization:
-    result = await session.execute(
-        select(User.user_id, PasswordCredential.password_hash)
-        .join(PasswordCredential, PasswordCredential.user_id == User.user_id)
-        .where(User.primary_email == request.email.strip().lower())
-    )
-
-    credentials = result.one_or_none()
-
-    if credentials is None or not verify_password(request.password, credentials.password_hash):
-        raise UnauthorizedError("Invalid email or password")
-
-    if request.expected_user_id is not None and credentials.user_id != request.expected_user_id:
+    user = await authenticate_credentials(session, request.email, request.password)
+    if request.expected_user_id is not None and user.user_id != request.expected_user_id:
         raise ForbiddenError("Authenticate with the account currently signed in")
 
-    user = await _lock_user(session, credentials.user_id)
+    _check_available(user)
     return await _authorize(session, user)
 
 
@@ -163,8 +158,13 @@ async def exchange_google(session: AsyncSession, code: str, verifier: str) -> Ac
     return await _authorize(session, user)
 
 
-async def schedule_deletion(session: AsyncSession, token: str) -> AccountDeletionStatus:
+async def schedule_deletion(session: AsyncSession, token: str, code: str | None = None) -> AccountDeletionStatus:
     user, authorization = await _lock_authorization(session, token, AUTHORIZATION_PURPOSE)
+    if await require_factor(session, user.user_id, code):
+        factor = await session.get(TwoFactorCredential, user.user_id)
+        if factor is not None and not factor.recovery_hashes:
+            raise ValidationError("Sign in to Papyrus and get new recovery codes before scheduling deletion.")
+
     return await _schedule_deletion(session, user, authorization.created_at)
 
 
@@ -206,15 +206,7 @@ async def _schedule_deletion(session: AsyncSession, user: User, requested_at: da
     )
 
 
-async def cancel_deletion(
-    session: AsyncSession,
-    token: str,
-    *,
-    client_type: str = "unknown",
-    device_label: str | None = None,
-    user_agent: str | None = None,
-) -> AuthResult:
-    """Consume the recovery proof and restore access with a new session in one transaction."""
+async def _restore_account(session: AsyncSession, token: str, code: str | None) -> tuple[User, bool]:
     user, _ = await _lock_authorization(session, token, AUTHORIZATION_PURPOSE)
 
     if user.deletion_due_at is None:
@@ -223,12 +215,34 @@ async def cancel_deletion(
     from papyrus.services.auth.verification import require_verified
 
     await require_verified(session, user)
+    recovered = await require_factor(session, user.user_id, code)
     user.deletion_requested_at = None
     user.deletion_due_at = None
     user.disabled_at = None
     await _revoke_credentials(session, user.user_id)
-    result = await _create_session_for_user(session, user, client_type, device_label, user_agent)
     await queue_account_notification(session, user)
+    return user, recovered
+
+
+async def keep_account(session: AsyncSession, token: str, code: str | None) -> None:
+    """The public deletion page cannot keep a signed-in session or a replacement grant."""
+    if code and is_recovery_code(code):
+        raise ValidationError("To use a recovery code, sign in to Papyrus and choose Keep account.")
+
+    await _restore_account(session, token, code)
+    await session.commit()
+
+
+async def cancel_deletion(
+    session: AsyncSession,
+    token: str,
+    *,
+    code: str | None = None,
+    client: SessionClient | None = None,
+) -> AuthResult:
+    """Consume the recovery proof and restore access with a new session in one transaction."""
+    user, recovered = await _restore_account(session, token, code)
+    result = await _create_session_for_user(session, user, client or SessionClient(), recovered=recovered)
     await session.commit()
     return result
 

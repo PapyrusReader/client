@@ -1,20 +1,29 @@
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/goals/goal_calendar.dart';
+import 'package:papyrus/goals/goal_progress.dart';
 import 'package:papyrus/models/book.dart';
-import 'package:papyrus/models/daily_activity.dart';
+import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
+import 'package:papyrus/providers/book_statistics.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
+import 'package:papyrus/providers/statistics_overview.dart';
+
+typedef DashboardLibraryStats = ({int books, int shelves, int topics, String readingTime});
 
 /// Provider for dashboard state management.
 /// Uses DataStore as the single source of truth.
 class DashboardProvider extends ChangeNotifier {
   DataStore? _dataStore;
+  int _revision = 0;
+  List<ReadingActivity>? _period;
+  DashboardLibraryStats? _libraryStats;
+  bool _needsLifetimeTotal = true;
 
   // Loading state
   bool _isLoading = false;
   String? _error;
 
-  // Activity period (for desktop toggle)
   ActivityPeriod _activityPeriod = ActivityPeriod.week;
 
   // Week/month offset for navigation (0 = current, -1 = previous, etc.)
@@ -22,12 +31,15 @@ class DashboardProvider extends ChangeNotifier {
   int _monthOffset = 0;
 
   // Cached activity data (recalculated on demand)
-  List<DailyActivity> _weeklyActivity = [];
+  List<StatisticsActivity> _weeklyActivity = [];
 
   /// Attach to a DataStore instance.
   void attach(DataStore? dataStore) {
     if (_dataStore != dataStore) {
       _dataStore?.removeListener(_onDataStoreChanged);
+      _period = null;
+      _weeklyActivity = [];
+      _libraryStats = null;
       _dataStore = dataStore;
       _dataStore?.addListener(_onDataStoreChanged);
       _loadActivityData();
@@ -42,7 +54,9 @@ class DashboardProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _revision++;
     _dataStore?.removeListener(_onDataStoreChanged);
+    _dataStore = null;
     super.dispose();
   }
 
@@ -68,10 +82,24 @@ class DashboardProvider extends ChangeNotifier {
       return [];
     }
 
-    return _dataStore!.activeGoals;
+    final entries = _period;
+    if (entries == null) return _dataStore!.activeGoals;
+    final now = DateTime.now().toUtc();
+    return _dataStore!.storedGoals
+        .map((goal) => projectGoal(goal, entries, now).projected)
+        .where((goal) => goal.isActive && !goal.isArchived && goal.endDate.isAfter(now))
+        .toList();
   }
 
-  List<DailyActivity> get weeklyActivity => _weeklyActivity;
+  List<StatisticsActivity> get weeklyActivity => _weeklyActivity;
+
+  int get periodSeconds => _weeklyActivity.fold(0, (total, day) => total + day.seconds);
+
+  int get dailyAverageSeconds {
+    final now = DateTime.now();
+    final elapsed = _weeklyActivity.where((day) => !day.date.isAfter(now)).length;
+    return elapsed == 0 ? 0 : (periodSeconds / elapsed).round();
+  }
 
   /// Get recently added books (last 5).
   List<Book> get recentlyAdded {
@@ -91,46 +119,22 @@ class DashboardProvider extends ChangeNotifier {
 
     final today = DateTime.now();
     final todayStart = DateTime(today.year, today.month, today.day);
-    return _dataStore!.activityTotals(todayStart, DateTime(today.year, today.month, today.day + 1)).seconds ~/ 60;
+    return _totals(todayStart, DateTime(today.year, today.month, today.day + 1)).seconds ~/ 60;
   }
 
   int get weekOffset => _weekOffset;
   int get monthOffset => _monthOffset;
 
-  /// Total book count from DataStore.
-  int get totalBooks => _dataStore?.books.length ?? 0;
+  DashboardLibraryStats? get libraryStats => _libraryStats;
 
-  /// Total shelf count from DataStore.
-  int get totalShelves => _dataStore?.shelves.length ?? 0;
-
-  /// Total tag count from DataStore.
-  int get totalTopics => _dataStore?.tags.length ?? 0;
-
-  /// Total reading minutes from all sessions.
-  int get totalReadingMinutes {
-    if (_dataStore == null) {
-      return 0;
-    }
-
-    return _dataStore!.activityTotals(DateTime.utc(1900), DateTime.now().toUtc()).seconds ~/ 60;
-  }
+  DashboardLibraryStats _stats(DataStore store, int? seconds) => (
+    books: store.bookCount,
+    shelves: store.shelfCount,
+    topics: store.tags.length,
+    readingTime: seconds == null ? '—' : statisticsTime(seconds),
+  );
 
   ActivityPeriod get activityPeriod => _activityPeriod;
-
-  /// Time-based greeting message.
-  String get greeting {
-    final hour = DateTime.now().hour;
-
-    if (hour < 12) {
-      return 'Good morning';
-    }
-
-    if (hour < 17) {
-      return 'Good afternoon';
-    }
-
-    return 'Good evening';
-  }
 
   /// Whether there's a book currently being read.
   bool get hasCurrentBook => currentBook != null;
@@ -164,17 +168,6 @@ class DashboardProvider extends ChangeNotifier {
     return '${hours}h ${mins}m';
   }
 
-  /// Total reading time formatted for quick stats.
-  String get totalReadingLabel {
-    final hours = totalReadingMinutes ~/ 60;
-
-    if (hours == 0) {
-      return '${totalReadingMinutes}m';
-    }
-
-    return '${hours}h';
-  }
-
   /// Loads all dashboard data. With DataStore, this is mainly for loading state UX.
   Future<void> loadDashboardData() async {
     _isLoading = true;
@@ -183,13 +176,12 @@ class DashboardProvider extends ChangeNotifier {
 
     try {
       await _dataStore?.waitUntilLoaded();
-      _loadActivityData();
-      _isLoading = false;
-      notifyListeners();
+      await _loadActivityData();
     } catch (error) {
       _error = 'Failed to load dashboard data: $error';
+    } finally {
       _isLoading = false;
-      notifyListeners();
+      if (_dataStore != null) notifyListeners();
     }
   }
 
@@ -200,7 +192,7 @@ class DashboardProvider extends ChangeNotifier {
       // Reset offset when switching periods
       _weekOffset = 0;
       _monthOffset = 0;
-      _loadActivityData();
+      _loadActivityData(refresh: false);
       notifyListeners();
     }
   }
@@ -213,7 +205,7 @@ class DashboardProvider extends ChangeNotifier {
       _monthOffset--;
     }
 
-    _loadActivityData();
+    _loadActivityData(refresh: false);
     notifyListeners();
   }
 
@@ -229,7 +221,7 @@ class DashboardProvider extends ChangeNotifier {
       }
     }
 
-    _loadActivityData();
+    _loadActivityData(refresh: false);
     notifyListeners();
   }
 
@@ -272,38 +264,116 @@ class DashboardProvider extends ChangeNotifier {
     await loadDashboardData();
   }
 
-  void _loadActivityData() {
-    if (_dataStore == null) {
-      _weeklyActivity = [];
-      return;
-    }
-
-    final offset = _activityPeriod == ActivityPeriod.week ? _weekOffset : _monthOffset;
-    _weeklyActivity = _generateActivityFromSessions(offset);
+  GoalProgress _totals(DateTime start, DateTime end) {
+    final period = _period;
+    if (period == null) return _dataStore!.activityTotals(start, end);
+    return projectReadingTotals(
+      period.where((entry) => entry.startTime.isBefore(end) && !entry.endTime.isBefore(start)).toList(),
+      start,
+      end,
+      timezone: GoalCalendar.systemTimezone,
+    );
   }
 
-  List<DailyActivity> _generateActivityFromSessions(int offset) {
-    if (_dataStore == null) {
-      return [];
+  Future<void> _loadActivityData({bool refresh = true}) async {
+    final revision = ++_revision;
+    final store = _dataStore;
+    _error = null;
+
+    if (refresh) {
+      // Keep the last complete set visible while this library refreshes.
+      _needsLifetimeTotal = true;
+    } else {
+      // Do not show the previous chart under the newly selected dates.
+      _weeklyActivity = [];
+    }
+
+    if (store == null || !store.isLoaded) {
+      _libraryStats = null;
+      _period = null;
+      _weeklyActivity = [];
+      return;
     }
 
     final now = DateTime.now();
 
     final start = _activityPeriod == ActivityPeriod.week
-        ? DateTime(now.year, now.month, now.day - now.weekday + 1 + offset * 7)
-        : DateTime(now.year, now.month + offset);
+        ? DateTime(now.year, now.month, now.day - now.weekday + 1 + _weekOffset * 7)
+        : DateTime(now.year, now.month + _monthOffset);
 
     final count = _activityPeriod == ActivityPeriod.week ? 7 : DateTime(start.year, start.month + 1, 0).day;
 
+    if (store.history == null) {
+      _libraryStats = _stats(store, store.activityTotals(DateTime.utc(1900), now.toUtc()).seconds);
+      _period = null;
+      _weeklyActivity = _generateActivityFromSessions(start, count);
+      return;
+    }
+
+    try {
+      await _loadHistory(store, start, now, revision);
+
+      if (revision != _revision) {
+        return;
+      }
+
+      _weeklyActivity = _generateActivityFromSessions(start, count);
+    } catch (_) {
+      if (revision != _revision) {
+        return;
+      }
+
+      _period = null;
+      _weeklyActivity = [];
+      _libraryStats ??= _stats(store, null);
+      _error = 'Unable to load reading history.';
+    }
+
+    notifyListeners();
+  }
+
+  Future<void> _loadHistory(DataStore store, DateTime start, DateTime now, int revision) async {
+    final history = store.history!;
+
+    final earliest = store.storedGoals
+        .where((goal) => !goal.isArchived)
+        .map((goal) => GoalCalendar.currentPeriod(goal, now).start)
+        .fold(start, (first, date) => date.isBefore(first) ? date : first);
+
+    final end = DateTime(now.year, now.month, now.day + 1);
+
+    if (_needsLifetimeTotal) {
+      final daily = await history.dailyMicroseconds(GoalCalendar.systemTimezone, now);
+
+      if (revision != _revision) {
+        return;
+      }
+
+      final seconds = daily.values.fold<int>(0, (sum, value) => sum + value) ~/ Duration.microsecondsPerSecond;
+      _needsLifetimeTotal = false;
+      _libraryStats = _stats(store, seconds);
+      notifyListeners();
+    }
+
+    final entries = await history.entries(range: GoalRange(earliest, end));
+
+    if (revision == _revision) {
+      _period = entries;
+    }
+  }
+
+  List<StatisticsActivity> _generateActivityFromSessions(DateTime start, int count) {
     return List.generate(count, (i) {
       final day = DateTime(start.year, start.month, start.day + i);
       final end = DateTime(day.year, day.month, day.day + 1);
-      final totals = _dataStore!.activityTotals(day, end);
+      final totals = _totals(day, end);
 
-      return DailyActivity(
+      return StatisticsActivity(
         date: day,
-        readingMinutes: totals.seconds ~/ 60,
-        pagesRead: totals.pages.floor(),
+        endDate: end,
+        bucketSize: StatisticsBucketSize.day,
+        seconds: totals.seconds,
+        pages: totals.pages,
         booksRead: totals.activities
             .where((activity) => activity.kind == 'completion')
             .map((activity) => activity.bookId)

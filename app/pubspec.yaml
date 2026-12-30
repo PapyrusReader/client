@@ -1,7 +1,7 @@
 name: papyrus
 description: "Digital library management application."
 publish_to: 'none'
-version: 0.8.0+17
+version: 0.9.0+18
 
 environment:
   sdk: ^3.9.2
@@ -22,6 +22,7 @@ dependencies:
   http: ^1.2.0
   html: ^0.15.6
   http_parser: ^4.0.2
+  qr_flutter: ^4.1.0
   file_picker: ^13.3.2
   desktop_drop: ^0.8.4
   cached_network_image: ^4.0.6

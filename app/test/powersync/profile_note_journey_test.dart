@@ -17,6 +17,7 @@ import 'package:papyrus/pages/notes_page.dart';
 import 'package:papyrus/powersync/papyrus_powersync_connector.dart';
 import 'package:papyrus/powersync/powersync_service.dart';
 import 'package:papyrus/providers/auth_provider.dart';
+import 'package:papyrus/providers/book_storage_status_controller.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
 import 'package:papyrus/services/book_import_service_stub.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -42,6 +43,15 @@ class _JourneyPaths extends PathProviderPlatform {
   Future<String?> getApplicationDocumentsPath() async => directory.path;
 }
 
+Future<Directory> _useTemporaryStorage() async {
+  final directory = await Directory.systemTemp.createTemp('papyrus-note-profiles-');
+  addTearDown(() => directory.delete(recursive: true));
+  final previousPaths = PathProviderPlatform.instance;
+  PathProviderPlatform.instance = _JourneyPaths(directory);
+  addTearDown(() => PathProviderPlatform.instance = previousPaths);
+  return directory;
+}
+
 void main() {
   final enabled = Platform.environment.containsKey('PAPYRUS_DISPOSABLE_OTHER_EMAIL');
 
@@ -53,11 +63,7 @@ void main() {
     'switching profiles isolates an offline note in the Notes page and after reconnect',
     (tester) async {
       final config = PapyrusApiConfig.fromEnvironment();
-      final directory = await Directory.systemTemp.createTemp('papyrus-note-profiles-');
-      addTearDown(() => directory.delete(recursive: true));
-      final previousPaths = PathProviderPlatform.instance;
-      PathProviderPlatform.instance = _JourneyPaths(directory);
-      addTearDown(() => PathProviderPlatform.instance = previousPaths);
+      final directory = await _useTemporaryStorage();
       final client = http.Client();
       addTearDown(client.close);
       final accounts = <String, AuthRepository>{};
@@ -162,8 +168,12 @@ void main() {
       try {
         await ready('official');
         final original = await seed('Field notes');
+        final book = store.getBook(original.bookId)!;
+        final storage = context.read<BookStorageStatusController>()..markAvailable(book.id);
+        expect(storage.deviceStatus(book), BookDeviceStatus.available);
         settings.selectServer('other');
         await ready('other');
+        expect(storage.deviceStatus(book), BookDeviceStatus.checking);
         final other = await seed('Other reader notes');
         settings.selectServer('official');
         await ready('official');

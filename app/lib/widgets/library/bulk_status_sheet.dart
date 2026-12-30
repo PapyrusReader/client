@@ -5,12 +5,6 @@ import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/utils/text_utils.dart';
 import 'package:papyrus/themes/app_motion.dart';
 
-final statusTiles = [
-  (icon: Icons.auto_stories, status: LibraryReadingStatus.inProgress, title: "in progress"),
-  (icon: Icons.check_circle_outline, status: LibraryReadingStatus.completed, title: "finished"),
-  (icon: Icons.bookmark_add_outlined, status: LibraryReadingStatus.unread, title: "unread"),
-];
-
 /// Bottom sheet for changing reading status of multiple books.
 class BulkStatusSheet extends StatelessWidget {
   final int bookCount;
@@ -40,20 +34,20 @@ class BulkStatusSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppBottomSheet(
       header: Text(
-        'Change status for $bookCount ${maybePluralize(bookCount, "book")}',
+        'Change reading status for $bookCount ${maybePluralize(bookCount, "book")}',
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: Spacing.sm, vertical: Spacing.md),
       body: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final tile in statusTiles)
+          for (final status in LibraryReadingStatus.values)
             ListTile(
-              leading: Icon(tile.icon),
-              title: Text('Mark as ${tile.title}'),
+              leading: Icon(status.icon),
+              title: Text(status.label),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
               onTap: () {
                 Navigator.pop(context);
-                onStatusSelected(tile.status);
+                onStatusSelected(status);
               },
               contentPadding: const EdgeInsets.symmetric(horizontal: Spacing.md),
             ),

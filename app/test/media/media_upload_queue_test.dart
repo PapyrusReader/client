@@ -457,6 +457,39 @@ void main() {
     expect(prefs.getString('media_upload_queue:official--user-1'), '[]');
   });
 
+  test('bulk removal invalidates both the file being read and later uploads in the same pass', () async {
+    final queue = await _activeQueue(await SharedPreferences.getInstance());
+    final ids = {'first', 'second'};
+    final reads = <String>[];
+    final uploads = <String>[];
+
+    for (final id in ids) {
+      await queue.enqueueBookFile(
+        book: _book(id: id, filePath: id),
+        filename: '$id.epub',
+        contentType: 'application/epub+zip',
+      );
+    }
+
+    await queue.processPending(
+      dataStore: DataStore(),
+      readBookFile: (id) async {
+        reads.add(id);
+        await queue.removeTasksForBooks(ids);
+        return Uint8List.fromList([1]);
+      },
+      readPendingCover: (_, _) async => null,
+      uploadMedia: (payload) async {
+        uploads.add(payload.bookId);
+        return _asset(assetId: 'asset', bookId: payload.bookId, kind: payload.kind);
+      },
+    );
+
+    expect(reads, ['first']);
+    expect(uploads, isEmpty);
+    expect(queue.pendingTasks, isEmpty);
+  });
+
   test('removing a book during a failed upload does not resurrect its task', () async {
     final prefs = await SharedPreferences.getInstance();
     final repository = InMemoryBookRepository();

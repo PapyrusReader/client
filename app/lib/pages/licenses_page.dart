@@ -1,3 +1,4 @@
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/config/page_history.dart';
 import 'dart:async';
 
@@ -135,7 +136,7 @@ class _LicensesPageState extends State<LicensesPage> {
                 final list = Material(
                   type: MaterialType.transparency,
                   clipBehavior: Clip.hardEdge,
-                  child: listView,
+                  child: CollectionScrollView(child: listView),
                 );
 
                 if (!wide) {

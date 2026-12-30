@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:papyrus/themes/design_tokens.dart';
+import 'package:papyrus/widgets/library/collection_line_height.dart';
 
 class CollectionBookRow extends StatelessWidget {
   const CollectionBookRow({
@@ -23,6 +26,20 @@ class CollectionBookRow extends StatelessWidget {
   final List<Widget> details;
   final Widget? trailing;
 
+  // A known stride lets Flutter skip the intervening books on a scrollbar jump.
+  // Keep it stable as downloads start, report progress and finish.
+  static double extent(BuildContext context) {
+    final theme = Theme.of(context).textTheme;
+    final title = collectionLineHeight(context, theme.titleMedium?.copyWith(fontWeight: FontWeight.w600));
+    final author = collectionLineHeight(context, theme.bodyMedium);
+    final label = collectionLineHeight(context, theme.labelSmall);
+    final metadata = title + Spacing.xs + author + Spacing.xs + label;
+    // A transfer can use the second title line for speed, ETA and the progress bar.
+    final transfer = 2 + label + Spacing.xs + 3;
+    final content = math.max(ComponentSizes.bookCoverHeightList, metadata + math.max(title, transfer));
+    return content.ceilToDouble() + 2 * Spacing.sm + 1;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -39,22 +56,29 @@ class CollectionBookRow extends StatelessWidget {
           child: Row(
             children: [
               if (leading != null) ...[leading!, const SizedBox(width: Spacing.sm)],
-              SizedBox(
-                width: ComponentSizes.bookCoverWidthList,
-                height: ComponentSizes.bookCoverHeightList,
-                child: ClipRRect(borderRadius: BorderRadius.circular(AppRadius.sm), child: cover),
+              Align(
+                alignment: Alignment.topCenter,
+                widthFactor: 1,
+                child: SizedBox(
+                  width: ComponentSizes.bookCoverWidthList,
+                  height: ComponentSizes.bookCoverHeightList,
+                  child: ClipRRect(borderRadius: BorderRadius.circular(AppRadius.sm), child: cover),
+                ),
               ),
               const SizedBox(width: Spacing.md),
               Expanded(
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(
-                      title,
-                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                    Flexible(
+                      child: Text(
+                        title,
+                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                     if (author.isNotEmpty) ...[
                       const SizedBox(height: Spacing.xs),

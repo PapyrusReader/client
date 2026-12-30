@@ -232,6 +232,7 @@ async def delete_terminal_job(
             select(SyncBook)
             .where(
                 SyncBook.book_id == job.book_id,
+                SyncBook.deleted_at.is_(None),
                 SyncBook.owner_user_id == owner_user_id,
             )
             .with_for_update()

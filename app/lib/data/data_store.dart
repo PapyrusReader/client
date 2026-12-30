@@ -1,3 +1,4 @@
+import 'package:papyrus/data/repositories/activity_repository.dart';
 import 'package:papyrus/services/reading_device_identity.dart';
 import 'dart:async';
 import 'package:uuid/uuid.dart';
@@ -9,6 +10,7 @@ import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:papyrus/data/book_relations.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
 import 'package:papyrus/models/annotation.dart';
@@ -43,17 +45,29 @@ class DataStore extends ChangeNotifier {
   final Map<String, ReadingSession> _readingSessions = {};
   final Map<String, ReadingGoal> _readingGoals = {};
   final Map<String, ReadingActivity> _activities = {};
+  final Map<String, Book> _removedBooks = {};
   final Map<String, GoalPeriodRecord> _goalPeriods = {};
 
   TrackingRepository? get trackingRepository => _bookRepository is TrackingRepositoryOwner
       ? (_bookRepository as TrackingRepositoryOwner).trackingRepository
       : null;
 
+  ActivityRepository? _history;
+  ActivityRepository? get history => _history;
+  Set<String> _readBookIds = const {};
+  Set<String> get booksWithHistory => {..._readBookIds, ..._localHistoryIds};
+  bool hasHistory(String id) => _readBookIds.contains(id) || _localHistoryIds.contains(id);
+
+  Iterable<String> get _localHistoryIds =>
+      readingActivities.where((entry) => entry.kind != 'reversal').map((entry) => entry.bookId);
+
   DateTime? _statisticsResetAt;
   DateTime? get statisticsResetAt => _statisticsResetAt;
 
   bool isAfterStatisticsReset(DateTime time) => _statisticsResetAt == null || time.isAfter(_statisticsResetAt!);
 
+  /// Database snapshots retain completion changes and pending writes here.
+  /// For reading intervals, query [history] when available.
   List<ReadingActivity> get readingActivities {
     final cutoff = _statisticsResetAt;
 
@@ -69,15 +83,21 @@ class DataStore extends ChangeNotifier {
   }
 
   List<ReadingActivity> get effectiveReadingActivities => effectiveActivities(readingActivities);
-  List<GoalPeriodRecord> get goalPeriods =>
-      _goalPeriods.values.where((record) => isAfterStatisticsReset(record.definition.endDate)).toList();
-  List<ReadingGoal> get goalDefinitions => _readingGoals.values.toList();
+  Iterable<GoalPeriodRecord> get storedGoalPeriods =>
+      _goalPeriods.values.where((record) => isAfterStatisticsReset(record.definition.endDate));
+  Iterable<ReadingGoal> get storedGoals => _readingGoals.values;
+  List<GoalPeriodRecord> get goalPeriods => storedGoalPeriods.toList();
+  List<ReadingGoal> get goalDefinitions => storedGoals.toList();
 
   // Junction table data
-  final List<BookShelfRelation> _bookShelfRelations = [];
-  final List<BookTagRelation> _bookTagRelations = [];
+  final _bookShelfRelations = BookRelations<BookShelfRelation>(
+    bookId: (row) => row.bookId,
+    groupId: (row) => row.shelfId,
+  );
+  final _bookTagRelations = BookRelations<BookTagRelation>(bookId: (row) => row.bookId, groupId: (row) => row.tagId);
 
   Future<void> Function(Book book)? beforeBookDelete;
+  Future<void> Function(Map<String, String> hashesByBook, Future<void> Function() commit)? withBookExclusions;
 
   bool _isLoaded = false;
   Object? _libraryLoadError;
@@ -93,7 +113,10 @@ class DataStore extends ChangeNotifier {
 
   void _listenRepository(BookRepository repository) {
     if (repository is LibraryRepository) {
-      _librarySubscription = (repository as LibraryRepository).watchLibrary().listen(
+      final snapshots = repository is IndexedLibrary
+          ? (repository as IndexedLibrary).watchLibraryIndex()
+          : (repository as LibraryRepository).watchLibrary();
+      _librarySubscription = snapshots.listen(
         _replaceLibrary,
         onError: (Object error, StackTrace stack) =>
             FlutterError.reportError(FlutterErrorDetails(exception: error, stack: stack, library: 'papyrus library')),
@@ -128,18 +151,20 @@ class DataStore extends ChangeNotifier {
       ..clear()
       ..addEntries(snapshot.bookmarks.map((value) => MapEntry(value.id, value)));
 
-    _bookShelfRelations
-      ..clear()
-      ..addAll(snapshot.bookShelves);
+    _bookShelfRelations.replace(snapshot.bookShelves);
 
-    _bookTagRelations
-      ..clear()
-      ..addAll(snapshot.bookTags);
+    _bookTagRelations.replace(snapshot.bookTags);
 
     _readingGoals
       ..clear()
       ..addEntries(snapshot.goals.map((value) => MapEntry(value.id, value)));
 
+    _removedBooks
+      ..clear()
+      ..addAll(snapshot.removedBooks);
+
+    _history = snapshot.history;
+    _readBookIds = snapshot.readBookIds;
     _activities
       ..clear()
       ..addEntries(snapshot.activities.map((value) => MapEntry(value.id, value)));
@@ -189,7 +214,19 @@ class DataStore extends ChangeNotifier {
     return completer.future;
   }
 
-  List<Book> get books => _books.values.toList();
+  Iterable<Book> get storedBooks => _books.values;
+  List<Book> get books => storedBooks.toList();
+
+  int get bookCount => _books.length;
+  int get shelfCount => _shelves.length;
+  int get noteCount => _notes.length;
+  int get annotationCount => _annotations.length;
+  int get bookmarkCount => _bookmarks.length;
+
+  Iterable<({String id, String name})> get shelfNames =>
+      _shelves.values.map((shelf) => (id: shelf.id, name: shelf.name));
+
+  String? shelfName(String id) => _shelves[id]?.name;
 
   /// Get all shelves with computed bookCount and coverPreviews.
   List<Shelf> get shelves => _shelves.values.map((shelf) {
@@ -211,10 +248,12 @@ class DataStore extends ChangeNotifier {
       .map((goal) => projectGoal(goal, readingActivities, DateTime.now().toUtc()).projected)
       .toList();
 
-  List<BookShelfRelation> get bookShelfRelations => List.unmodifiable(_bookShelfRelations);
-  List<BookTagRelation> get bookTagRelations => List.unmodifiable(_bookTagRelations);
+  List<BookShelfRelation> get bookShelfRelations => _bookShelfRelations.rows;
+  List<BookTagRelation> get bookTagRelations => _bookTagRelations.rows;
 
   Book? getBook(String id) => _books[id];
+  Book? bookForHistory(String id) => _books[id] ?? _removedBooks[id];
+  Iterable<Book> get historyBooks => storedBooks.followedBy(_removedBooks.values);
 
   Future<void> attachBookRepository(BookRepository repository) async {
     final wasLoaded = _isLoaded;
@@ -368,8 +407,7 @@ class DataStore extends ChangeNotifier {
     _reportWrite(deleteBookAndWait(id));
   }
 
-  Future<void> deleteBookAndWait(String id) async {
-    final repository = requireBookRepository();
+  Future<String?> prepareBookDeletion(BookRepository repository, String id) async {
     final book = await repository.getById(id);
 
     if (!isBookRepositoryCurrent(repository)) {
@@ -380,13 +418,71 @@ class DataStore extends ChangeNotifier {
       await beforeBookDelete?.call(book);
     }
 
-    await deleteBookFromRepositoryAndWait(repository, id);
+    return book?.fileHash;
   }
 
-  Future<void> deleteBookFromRepositoryAndWait(BookRepository repository, String id) async {
-    await repository.delete(id);
+  Future<void> deleteBookAndWait(String id, {String? thumbnail}) async {
+    final repository = requireBookRepository();
+    final hash = await prepareBookDeletion(repository, id);
+    await deletePreparedBooks(repository, {id: thumbnail}, {id: ?hash});
+  }
 
-    if (isBookRepositoryCurrent(repository) && _books.remove(id) != null) {
+  Future<void> deleteBookFromRepositoryAndWait(BookRepository repository, String id, {String? thumbnail}) async {
+    if (thumbnail != null && repository is BookHistoryWriter) {
+      await (repository as BookHistoryWriter).deleteWithThumbnail(id, thumbnail);
+    } else {
+      await repository.delete(id);
+    }
+
+    _applyBookDeletion(repository, {id: thumbnail});
+  }
+
+  Future<void> deletePreparedBooks(
+    BookRepository repository,
+    Map<String, String?> thumbnails,
+    Map<String, String> hashesByBook, {
+    bool Function()? isCurrent,
+  }) async {
+    Future<void> commit() async {
+      if (!isBookRepositoryCurrent(repository) || (isCurrent != null && !isCurrent())) {
+        throw StateError('The selected library changed.');
+      }
+
+      if (repository is BulkBookRepository && thumbnails.length > 1) {
+        await repository.deleteBooks(thumbnails);
+        _applyBookDeletion(repository, thumbnails);
+      } else {
+        final entry = thumbnails.entries.single;
+        await deleteBookFromRepositoryAndWait(repository, entry.key, thumbnail: entry.value);
+      }
+    }
+
+    final exclude = withBookExclusions;
+
+    if (exclude == null || hashesByBook.isEmpty) {
+      return commit();
+    }
+
+    await exclude(hashesByBook, commit);
+  }
+
+  void _applyBookDeletion(BookRepository repository, Map<String, String?> thumbnails) {
+    if (!isBookRepositoryCurrent(repository)) {
+      return;
+    }
+
+    final removed = <Book>[];
+
+    for (final entry in thumbnails.entries) {
+      final book = _books.remove(entry.key);
+
+      if (book != null) {
+        removed.add(entry.value == null ? book : book.copyWith(coverUrl: entry.value));
+      }
+    }
+
+    if (removed.isNotEmpty) {
+      _retainRemovedBooks(removed);
       notifyListeners();
     }
   }
@@ -413,6 +509,11 @@ class DataStore extends ChangeNotifier {
 
     final syncedIds = mergedBooks.map((book) => book.id).toSet();
 
+    if (libraryRepository == null && _activities.isNotEmpty) {
+      _retainRemovedBooks(_books.values.where((book) => !syncedIds.contains(book.id)));
+    }
+
+    _removedBooks.removeWhere((id, _) => syncedIds.contains(id));
     _books
       ..clear()
       ..addEntries(mergedBooks.map((book) => MapEntry(book.id, book)));
@@ -424,6 +525,19 @@ class DataStore extends ChangeNotifier {
     _bookmarks.removeWhere((key, bookmark) => !syncedIds.contains(bookmark.bookId));
     _isLoaded = isLoaded;
     notifyListeners();
+  }
+
+  // Book-only repositories have no separate history projection.
+  void _retainRemovedBooks(Iterable<Book> removed) {
+    late final readIds = _localHistoryIds.toSet();
+
+    for (final book in removed) {
+      if (_readBookIds.contains(book.id) ||
+          readIds.contains(book.id) ||
+          (book.completedAt != null && isAfterStatisticsReset(book.completedAt!))) {
+        _removedBooks[book.id] = book;
+      }
+    }
   }
 
   /// Get a shelf by ID with computed bookCount and coverPreviews.
@@ -461,13 +575,13 @@ class DataStore extends ChangeNotifier {
 
   /// Get all books in a shelf.
   List<Book> getBooksInShelf(String shelfId) {
-    final bookIds = _bookShelfRelations.where((book) => book.shelfId == shelfId).map((book) => book.bookId);
+    final bookIds = _bookShelfRelations.booksIn(shelfId);
     return bookIds.map((id) => _books[id]).whereType<Book>().toList();
   }
 
   /// Get book count for a shelf.
   int getBookCountForShelf(String shelfId) {
-    return _bookShelfRelations.where((book) => book.shelfId == shelfId).length;
+    return _bookShelfRelations.booksIn(shelfId).length;
   }
 
   /// Get child shelves of a parent shelf, enriched with bookCount/coverPreviews.
@@ -485,9 +599,10 @@ class DataStore extends ChangeNotifier {
 
   /// Get cover previews for a shelf (up to 4 books).
   List<CoverPreview> getCoverPreviewsForShelf(String shelfId, {int limit = 4}) {
-    final books = getBooksInShelf(shelfId);
-
-    return books
+    return _bookShelfRelations
+        .booksIn(shelfId)
+        .map((id) => _books[id])
+        .whereType<Book>()
         .take(limit)
         .map((book) => CoverPreview(bookId: book.id, url: book.coverUrl, mediaId: book.coverMediaId, title: book.title))
         .toList();
@@ -514,13 +629,13 @@ class DataStore extends ChangeNotifier {
 
   /// Get all books with a tag.
   List<Book> getBooksWithTag(String tagId) {
-    final bookIds = _bookTagRelations.where((book) => book.tagId == tagId).map((book) => book.bookId);
+    final bookIds = _bookTagRelations.booksIn(tagId);
     return bookIds.map((id) => _books[id]).whereType<Book>().toList();
   }
 
   /// Get book count for a tag.
   int getBookCountForTag(String tagId) {
-    return _bookTagRelations.where((book) => book.tagId == tagId).length;
+    return _bookTagRelations.booksIn(tagId).length;
   }
 
   Series? getSeries(String id) => _series[id];
@@ -688,6 +803,7 @@ class DataStore extends ChangeNotifier {
     List<GoalPeriodRecord> periods = const [],
     DateTime? statisticsResetAt,
     String? deleteGoalId,
+    String? deleteArchivedPeriodId,
     Book? book,
     Book? previousBook,
     TrackingRepository? repository,
@@ -702,11 +818,21 @@ class DataStore extends ChangeNotifier {
         periods: periods,
         statisticsResetAt: statisticsResetAt,
         deleteGoalId: deleteGoalId,
+        deleteArchivedPeriodId: deleteArchivedPeriodId,
         book: book,
         previousBook: previousBook,
       );
 
       if (!target.isCurrent || !isBookRepositoryCurrent(scope)) {
+        return;
+      }
+
+      // Publish the new cutoff together with the matching history and book index.
+      final library = _bookRepository;
+      if (statisticsResetAt != null && library is IndexedLibrary && _history != null) {
+        await (library as IndexedLibrary).watchLibraryIndex().firstWhere(
+          (snapshot) => !target.isCurrent || (snapshot.statisticsResetAt?.isBefore(statisticsResetAt) == false),
+        );
         return;
       }
     } else if (book != null) {
@@ -729,8 +855,20 @@ class DataStore extends ChangeNotifier {
       _activities[activity.id] = activity;
     }
 
+    if (statisticsResetAt != null) {
+      final retained = _localHistoryIds.toSet();
+      _removedBooks.removeWhere(
+        (id, book) =>
+            !retained.contains(id) && (book.completedAt == null || !isAfterStatisticsReset(book.completedAt!)),
+      );
+    }
+
     for (final period in periods) {
       _goalPeriods[period.id] = period;
+    }
+
+    if (deleteArchivedPeriodId != null) {
+      _goalPeriods.remove(deleteArchivedPeriodId);
     }
 
     if (deleteGoalId != null) {
@@ -800,22 +938,12 @@ class DataStore extends ChangeNotifier {
     );
   }
 
-  GoalProgress activityTotals(DateTime start, DateTime end, {String? timezone, String? bookId}) => projectGoal(
-    ReadingGoal(
-      id: 'projection',
-      type: GoalType.minutes,
-      targetValue: 1,
-      period: GoalPeriod.custom,
-      startDate: start.toUtc(),
-      endDate: end.toUtc(),
-      createdAt: start.toUtc(),
-      timezone: timezone ?? GoalCalendar.systemTimezone,
-      isRecurring: false,
-      scope: bookId == null ? GoalScope.library : GoalScope.book,
-      scopeId: bookId,
-    ),
+  GoalProgress activityTotals(DateTime start, DateTime end, {String? timezone, String? bookId}) => projectReadingTotals(
     readingActivities,
-    end.toUtc(),
+    start,
+    end,
+    timezone: timezone ?? GoalCalendar.systemTimezone,
+    bookId: bookId,
   );
 
   List<ReadingSession> _activitySessions() {
@@ -907,7 +1035,7 @@ class DataStore extends ChangeNotifier {
   }
 
   Future<void> addBookToShelf(String bookId, String shelfId) {
-    final exists = _bookShelfRelations.any((book) => book.bookId == bookId && book.shelfId == shelfId);
+    final exists = _bookShelfRelations.groupsFor(bookId).contains(shelfId);
 
     if (exists) {
       return Future.value();
@@ -916,8 +1044,7 @@ class DataStore extends ChangeNotifier {
     final relation = BookShelfRelation(bookId: bookId, shelfId: shelfId, addedAt: DateTime.now().toUtc());
 
     return _saveEntity<BookShelfRelation>(libraryRepository?.bookShelves, relation, '$bookId:$shelfId', null, (saved) {
-      _bookShelfRelations.removeWhere((book) => book.bookId == bookId && book.shelfId == shelfId);
-      _bookShelfRelations.add(saved);
+      _bookShelfRelations.upsert(saved);
     });
   }
 
@@ -928,7 +1055,7 @@ class DataStore extends ChangeNotifier {
   );
 
   List<String> getShelfIdsForBook(String bookId) {
-    return _bookShelfRelations.where((book) => book.bookId == bookId).map((book) => book.shelfId).toList();
+    return _bookShelfRelations.groupsFor(bookId).toList();
   }
 
   List<Shelf> getShelvesForBook(String bookId) {
@@ -937,7 +1064,7 @@ class DataStore extends ChangeNotifier {
   }
 
   Future<void> addTagToBook(String bookId, String tagId) {
-    final exists = _bookTagRelations.any((book) => book.bookId == bookId && book.tagId == tagId);
+    final exists = _bookTagRelations.groupsFor(bookId).contains(tagId);
 
     if (exists) {
       return Future.value();
@@ -946,8 +1073,7 @@ class DataStore extends ChangeNotifier {
     final relation = BookTagRelation(bookId: bookId, tagId: tagId, createdAt: DateTime.now().toUtc());
 
     return _saveEntity<BookTagRelation>(libraryRepository?.bookTags, relation, '$bookId:$tagId', null, (saved) {
-      _bookTagRelations.removeWhere((book) => book.bookId == bookId && book.tagId == tagId);
-      _bookTagRelations.add(saved);
+      _bookTagRelations.upsert(saved);
     });
   }
 
@@ -958,7 +1084,7 @@ class DataStore extends ChangeNotifier {
   );
 
   List<String> getTagIdsForBook(String bookId) {
-    return _bookTagRelations.where((book) => book.bookId == bookId).map((book) => book.tagId).toList();
+    return _bookTagRelations.groupsFor(bookId).toList();
   }
 
   List<Tag> getTagsForBook(String bookId) {
@@ -1058,13 +1184,11 @@ class DataStore extends ChangeNotifier {
     }
 
     if (bookShelfRelations != null) {
-      _bookShelfRelations.clear();
-      _bookShelfRelations.addAll(bookShelfRelations);
+      _bookShelfRelations.replace(bookShelfRelations);
     }
 
     if (bookTagRelations != null) {
-      _bookTagRelations.clear();
-      _bookTagRelations.addAll(bookTagRelations);
+      _bookTagRelations.replace(bookTagRelations);
     }
 
     _isLoaded = true;
@@ -1084,10 +1208,13 @@ class DataStore extends ChangeNotifier {
     _readingSessions.clear();
     _readingGoals.clear();
     _statisticsResetAt = null;
+    _history = null;
+    _readBookIds = const {};
     _activities.clear();
+    _removedBooks.clear();
     _goalPeriods.clear();
-    _bookShelfRelations.clear();
-    _bookTagRelations.clear();
+    _bookShelfRelations.replace(const []);
+    _bookTagRelations.replace(const []);
     _isLoaded = false;
     notifyListeners();
   }

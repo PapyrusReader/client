@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:archive/archive.dart' show getCrc32;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:papyrus/media/book_file_hash.dart';
 import 'package:papyrus/media/cover_storage_bucket.dart';
 import 'package:papyrus/media/local_cover_image_provider.dart';
 import 'package:papyrus/media/media_storage_scope.dart';
@@ -22,7 +24,7 @@ export 'package:papyrus/services/book_import_result.dart';
 class BookImportService {
   static final RegExp _safeFilePart = RegExp(r'^[a-zA-Z0-9_.-]+$');
 
-  static final Map<String, Future<void>> _coverOperations = {};
+  static final Map<String, Future<void>> _fileOperations = {};
 
   /// Imports a book file: extracts metadata and stores the file locally.
   ///
@@ -33,32 +35,12 @@ class BookImportService {
 
   /// Reuses a journaled identity when recovering an interrupted folder import.
   Future<BookImportResult> importBookWithId(Uint8List bytes, String filename, String bookId) async {
-    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(bookId)) {
-      throw ArgumentError.value(bookId, 'bookId', 'Invalid import identity');
-    }
-
-    final ext = p.extension(filename).toLowerCase().replaceFirst('.', '');
-
-    if (ext.isEmpty) {
-      throw ArgumentError('Filename has no extension: $filename');
-    }
+    final ext = _bookExtension(bookId, p.extension(filename));
 
     // Extract metadata
     final (metadata, fileHash) = await compute(_extractImportMetadata, (bytes, filename));
 
-    // Store the file
-    final booksDir = await _getBooksDirectory();
-    final file = File(p.join(booksDir.path, '$bookId.$ext'));
-    final temporary = File('${file.path}.tmp');
-
-    try {
-      await temporary.writeAsBytes(bytes, flush: true);
-      await temporary.rename(file.path);
-    } finally {
-      if (await temporary.exists()) {
-        await temporary.delete();
-      }
-    }
+    await _withFileLock('book|$bookId', () => _writeBookFile(bookId, ext, bytes));
 
     return BookImportResult(
       bookId: bookId,
@@ -81,17 +63,36 @@ class BookImportService {
   }
 
   /// Deletes the stored file for [bookId].
-  Future<void> deleteBookFile(String bookId) async {
+  Future<void> deleteBookFile(String bookId) => deleteBookFiles({bookId});
+
+  Future<void> deleteBookFiles(Set<String> bookIds, {bool Function()? isCurrent}) async {
     final booksDir = await _getBooksDirectory();
-    final files = booksDir.listSync();
+    final files = <File>[];
 
-    for (final entity in files) {
+    await for (final entity in booksDir.list(followLinks: false)) {
+      if (entity is! File) {
+        continue;
+      }
+
       final name = p.basename(entity.path);
+      final stem = p.basenameWithoutExtension(name);
 
-      if (entity is File &&
-          (p.basenameWithoutExtension(entity.path) == bookId ||
-              (name.startsWith('$bookId.') && name.endsWith('.tmp')))) {
-        await entity.delete();
+      final isTemporary = name.endsWith('.tmp') && bookIds.contains(p.basenameWithoutExtension(stem));
+
+      if (bookIds.contains(stem) || isTemporary) {
+        files.add(entity);
+      }
+    }
+
+    for (final file in files) {
+      if (isCurrent != null && !isCurrent()) {
+        return;
+      }
+
+      try {
+        await file.delete();
+      } on PathNotFoundException {
+        // An interrupted cleanup can resume after some files were already removed.
       }
     }
   }
@@ -110,12 +111,20 @@ class BookImportService {
     return null;
   }
 
-  /// Checks whether a stored book exists without reading its contents.
-  Future<bool> hasBookFile(String bookId) async {
-    final booksDir = await _getBooksDirectory();
+  // Imports keep the .azw alias for MOBI. Downloads without a known format use .bin.
+  static final _bookExtensions = [for (final format in BookFormat.values) format.name, 'azw', 'bin'];
 
-    await for (final entity in booksDir.list()) {
-      if (entity is File && p.basenameWithoutExtension(entity.path) == bookId) {
+  /// Probe a bounded set of paths instead of listing the library for each visible book.
+  Future<bool> hasBookFile(String bookId) async {
+    if (!_safeFilePart.hasMatch(bookId)) {
+      return false;
+    }
+
+    final appDir = await getApplicationDocumentsDirectory();
+    final basePath = p.join(appDir.path, 'books', bookId);
+
+    for (final extension in _bookExtensions) {
+      if (await File('$basePath.$extension').exists()) {
         return true;
       }
     }
@@ -166,21 +175,69 @@ class BookImportService {
     }
   }
 
+  Future<int> backupCrc32(Uint8List bytes, int previous) async {
+    if (bytes.length <= 32 * 1024) {
+      return getCrc32(bytes, previous);
+    }
+
+    // Sending a view to an isolate can copy the entire ZIP backing the view.
+    final chunk = bytes.length == bytes.buffer.lengthInBytes ? bytes : Uint8List.fromList(bytes);
+    return compute(_checksum, (chunk, previous), debugLabel: 'backup-crc32');
+  }
+
+  static int _checksum((Uint8List, int) chunk) => getCrc32(chunk.$1, chunk.$2);
+
+  Future<String> backupHash(Uint8List bytes) =>
+      hashBookFile(bytes.length == bytes.buffer.lengthInBytes ? bytes : Uint8List.fromList(bytes));
+
   /// Stores raw book bytes under the app-local book cache for [bookId].
   ///
   /// Used when a signed-in device lazily downloads a book file from the
   /// selected server.
   Future<void> storeBookFile(String bookId, String extension, Uint8List bytes) async {
-    final normalizedExtension = extension.toLowerCase().replaceFirst('.', '');
+    final normalized = _bookExtension(bookId, extension);
 
-    if (normalizedExtension.isEmpty) {
-      throw ArgumentError('Book file extension cannot be empty.');
+    await _withFileLock('book|$bookId', () async {
+      final directory = await _writeBookFile(bookId, normalized, bytes);
+
+      for (final previous in _bookExtensions) {
+        if (previous == normalized) {
+          continue;
+        }
+
+        final file = File(p.join(directory.path, '$bookId.$previous'));
+
+        if (await file.exists()) {
+          await file.delete();
+        }
+      }
+    });
+  }
+
+  String _bookExtension(String bookId, String extension) {
+    final normalized = extension.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+
+    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(bookId) || !_bookExtensions.contains(normalized)) {
+      throw ArgumentError('Invalid book ID or file extension');
     }
 
-    await deleteBookFile(bookId);
-    final booksDir = await _getBooksDirectory();
-    final file = File(p.join(booksDir.path, '$bookId.$normalizedExtension'));
-    await file.writeAsBytes(bytes);
+    return normalized;
+  }
+
+  Future<Directory> _writeBookFile(String bookId, String extension, Uint8List bytes) async {
+    final directory = await _getBooksDirectory();
+    final destination = p.join(directory.path, '$bookId.$extension');
+    final temporary = File(p.join(directory.path, '$bookId.${const Uuid().v4()}.tmp'));
+
+    try {
+      await temporary.writeAsBytes(bytes, flush: true);
+      await temporary.rename(destination);
+      return directory;
+    } finally {
+      if (await temporary.exists()) {
+        await temporary.delete();
+      }
+    }
   }
 
   /// Returns a persistently cached private cover for [scope], when present.
@@ -333,7 +390,11 @@ class BookImportService {
     Future<T> Function() operation,
   ) {
     final key = '${scope.persistenceKey}|${bucket.pathComponent}|$id';
-    final previous = _coverOperations[key] ?? Future<void>.value();
+    return _withFileLock(key, operation);
+  }
+
+  Future<T> _withFileLock<T>(String key, Future<T> Function() operation) {
+    final previous = _fileOperations[key] ?? Future<void>.value();
     final completer = Completer<T>();
     late final Future<void> current;
 
@@ -345,12 +406,12 @@ class BookImportService {
       }
     });
 
-    _coverOperations[key] = current;
+    _fileOperations[key] = current;
 
     unawaited(
       current.whenComplete(() {
-        if (identical(_coverOperations[key], current)) {
-          _coverOperations.remove(key);
+        if (identical(_fileOperations[key], current)) {
+          _fileOperations.remove(key);
         }
       }),
     );
@@ -359,7 +420,7 @@ class BookImportService {
   }
 
   Future<Uint8List?> _readCoverFile(MediaStorageScope scope, CoverStorageBucket bucket, String id) async {
-    final file = await _coverFile(scope, bucket, id);
+    final file = await _coverFile(scope, bucket, id, create: false);
 
     if (!await file.exists()) {
       return null;
@@ -393,11 +454,11 @@ class BookImportService {
     LocalCoverImageProvider.evictKey(scopeKey: scope.persistenceKey, bucket: bucket, fileId: id);
   }
 
-  Future<File> _coverFile(MediaStorageScope scope, CoverStorageBucket bucket, String id) async {
+  Future<File> _coverFile(MediaStorageScope scope, CoverStorageBucket bucket, String id, {bool create = true}) async {
     _validateFilePart(scope.persistenceKey, 'scope');
     _validateFilePart(bucket.pathComponent, 'bucket');
     _validateFilePart(id, 'id');
-    final directory = await _coverBucketDirectory(scope, bucket, create: true);
+    final directory = await _coverBucketDirectory(scope, bucket, create: create);
     return File(p.join(directory!.path, '$id.bin'));
   }
 

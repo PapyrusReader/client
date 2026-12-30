@@ -6,6 +6,7 @@ import 'package:papyrus/themes/app_theme.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
 import 'package:papyrus/widgets/library/book_list_item.dart';
+import 'package:papyrus/widgets/library/collection_book_row.dart';
 
 import '../../helpers/test_helpers.dart';
 
@@ -141,9 +142,15 @@ void main() {
             home: MediaQuery(
               data: const MediaQueryData(size: Size(320, 640), textScaler: TextScaler.linear(1.5)),
               child: Scaffold(
-                body: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  children: [BookListItem(book: book, isFavorite: false, onToggleFavorite: (_) {})],
+                body: Builder(
+                  builder: (context) => ListView(
+                    itemExtent: CollectionBookRow.extent(context),
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    children: [
+                      BookListItem(book: book, isFavorite: false, onToggleFavorite: (_) {}),
+                      BookListItem(book: testBook, isFavorite: false, acquisitionJob: _acquisitionJob()),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -152,6 +159,7 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(tester.widget<Text>(find.text(book.title)).maxLines, 2);
+        expect(find.textContaining('sec remaining'), findsOneWidget);
         expect(
           tester.getRect(find.text(book.title)).right,
           lessThanOrEqualTo(tester.getRect(find.byTooltip('Add to favorites')).left),
@@ -316,8 +324,8 @@ AcquisitionJob _acquisitionJob() {
     progressBasisPoints: 4200,
     downloadedBytes: 420,
     totalBytes: 1000,
-    downloadSpeedBytesPerSecond: null,
-    etaSeconds: null,
+    downloadSpeedBytesPerSecond: 100,
+    etaSeconds: 6,
     selectedFilePath: null,
     retryCount: 0,
     error: null,

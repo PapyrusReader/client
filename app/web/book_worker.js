@@ -15,6 +15,8 @@
 // ---------------------------------------------------------------------------
 
 const handlers = new Map([
+  ['backupCrc32', handleBackupCrc32],
+  ['backupHash', handleBackupHash],
   ['unpackDictionary', msg => unpackDictionary(msg.fileData)],
   ['process', handleProcess],
   ['delete', handleDelete],
@@ -30,6 +32,29 @@ const handlers = new Map([
   ['clearCovers', handleClearCovers],
   ['clearCachedCovers', handleClearCovers],
 ]);
+
+// Standard ZIP CRC-32. Each request carries its own running checksum so
+// concurrent archives can share this worker without sharing state.
+const crcTable = Uint32Array.from({length: 256}, (_, value) => {
+  for (let bit = 0; bit < 8; bit++) {
+    value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0);
+  }
+  return value;
+});
+
+function handleBackupCrc32({requestId, fileData, crc}) {
+  const bytes = new Uint8Array(fileData);
+  let value = ~crc;
+  for (let i = 0; i < bytes.length; i++) {
+    value = crcTable[(value ^ bytes[i]) & 255] ^ (value >>> 8);
+  }
+  postMessage({type: 'success', action: 'backupCrc32', requestId, crc: ~value >>> 0});
+}
+
+async function handleBackupHash({requestId, fileData}) {
+  const fileHash = bufferToHex(await crypto.subtle.digest('SHA-256', fileData));
+  postMessage({type: 'success', action: 'backupHash', requestId, fileHash});
+}
 
 self.onmessage = async ({ data: msg }) => {
   try {
@@ -48,15 +73,15 @@ self.onmessage = async ({ data: msg }) => {
 };
 
 async function unpackDictionary(bytes) {
-  const entries = parseZip(bytes);
+  const archive = openZip(bytes);
   const decoder = new TextDecoder();
   const files = {};
   const transfers = [];
 
-  for (const [path, entry] of entries) {
+  for (const path of archive.paths) {
     if (!/^wordnet\/((?:data|index)\.(?:noun|verb|adj|adv)|(?:noun|verb|adj|adv)\.exc)$/.test(path)) continue;
     const name = path.slice('wordnet/'.length);
-    const content = await inflateEntry(bytes, entry);
+    const content = await archive.read(path);
     if (name.startsWith('data.')) {
       // Stored entries share the archive buffer. Each transfer needs its own buffer.
       files[name] = content.buffer === bytes.buffer ? content.slice() : content;
@@ -213,15 +238,7 @@ async function processStoredBook({ requestId, bookId, fileData, format, metadata
 async function processEpub({ requestId, bookId, fileData }) {
   const bytes = new Uint8Array(fileData);
 
-  const zip = parseZip(bytes);
-  const container = await readEpubXml(bytes, zip, 'META-INF/container.xml');
-  const opfPath = parseContainerXml(container);
-  const opfXml = await readEpubXml(bytes, zip, opfPath);
-  const metadata = extractMetadata(opfXml, bookId);
-  const { coverPath, coverMimeType } = findCoverPath(opfXml);
-  const directory = opfPath.slice(0, opfPath.lastIndexOf('/') + 1);
-  const cover = coverPath && zip.get(resolvePath(directory, coverPath));
-  const coverData = cover ? (await inflateEntry(bytes, cover)).slice().buffer : null;
+  const {metadata, coverData, coverMimeType} = await readEpubPackage(openZip(bytes), bookId);
   const fileHash = bufferToHex(await crypto.subtle.digest('SHA-256', fileData));
 
   await opfsWrite(bookId, 'epub', bytes);
@@ -249,6 +266,8 @@ async function processEpub({ requestId, bookId, fileData }) {
 // ZIP parsing — central directory only (no seeking from end of local headers)
 // ---------------------------------------------------------------------------
 
+const maxEntryBytes = 32 * 1024 * 1024;
+const maxExtractionBytes = 96 * 1024 * 1024;
 const invalidEpub = "This file doesn't appear to be a valid EPUB";
 
 function zipDirectory(view) {
@@ -291,15 +310,28 @@ function zipDirectoryEntry(view, offset, end, decoder) {
   return {entry, next};
 }
 
-function parseZip(bytes) {
+// Both dictionary and EPUB reads share one extraction budget per archive.
+function openZip(bytes) {
+  const entries = parseZipDirectory(bytes);
+  return {
+    paths: entries.keys(),
+    async read(path) {
+      const entry = entries.get(path);
+      return entry ? inflateEntry(bytes, entry) : null;
+    },
+  };
+}
+
+function parseZipDirectory(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const {start, end, count} = zipDirectory(view);
   const entries = new Map();
+  const budget = {remaining: maxExtractionBytes};
   const decoder = new TextDecoder('utf-8');
   let offset = start;
   for (let i = 0; i < count; i++) {
     const {entry, next} = zipDirectoryEntry(view, offset, end, decoder);
-    entries.set(entry.fileName, entry);
+    entries.set(entry.fileName, {...entry, budget});
     offset = next;
   }
   return entries;
@@ -320,54 +352,81 @@ function getEntryData(bytes, entry) {
   return bytes.subarray(start, end);
 }
 
+function reserveEntry(entry) {
+  const {uncompressedSize: size, compressedSize, budget} = entry;
+  if (compressedSize > maxEntryBytes || size > Math.min(maxEntryBytes, budget.remaining)) {
+    throw new Error('Archive content exceeds the import limit.');
+  }
+  budget.remaining -= size;
+}
+
 /**
  * Inflates (decompresses) a ZIP entry and returns a Uint8Array of the raw bytes.
  * Supports compression methods 0 (stored) and 8 (deflate).
  */
 async function inflateEntry(bytes, entry) {
+  reserveEntry(entry);
+  const {uncompressedSize: size, compressionMethod} = entry;
   const raw = getEntryData(bytes, entry);
-  if (entry.compressionMethod === 0) {
-    // Stored — no compression
+  if (compressionMethod === 0) {
+    if (raw.length !== size) throw new Error(invalidEpub);
     return raw;
   }
-  if (entry.compressionMethod === 8) {
-    // Raw deflate
-    const ds = new DecompressionStream('deflate-raw');
-    const writer = ds.writable.getWriter();
-    const reader = ds.readable.getReader();
-
-    writer.write(raw);
-    writer.close();
-
-    const chunks = [];
-    let totalLength = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      totalLength += value.length;
-    }
-
-    const result = new Uint8Array(totalLength);
-    let offset = 0;
-    for (const chunk of chunks) {
-      result.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return result;
-  }
-  throw new Error(`Unsupported ZIP compression method: ${entry.compressionMethod}`);
+  if (compressionMethod !== 8) throw new Error('Unsupported ZIP compression method.');
+  return inflateDeflate(raw, size);
 }
 
-async function readEpubXml(bytes, zip, path) {
-  const entry = path && zip.get(path);
-  if (!entry) throw new Error('Could not read EPUB metadata');
-  return new TextDecoder('utf-8').decode(await inflateEntry(bytes, entry));
+async function inflateDeflate(raw, size) {
+  // Feed small slices so the decoder cannot expand the entire input before the first read.
+  let position = 0;
+  const compressed = new ReadableStream({
+    pull(controller) {
+      if (position === raw.length) return controller.close();
+      const chunk = raw.subarray(position, position + 4096);
+      position += chunk.length;
+      controller.enqueue(chunk);
+    },
+  });
+  const reader = compressed.pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const result = new Uint8Array(size);
+  let offset = 0;
+  while (true) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    if (offset + value.length > size) {
+      await reader.cancel();
+      throw new Error(invalidEpub);
+    }
+    result.set(value, offset);
+    offset += value.length;
+  }
+  if (offset !== size) throw new Error(invalidEpub);
+  return result;
 }
 
 // ---------------------------------------------------------------------------
 // EPUB / OPF helpers
 // ---------------------------------------------------------------------------
+
+async function readEpubXml(archive, path) {
+  const data = path && await archive.read(path);
+  if (!data) throw new Error('Could not read EPUB metadata');
+  return new TextDecoder('utf-8').decode(data);
+}
+
+async function readEpubPackage(archive, bookId) {
+  const container = await readEpubXml(archive, 'META-INF/container.xml');
+  const opfPath = parseContainerXml(container);
+  const opfXml = await readEpubXml(archive, opfPath);
+  const {coverPath, coverMimeType} = findCoverPath(opfXml);
+  const directory = opfPath.slice(0, opfPath.lastIndexOf('/') + 1);
+  const cover = coverPath && await archive.read(resolvePath(directory, coverPath));
+  return {
+    metadata: extractMetadata(opfXml, bookId),
+    coverData: cover ? cover.slice().buffer : null,
+    coverMimeType,
+  };
+}
 
 /**
  * Parses META-INF/container.xml and returns the rootfile full-path attribute.
@@ -417,32 +476,29 @@ function xmlGetAttr(tag, attrName) {
   return null;
 }
 
+function firstIsbn(identifiers) {
+  for (const id of identifiers) {
+    const digits = id.replace(/[-\s]/g, '');
+    if (/^\d{10}(?:\d{3})?$/.test(digits)) return digits;
+  }
+  return null;
+}
+
 /**
  * Extracts Dublin Core metadata from OPF XML string.
  */
 function extractMetadata(opfXml, bookId) {
-  const title = xmlGetText(opfXml, 'title') || bookId;
-  const subtitle = null;
-
-  const creators = xmlGetAllText(opfXml, 'creator');
-  const author = creators.length > 0 ? creators[0] : null;
-  const coAuthors = creators.length > 1 ? creators.slice(1) : [];
-
-  const publisher = xmlGetText(opfXml, 'publisher') || null;
-  const description = xmlGetText(opfXml, 'description') || null;
-  const language = xmlGetText(opfXml, 'language') || null;
-
-  const identifiers = xmlGetAllText(opfXml, 'identifier');
-  let isbn = null;
-  for (const id of identifiers) {
-    const digits = id.replace(/[-\s]/g, '');
-    if (/^\d{10}$/.test(digits) || /^\d{13}$/.test(digits)) {
-      isbn = digits;
-      break;
-    }
-  }
-
-  return { title, subtitle, author, coAuthors, publisher, description, language, isbn };
+  const [author = null, ...coAuthors] = xmlGetAllText(opfXml, 'creator');
+  return {
+    title: xmlGetText(opfXml, 'title') || bookId,
+    subtitle: null,
+    author,
+    coAuthors,
+    publisher: xmlGetText(opfXml, 'publisher') || null,
+    description: xmlGetText(opfXml, 'description') || null,
+    language: xmlGetText(opfXml, 'language') || null,
+    isbn: firstIsbn(xmlGetAllText(opfXml, 'identifier')),
+  };
 }
 
 function findCoverPath(opfXml) {
@@ -482,7 +538,14 @@ function resolvePath(base, relative) {
 // OPFS helpers
 // ---------------------------------------------------------------------------
 
-const KNOWN_EXTENSIONS = ['epub', 'pdf', 'mobi', 'azw3', 'txt', 'cbr', 'cbz'];
+// Storage also holds native imports with an AZW alias or no recorded format.
+const KNOWN_EXTENSIONS = ['epub', 'pdf', 'mobi', 'azw3', 'txt', 'cbr', 'cbz', 'azw', 'bin'];
+
+function matchesBookFile(name, bookIds) {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || !KNOWN_EXTENSIONS.includes(name.slice(dot + 1))) return false;
+  return bookIds.has(name.slice(0, dot));
+}
 
 async function* localBookFiles(bookIds) {
   const root = await navigator.storage.getDirectory();
@@ -495,9 +558,7 @@ async function* localBookFiles(bookIds) {
   }
 
   for await (const [name, handle] of directory.entries()) {
-    const dot = name.lastIndexOf('.');
-    if (handle.kind !== 'file' || dot <= 0 || !bookIds.has(name.slice(0, dot)) ||
-        !KNOWN_EXTENSIONS.includes(name.slice(dot + 1))) continue;
+    if (handle.kind !== 'file' || !matchesBookFile(name, bookIds)) continue;
     yield {directory, name, handle};
   }
 }
@@ -541,74 +602,49 @@ async function opfsWrite(bookId, format, uint8Array) {
   await writable.close();
 }
 
-/**
- * Reads a file from OPFS for the given bookId.
- * Tries all known extensions and returns the first match, or null if not found.
- */
-async function opfsRead(bookId) {
+async function existingBooksDirectory() {
   const root = await navigator.storage.getDirectory();
-  let booksDir;
   try {
-    booksDir = await root.getDirectoryHandle('books', { create: false });
-  } catch (_) {
-    return null;
+    return await root.getDirectoryHandle('books', {create: false});
+  } catch (error) {
+    if (isNotFoundError(error)) return null;
+    throw error;
   }
+}
 
+// A read failure must never authorize overwriting an existing file.
+async function findBookFile(bookId) {
+  const directory = await existingBooksDirectory();
+  if (!directory) return null;
   for (const ext of KNOWN_EXTENSIONS) {
     try {
-      const fileHandle = await booksDir.getFileHandle(`${bookId}.${ext}`, { create: false });
-      const file = await fileHandle.getFile();
-      const buffer = await file.arrayBuffer();
-      return new Uint8Array(buffer);
-    } catch (_) {
-      // Not found with this extension — try next
+      return await directory.getFileHandle(`${bookId}.${ext}`, {create: false});
+    } catch (error) {
+      if (!isNotFoundError(error)) throw error;
     }
   }
-
   return null;
 }
 
-/**
- * Checks for a book in OPFS without reading the file into memory.
- */
-async function opfsExists(bookId) {
-  const root = await navigator.storage.getDirectory();
-  let booksDir;
-  try {
-    booksDir = await root.getDirectoryHandle('books', { create: false });
-  } catch (_) {
-    return false;
-  }
-
-  for (const ext of KNOWN_EXTENSIONS) {
-    try {
-      await booksDir.getFileHandle(`${bookId}.${ext}`, { create: false });
-      return true;
-    } catch (_) {
-      // Not found with this extension — try next
-    }
-  }
-  return false;
+async function opfsRead(bookId) {
+  const handle = await findBookFile(bookId);
+  if (!handle) return null;
+  const file = await handle.getFile();
+  return new Uint8Array(await file.arrayBuffer());
 }
 
-/**
- * Deletes a file from OPFS for the given bookId.
- * Tries all known extensions silently.
- */
-async function opfsDelete(bookId) {
-  const root = await navigator.storage.getDirectory();
-  let booksDir;
-  try {
-    booksDir = await root.getDirectoryHandle('books', { create: false });
-  } catch (_) {
-    return;
-  }
+async function opfsExists(bookId) {
+  return (await findBookFile(bookId)) !== null;
+}
 
+async function opfsDelete(bookId) {
+  const directory = await existingBooksDirectory();
+  if (!directory) return;
   for (const ext of KNOWN_EXTENSIONS) {
     try {
-      await booksDir.removeEntry(`${bookId}.${ext}`);
-    } catch (_) {
-      // File not found with this extension — continue
+      await directory.removeEntry(`${bookId}.${ext}`);
+    } catch (error) {
+      if (!isNotFoundError(error)) throw error;
     }
   }
 }

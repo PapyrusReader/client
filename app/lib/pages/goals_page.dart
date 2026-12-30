@@ -1,3 +1,4 @@
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/config/page_history.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -13,10 +14,11 @@ import 'package:papyrus/widgets/goals/goal_card.dart';
 import 'package:papyrus/widgets/goals/goal_controls.dart';
 import 'package:papyrus/widgets/goals/goal_details_sheet.dart';
 import 'package:papyrus/widgets/goals/goal_history_filters.dart';
+import 'package:papyrus/widgets/goals/goals_loading.dart';
 import 'package:papyrus/widgets/goals/log_reading_sheet.dart';
 import 'package:papyrus/widgets/library/library_page_header.dart';
-import 'package:papyrus/widgets/shared/app_progress_indicator.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
+import 'package:papyrus/widgets/shared/skeleton.dart';
 import 'package:provider/provider.dart';
 
 enum _GoalSection {
@@ -47,7 +49,7 @@ class _GoalsPageState extends State<GoalsPage> {
   late final _provider = GoalsProvider(now: widget.now);
   GoalType? _historyType;
   DateTimeRange? _historyDates;
-  final _historyScroll = ScrollController();
+  final _historyScroll = CollectionScrollController();
   static const _periodPageSize = 10;
   int _periodPage = 0;
 
@@ -91,7 +93,15 @@ class _GoalsPageState extends State<GoalsPage> {
                   )
                 else
                   _toolbar(context),
-                Expanded(child: _content(context, padding)),
+                Expanded(
+                  child: CollectionScrollView(
+                    controller: widget.history ? _historyScroll : null,
+                    child: SkeletonLoader(
+                      loading: _provider.isLoading,
+                      builder: (showSkeleton) => _content(context, padding, showSkeleton),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -100,7 +110,18 @@ class _GoalsPageState extends State<GoalsPage> {
     );
   }
 
-  Widget _content(BuildContext context, double padding) {
+  Widget _content(BuildContext context, double padding, bool showSkeleton) {
+    final insets = EdgeInsets.fromLTRB(
+      padding,
+      Spacing.lg,
+      padding,
+      padding + (!widget.history && _usesFab(context) ? Spacing.fabClearance : 0),
+    );
+
+    if (showSkeleton) {
+      return GoalsLoading(history: widget.history, padding: insets);
+    }
+
     if (!_provider.store.isLoaded && _provider.error != null) {
       return EmptyState(
         icon: Icons.cloud_off_outlined,
@@ -109,20 +130,8 @@ class _GoalsPageState extends State<GoalsPage> {
       );
     }
 
-    final insets = EdgeInsets.fromLTRB(
-      padding,
-      Spacing.lg,
-      padding,
-      padding + (!widget.history && _usesFab(context) ? Spacing.fabClearance : 0),
-    );
-
     final children = [
-      if (_provider.isLoading)
-        const Center(child: AppCircularProgressIndicator())
-      else if (widget.history)
-        ..._history(context)
-      else
-        ..._overview(context),
+      if (widget.history) ..._history(context) else ..._overview(context),
       if (_provider.error != null) Text(_provider.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
     ];
 
@@ -236,13 +245,8 @@ class _GoalsPageState extends State<GoalsPage> {
       });
     }
 
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final sectionTitle = theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600);
-    final emptySurface = BoxDecoration(
-      color: Color.alphaBlend(colors.onSurface.withValues(alpha: 0.05), colors.surface),
-      borderRadius: BorderRadius.circular(AppRadius.card),
-    );
+    final sectionTitle = Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600);
+    late final emptyHeight = GoalCard.standardHeight(context);
 
     return [
       for (final group in groups.entries)
@@ -257,23 +261,10 @@ class _GoalsPageState extends State<GoalsPage> {
               if (group.value.isNotEmpty)
                 _cards(context, group.value)
               else
-                DecoratedBox(
-                  decoration: emptySurface,
-                  child: Padding(
-                    padding: const EdgeInsets.all(Spacing.md),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(group.key.icon, size: IconSizes.small, color: colors.onSurfaceVariant),
-                        const SizedBox(width: Spacing.sm),
-                        Flexible(
-                          child: Text(
-                            group.key.emptyMessage,
-                            style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-                          ),
-                        ),
-                      ],
-                    ),
+                GoalCardSurface(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: emptyHeight),
+                    child: EmptyState.compact(icon: group.key.icon, title: group.key.emptyMessage),
                   ),
                 ),
             ],
@@ -289,7 +280,7 @@ class _GoalsPageState extends State<GoalsPage> {
     bool currentDetails = false,
   }) => LayoutBuilder(
     builder: (context, constraints) {
-      final columns = constraints.maxWidth >= 760 && MediaQuery.textScalerOf(context).scale(16) <= 24 ? 2 : 1;
+      final columns = GoalCard.columns(context, constraints.maxWidth);
 
       Widget card(GoalProgress progress) => GoalCard(
         key: ValueKey('goal-card-${progress.goal.id}${historical ? '-${progress.range.start.toIso8601String()}' : ''}'),
@@ -337,7 +328,7 @@ class _GoalsPageState extends State<GoalsPage> {
       goal.selectedBookIds.length > 1
           ? '${goal.selectedBookIds.length} selected books'
           : _provider.store.getBook(goal.scopeId!)?.title ?? 'Removed book',
-    GoalScope.shelf => _provider.store.getShelf(goal.scopeId!)?.name ?? 'Removed shelf',
+    GoalScope.shelf => _provider.store.shelfName(goal.scopeId!) ?? 'Removed shelf',
   };
 
   List<Widget> _history(BuildContext context) {
@@ -409,7 +400,6 @@ class _GoalsPageState extends State<GoalsPage> {
               ),
             GoalDateFilter(
               dates: _historyDates,
-              emptyLabel: 'Custom range',
               onChanged: (dates) => setState(() {
                 _historyDates = dates;
                 _periodPage = 0;
@@ -475,17 +465,20 @@ class _GoalsPageState extends State<GoalsPage> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: const Text('Goal archived'),
-              action: SnackBarAction(label: 'Undo', onPressed: () => _restore(goal)),
+              action: SnackBarAction(label: 'Undo', onPressed: () => _goalAction(goal, 'restore')),
             ),
           );
         }
       }
-    } catch (error) {
+
+      if (action == 'restore') {
+        await _provider.restoreGoal(goal.id);
+      }
+    } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
+        const message = SnackBar(content: Text('Could not update this goal. Try again.'));
+        ScaffoldMessenger.of(context).showSnackBar(message);
       }
     }
   }
-
-  Future<void> _restore(ReadingGoal goal) => _provider.restoreGoal(goal.id);
 }

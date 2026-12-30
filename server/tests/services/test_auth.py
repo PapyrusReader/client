@@ -243,18 +243,21 @@ async def test_reset_password_revokes_all_sessions(
         )
 
         plain_token = generate_opaque_token()
-
-        session.add(
-            EmailActionToken(
-                user_id=register_result.user.user_id,
-                action_type=auth_service.PASSWORD_RESET_ACTION,
-                token_hash=hash_opaque_token(plain_token),
-                expires_at=datetime.now(UTC) + timedelta(minutes=30),
+        other_token = generate_opaque_token()
+        for token in (plain_token, other_token):
+            session.add(
+                EmailActionToken(
+                    user_id=register_result.user.user_id,
+                    action_type=auth_service.PASSWORD_RESET_ACTION,
+                    token_hash=hash_opaque_token(token),
+                    expires_at=datetime.now(UTC) + timedelta(minutes=30),
+                )
             )
-        )
 
         await session.commit()
         await auth_service.reset_password(session, plain_token, "NewSecureP@ss123")
+        with pytest.raises(ValidationError):
+            await auth_service.reset_password(session, other_token, "AnotherP@ss123")
 
         session_result = await session.execute(
             select(AuthSession).where(AuthSession.user_id == register_result.user.user_id)

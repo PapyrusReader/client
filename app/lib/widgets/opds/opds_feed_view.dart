@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:papyrus/widgets/shared/collection_scroll_view.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/opds/opds_http_client.dart';
 import 'package:papyrus/opds/opds_feed_controls.dart';
@@ -7,6 +8,7 @@ import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/opds/opds_navigation_tile.dart';
 import 'package:papyrus/models/collection_grid_size.dart';
 import 'package:papyrus/widgets/library/collection_grid.dart';
+import 'package:papyrus/widgets/library/collection_book_row.dart';
 import 'package:papyrus/widgets/opds/opds_publication_tile.dart';
 import 'package:papyrus/widgets/shared/pagination_controls.dart';
 
@@ -48,7 +50,7 @@ class OpdsFeedView extends StatelessWidget {
   final String pageFilter;
   final OpdsPageOrder pageOrder;
   final Widget? filterRow;
-  final ScrollController? scrollController;
+  final CollectionScrollController? scrollController;
   final Widget? contentOverride;
   final Widget? status;
 
@@ -56,6 +58,7 @@ class OpdsFeedView extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final entries = OpdsPageEntries(feed, pageFilter, pageOrder);
+    final rowExtent = isGridView ? null : CollectionBookRow.extent(context);
     final pagination = _pagination();
     final placeholder = contentOverride ?? (entries.isEmpty ? _emptyState(pagination) : null);
 
@@ -78,41 +81,47 @@ class OpdsFeedView extends StatelessWidget {
             Expanded(
               child:
                   placeholder ??
-                  CustomScrollView(
+                  CollectionScrollView(
                     controller: scrollController,
-                    key: PageStorageKey('${catalog.id}/${feed.uri}'),
-                    slivers: [
-                      ..._entries(entries.navigation, entries.publications, grid),
-                      for (final group in entries.groups) ...[
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsets.only(top: Spacing.lg, bottom: Spacing.md),
-                            child: Row(
-                              children: [
-                                Expanded(child: Text(group.title, style: text.titleMedium)),
-                                for (final link
-                                    in group.links
-                                        .where((link) => link.hasRel('self') || link.hasRel('collection'))
-                                        .take(1))
-                                  TextButton(
-                                    onPressed: () => onNavigate(link.uri, group.title),
-                                    child: const Text('View all'),
-                                  ),
-                              ],
+                    child: CustomScrollView(
+                      controller: scrollController,
+                      // Use the same prefetch distance as the other collection grids.
+                      // ignore: deprecated_member_use
+                      cacheExtent: grid == null ? null : CollectionGrid.cacheExtent,
+                      key: PageStorageKey('${catalog.id}/${feed.uri}'),
+                      slivers: [
+                        ..._entries(entries.navigation, entries.publications, grid, rowExtent),
+                        for (final group in entries.groups) ...[
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: Spacing.lg, bottom: Spacing.md),
+                              child: Row(
+                                children: [
+                                  Expanded(child: Text(group.title, style: text.titleMedium)),
+                                  for (final link
+                                      in group.links
+                                          .where((link) => link.hasRel('self') || link.hasRel('collection'))
+                                          .take(1))
+                                    TextButton(
+                                      onPressed: () => onNavigate(link.uri, group.title),
+                                      child: const Text('View all'),
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                        ..._entries(group.navigation, group.publications, grid),
-                      ],
-                      if (pagination != null)
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsets.only(top: Spacing.md),
-                            child: pagination,
+                          ..._entries(group.navigation, group.publications, grid, rowExtent),
+                        ],
+                        if (pagination != null)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: Spacing.md),
+                              child: pagination,
+                            ),
                           ),
-                        ),
-                      const SliverToBoxAdapter(child: SizedBox(height: Spacing.md)),
-                    ],
+                        const SliverToBoxAdapter(child: SizedBox(height: Spacing.md)),
+                      ],
+                    ),
                   ),
             ),
           ],
@@ -167,6 +176,7 @@ class OpdsFeedView extends StatelessWidget {
     List<OpdsLink> navigation,
     List<OpdsPublication> publications,
     CollectionGridGeometry? grid,
+    double? rowExtent,
   ) => [
     if (navigation.isNotEmpty)
       SliverPadding(
@@ -203,7 +213,8 @@ class OpdsFeedView extends StatelessWidget {
           itemBuilder: (_, index) => _publication(publications[index], grid.metrics),
         )
       else
-        SliverList.builder(
+        SliverFixedExtentList.builder(
+          itemExtent: rowExtent!,
           itemCount: publications.length,
           itemBuilder: (_, index) => _publication(publications[index]),
         ),

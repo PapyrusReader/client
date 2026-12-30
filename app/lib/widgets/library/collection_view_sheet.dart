@@ -19,7 +19,7 @@ CollectionFilterChip buildCollectionViewChip(
   label: controls.viewMode.label,
   semanticLabel: 'View mode',
   icon: controls.viewMode == LibraryViewMode.grid ? Icons.grid_view : Icons.view_list,
-  isSelected: controls.viewMode != LibraryViewMode.grid,
+  isSelected: false,
   tooltip: 'Change view mode',
   onPressed: () => showCollectionViewSheet(context, controls, onChanged: onChanged),
 );

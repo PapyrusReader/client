@@ -1,3 +1,5 @@
+import 'package:papyrus/widgets/shared/error_feedback.dart';
+import 'package:papyrus/widgets/input/validated_text_form_field.dart';
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
 import 'dart:math' as math;
 
@@ -105,7 +107,8 @@ class AcquisitionEndpointEditor extends StatefulWidget {
 
 class _AcquisitionEndpointEditorState extends State<AcquisitionEndpointEditor> {
   final _formKey = GlobalKey<FormState>();
-  final _urlFieldKey = GlobalKey<FormFieldState<String>>();
+  final _urlFocus = FocusNode();
+  String? _urlError;
   late final TextEditingController _nameController;
   late final TextEditingController _urlController;
   late final TextEditingController _downloadRootController;
@@ -146,6 +149,7 @@ class _AcquisitionEndpointEditorState extends State<AcquisitionEndpointEditor> {
   @override
   void dispose() {
     _nameController.dispose();
+    _urlFocus.dispose();
     _urlController.dispose();
     _downloadRootController.dispose();
     _apiKeyController.dispose();
@@ -176,12 +180,18 @@ class _AcquisitionEndpointEditorState extends State<AcquisitionEndpointEditor> {
           padding: const EdgeInsets.symmetric(horizontal: Spacing.lg, vertical: Spacing.md),
           child: Form(
             key: _formKey,
+            onChanged: () {
+              if (_message != null) {
+                setState(() => _message = null);
+              }
+            },
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                FormError(_messageIsError ? _message : null),
                 _SectionHeading(label: 'Integration'),
                 const SizedBox(height: Spacing.formFieldSpacing),
-                TextFormField(
+                ValidatedTextFormField(
                   key: const Key('acquisition-name'),
                   controller: _nameController,
                   enabled: !_busy,
@@ -207,20 +217,20 @@ class _AcquisitionEndpointEditorState extends State<AcquisitionEndpointEditor> {
                 const SizedBox(height: Spacing.lg),
                 _SectionHeading(label: 'Connection'),
                 const SizedBox(height: Spacing.formFieldSpacing),
-                FormField<String>(
-                  key: _urlFieldKey,
-                  initialValue: _urlController.text,
+                ValidatedTextFormField(
+                  key: const Key('acquisition-url'),
+                  controller: _urlController,
+                  focusNode: _urlFocus,
                   validator: _validateUrl,
-                  builder: (field) {
-                    return TextField(
-                      key: const Key('acquisition-url'),
-                      controller: _urlController,
-                      enabled: !_busy,
-                      decoration: InputDecoration(labelText: 'Server URL', errorText: field.errorText),
-                      keyboardType: TextInputType.url,
-                      textInputAction: TextInputAction.next,
-                      onChanged: field.didChange,
-                    );
+                  forceErrorText: _urlError,
+                  enabled: !_busy,
+                  decoration: const InputDecoration(labelText: 'Server URL'),
+                  keyboardType: TextInputType.url,
+                  textInputAction: TextInputAction.next,
+                  onChanged: (_) {
+                    if (_urlError != null) {
+                      setState(() => _urlError = null);
+                    }
                   },
                 ),
                 if (_usesApiKey) ...[
@@ -269,7 +279,7 @@ class _AcquisitionEndpointEditorState extends State<AcquisitionEndpointEditor> {
                 ],
                 if (_usesDownloadRoot) ...[
                   const SizedBox(height: Spacing.formFieldSpacing),
-                  TextFormField(
+                  ValidatedTextFormField(
                     key: const Key('acquisition-download-root'),
                     controller: _downloadRootController,
                     enabled: !_busy,
@@ -294,7 +304,12 @@ class _AcquisitionEndpointEditorState extends State<AcquisitionEndpointEditor> {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Enabled'),
                       value: _enabled,
-                      onChanged: _busy ? null : (enabled) => setState(() => _enabled = enabled),
+                      onChanged: _busy
+                          ? null
+                          : (enabled) => setState(() {
+                              _enabled = enabled;
+                              _message = null;
+                            }),
                     ),
                   ),
                 ],
@@ -310,12 +325,9 @@ class _AcquisitionEndpointEditorState extends State<AcquisitionEndpointEditor> {
                     label: const Text('Test connection'),
                   ),
                 ),
-                if (_message != null) ...[
+                if (_message != null && !_messageIsError) ...[
                   const SizedBox(height: Spacing.sm),
-                  Text(
-                    _message!,
-                    style: TextStyle(color: _messageIsError ? Theme.of(context).colorScheme.error : null),
-                  ),
+                  Semantics(liveRegion: true, child: Text(_message!)),
                 ],
               ],
             ),
@@ -326,7 +338,11 @@ class _AcquisitionEndpointEditorState extends State<AcquisitionEndpointEditor> {
   }
 
   Future<void> _testConnection() async {
-    if (!(_urlFieldKey.currentState?.validate() ?? false)) {
+    final error = _validateUrl(_urlController.text);
+
+    if (error != null) {
+      setState(() => _urlError = error);
+      focusInvalidField(_urlFocus, _urlFocus.context!);
       return;
     }
 
@@ -374,7 +390,7 @@ class _AcquisitionEndpointEditorState extends State<AcquisitionEndpointEditor> {
   }
 
   Future<void> _save() async {
-    if (!(_formKey.currentState?.validate() ?? false)) {
+    if (!validateAndFocusForm(_formKey.currentState!)) {
       return;
     }
 

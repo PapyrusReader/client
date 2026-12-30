@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate deployment boundaries and the pinned services' native configurations."""
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -27,6 +28,11 @@ def main():
     assert set(config['services']['loki']['networks']) == {'monitoring'}
     assert config['services']['grafana']['environment']['GF_AUTH_ANONYMOUS_ENABLED'] == 'false'
     assert config['services']['grafana']['environment']['GF_USERS_ALLOW_SIGN_UP'] == 'false'
+    edge = json.loads(subprocess.check_output([
+        'docker', 'compose', '--env-file', 'edge/edge.env.example', '-f', 'edge/compose.yml', 'config', '--format', 'json',
+    ], cwd=ROOT, env={**os.environ, 'ACME_EMAIL': 'monitor@example.org'}))
+    if edge['services']['proxy']['image'] != images['caddy'] or '@sha256:' not in images['caddy']:
+        raise ValueError('Edge must use the locked Caddy digest')
     checks = [
         ('prometheus', ['--entrypoint', '/bin/promtool'], ['check', 'config', '/repo/monitoring/prometheus.yml']),
         ('loki', [], ['-config.file=/repo/monitoring/loki.yml', '-verify-config=true']),
@@ -34,7 +40,7 @@ def main():
     ]
     for name, options, args in checks:
         run(['docker', 'run', '--rm', '-v', f'{ROOT}:/repo:ro', *options, images[name], *args])
-    run(['docker', 'run', '--rm', '-v', f'{ROOT}/edge/Caddyfile:/etc/caddy/Caddyfile:ro', '-e', 'ACME_EMAIL=monitor@example.org', '-e', 'WEBSITE_DOMAIN=example.org', '-e', 'APP_DOMAIN=app.example.org', '-e', 'API_DOMAIN=api.example.org', '-e', 'SYNC_DOMAIN=sync.example.org', 'caddy:2.10.2-alpine', 'caddy', 'validate', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile'])
+    run(['docker', 'run', '--rm', '-v', f'{ROOT}/edge/Caddyfile:/etc/caddy/Caddyfile:ro', '-e', 'ACME_EMAIL=monitor@example.org', '-e', 'WEBSITE_DOMAIN=example.org', '-e', 'APP_DOMAIN=app.example.org', '-e', 'API_DOMAIN=api.example.org', '-e', 'SYNC_DOMAIN=sync.example.org', images['caddy'], 'caddy', 'validate', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile'])
     print('Compose boundaries and native configurations validated.')
 
 
