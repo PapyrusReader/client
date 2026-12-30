@@ -36,6 +36,17 @@
       "presentation": {
         "panel": "dedicated"
       }
+    },
+    {
+      "label": "Clone DB",
+      "detail": "Replaces the local database and uploaded files, then rebuilds PowerSync.",
+      "type": "process",
+      "command": "${workspaceFolder}/server/scripts/clone_data.sh",
+      "problemMatcher": [],
+      "presentation": {
+        "panel": "dedicated",
+        "focus": true
+      }
     }
   ]
 }

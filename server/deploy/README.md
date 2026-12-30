@@ -9,16 +9,21 @@ amd64 and arm64 from the approved monorepo `master` commit. The deployment uses 
 
 ## Host and domains
 
-Use a VM with Docker Engine/Compose v2 and Python 3.12+, enough disk for uploaded
+Use a VM with Docker Engine 28+ and Compose v2 or newer, Python 3.12+, enough disk for uploaded
 books, and off-host backups. Avoid sizing from an untested load estimate; monitor
 memory, database storage and replication lag during internal testing. Configure
 SSH key access and a Hetzner firewall allowing SSH from your own IP and public
-TCP 80/443 (UDP 443 is optional for HTTP/3). This Compose project publishes no
-host ports. Only the API, sync and Flutter web services join the external
-`papyrus-edge` network. The databases stay on the private Compose bridge.
+TCP 80/443 (UDP 443 is optional for HTTP/3). Only the API, sync and Flutter web
+services join the external `papyrus-edge` network. The databases stay on the
+private Compose bridge.
 PowerSync requires verified TLS for both logical replication and bucket storage.
 It checks each certificate against the project CA and the Compose hostname
 (`database` or `powersync-storage`).
+
+For DBeaver, enable the SSH tunnel to the production host and set the database
+host to `127.0.0.1` and port to `5432` on the Main tab. Only the application
+database publishes a port, bound to the server's loopback interface. Keep port
+5432 closed in the firewall.
 
 The registered domain is `papyrus-reader.com`. Use `api.papyrus-reader.com`,
 `sync.papyrus-reader.com` and `app.papyrus-reader.com`.
