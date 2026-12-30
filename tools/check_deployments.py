@@ -61,17 +61,24 @@ def main() -> None:
         require(network["external"] and network["name"] == "papyrus-edge", "Unexpected edge network")
 
     validate_proxy(edge["services"])
-
-    for project in (app, monitoring):
-        for name, service in project["services"].items():
-            if project is app and name == "database":
-                continue
-
-            require(not service.get("ports"), f"{name} must not publish ports")
-
+    validate_private_ports(app, monitoring)
     validate_app(app["services"])
     validate_monitoring(monitoring)
     print("Three independent Compose projects validated. Only the edge publishes public ports.")
+
+
+def validate_private_ports(app: dict, monitoring: dict) -> None:
+    bindings = [
+        (project["name"], name, port.get("host_ip"), port["published"], port["target"], port["protocol"])
+        for project in (app, monitoring)
+        for name, service in project["services"].items()
+        for port in service.get("ports", [])
+    ]
+
+    require(
+        bindings == [("papyrus-production", "database", "127.0.0.1", "5432", 5432, "tcp")],
+        "Only PostgreSQL may publish a port outside the edge project, on 127.0.0.1:5432 over TCP",
+    )
 
 
 def validate_proxy(services: dict) -> None:
@@ -111,18 +118,6 @@ def validate_database_tls(services: dict) -> None:
 
 def validate_app(services: dict) -> None:
     validate_database_tls(services)
-    ports = services["database"].get("ports", [])
-    require(len(ports) == 1, "Publish exactly one PostgreSQL port for SSH tunnels")
-    port = ports[0]
-
-    require(
-        port.get("host_ip") == "127.0.0.1"
-        and port["published"] == "5432"
-        and port["target"] == 5432
-        and port["protocol"] == "tcp",
-        "PostgreSQL must bind only to 127.0.0.1:5432 over TCP",
-    )
-
     for database in ("database", "powersync-storage"):
         require(set(services[database]["networks"]) == {"default"}, f"{database} must stay on the private network")
 
