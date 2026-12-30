@@ -435,14 +435,7 @@ final class _EpubPager {
       final spread = slot == 0 ? host._current : host._neighbor(slot);
       if (spread == null) continue;
       final child =
-          previous[spread.key] ??
-          host._spread(
-            spread.layout.pages,
-            spread.index,
-            spread.columns,
-            preferences,
-            spine: spread.spine,
-          );
+          previous[spread.key] ?? host._spread(preferences, spread: spread);
       _rendered[spread.key] = child;
       _firstSlot = math.min(_firstSlot, slot);
       _lastSlot = math.max(_lastSlot, slot);

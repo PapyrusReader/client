@@ -97,115 +97,75 @@ Map<String, Object?> collectEpubContent(
   // paragraph. Rules never create or consume a character in the locator.
   final dividers = <int, List<Map<String, Object?>>>{};
 
-  void flush() {
-    if (!runs.any((run) => (run['text'] as String).trim().isNotEmpty)) {
-      blocks.addAll(dividers.values.expand((rules) => rules));
-      dividers.clear();
-      runs.clear();
-      return;
-    }
-
-    final length = runs.fold<int>(
-      0,
-      (sum, run) => sum + (run['text'] as String).length,
-    );
-    final text = runs.map((run) => run['text'] as String).join();
-    final boundaries = <int>[0];
-    var position = 0;
-    for (final grapheme in text.characters) {
-      position += grapheme.length;
-      boundaries.add(position);
-    }
+  void emitParagraph(String text) {
+    final chunks = _ParagraphChunks(text);
     var start = 0;
-    var boundaryIndex = 0;
-    while (start < length) {
+
+    while (start < text.length) {
       if (dividers.remove(offset + start) case final rules?) {
         blocks.addAll(rules);
       }
-      final limit = dividers.isEmpty ? length : dividers.keys.first - offset;
-      var end = math.min(start + 4096, limit);
-      if (end < limit) {
-        final space = text.substring(start, end).lastIndexOf(RegExp(r'\s'));
-        if (space > 2048) end = start + space + 1;
-        while (boundaryIndex + 1 < boundaries.length &&
-            boundaries[boundaryIndex + 1] <= end) {
-          boundaryIndex++;
-        }
-        end = boundaries[boundaryIndex];
-        if (end <= start) end = boundaries[++boundaryIndex];
-      }
-      var runOffset = 0;
-      final slice = <Map<String, Object?>>[];
-      for (final run in runs) {
-        final value = run['text'] as String;
-        final from = math.max(0, start - runOffset);
-        final to = math.min(value.length, end - runOffset);
-        if (to > from) slice.add({...run, 'text': value.substring(from, to)});
-        runOffset += value.length;
-        if (runOffset >= end) break;
-      }
+
+      final limit = dividers.isEmpty
+          ? text.length
+          : dividers.keys.first - offset;
+      final end = chunks.nextEnd(start, limit);
       blocks.add({
         'kind': kind,
         ..._paragraphFormatting(paragraph, start),
         'offset': offset + start,
         'length': end - start,
-        'runs': slice,
-        'paragraphEnd': end == length,
+        'runs': _sliceRuns(runs, start, end),
+        'paragraphEnd': end == text.length,
       });
       start = end;
     }
+
+    offset += text.length + 1;
+  }
+
+  void flush() {
+    if (runs.any((run) => (run['text'] as String).trim().isNotEmpty)) {
+      emitParagraph(runs.map((run) => run['text'] as String).join());
+    }
+
     blocks.addAll(dividers.values.expand((rules) => rules));
     dividers.clear();
-    offset += length + 1;
     runs.clear();
   }
 
   void text(String value, Map<String, Object?> style) {
-    if (!preformatted) value = value.replaceAll(RegExp(r'\s+'), ' ');
-    if (runs.isEmpty && !preformatted) value = value.trimLeft();
-    if (value.isNotEmpty) {
-      runs.add({
-        'text': value,
-        'font': ?styles?.fonts.slot(style),
-        for (final key in [
-          'bold',
-          'italic',
-          'underline',
-          'strike',
-          'code',
-          'link',
-          'href',
-        ])
-          if (style.containsKey(key)) key: style[key],
-        if (style['scale'] != paragraph['scale']) 'scale': style['scale'],
-      });
+    if (!preformatted) {
+      value = value.replaceAll(RegExp(r'\s+'), ' ');
+      if (runs.isEmpty) value = value.trimLeft();
     }
+    if (value.isEmpty) return;
+    runs.add({
+      'text': value,
+      'font': ?styles?.fonts.slot(style),
+      for (final key in [
+        'bold',
+        'italic',
+        'underline',
+        'strike',
+        'code',
+        'link',
+        'href',
+      ])
+        if (style.containsKey(key)) key: style[key],
+      if (style['scale'] != paragraph['scale']) 'scale': style['scale'],
+    });
   }
 
   void recordAnchor(Element node) {
     final id = node.id.isEmpty ? node.attributes['name'] : node.id;
-    final pageBreak =
-        pageBreaks != null &&
-        (node.attributes['epub:type']
-                    ?.split(RegExp(r'\s+'))
-                    .contains('pagebreak') ==
-                true ||
-            node.attributes['role'] == 'doc-pagebreak');
-
-    if (id != null && id.isNotEmpty || pageBreak) {
-      final position = currentOffset();
-
-      if (id != null && id.isNotEmpty) anchors[id] = position;
-
-      if (pageBreak) {
-        final number =
-            parsePageNumber(node.attributes['title']) ??
-            parsePageNumber(node.attributes['aria-label']) ??
-            parsePageNumber(node.text);
-
-        if (number != null) pageBreaks[position] = number;
-      }
+    if (id != null && id.isNotEmpty) {
+      anchors[id] = currentOffset();
     }
+
+    if (pageBreaks == null) return;
+    final number = _pageBreakNumber(node);
+    if (number != null) pageBreaks[currentOffset()] = number;
   }
 
   void addImage(Element node, Map<String, Object?> style) {
@@ -333,7 +293,8 @@ Map<String, Object?> collectEpubContent(
     if (tag == 'br') runs.add({'text': '\n', ...style});
     if (tag == 'li') text(listMarker(node), style);
 
-    if (runs.isNotEmpty && (tag == 'td' || tag == 'th')) {
+    final isCell = const {'td', 'th'}.contains(tag);
+    if (runs.isNotEmpty && isCell) {
       text('  |  ', style);
     }
 
@@ -345,9 +306,7 @@ Map<String, Object?> collectEpubContent(
       }
     }
     final row = nestedTables == 0 && tag == 'tr' ? table : null;
-    final cell = nestedTables == 0 && (tag == 'td' || tag == 'th')
-        ? table
-        : null;
+    final cell = nestedTables == 0 && isCell ? table : null;
     final first = blocks.length;
     final start = offset;
     row?.startRow();
@@ -489,8 +448,8 @@ Map<String, Object?> _elementStyle(
     if (const {'em', 'i'}.contains(tag)) 'italic': true,
     if (tag == 'u' || link) 'underline': true,
     if (link) ...{'link': true, 'href': node.attributes['href']},
-    if (tag == 's' || tag == 'del') 'strike': true,
-    if (tag == 'code' || tag == 'pre') 'code': true,
+    if (const {'s', 'del'}.contains(tag)) 'strike': true,
+    if (const {'code', 'pre'}.contains(tag)) 'code': true,
   };
 
   if (heading) {
@@ -507,6 +466,75 @@ Map<String, Object?> _elementStyle(
   }
 
   return style;
+}
+
+int? _pageBreakNumber(Element node) {
+  if (!_isPageBreak(node)) return null;
+
+  return parsePageNumber(node.attributes['title']) ??
+      parsePageNumber(node.attributes['aria-label']) ??
+      parsePageNumber(node.text);
+}
+
+bool _isPageBreak(Element node) =>
+    node.attributes['role'] == 'doc-pagebreak' ||
+    node.attributes['epub:type']?.split(RegExp(r'\s+')).contains('pagebreak') ==
+        true;
+
+/// Keep UTF-16 offsets while splitting long paragraphs at grapheme boundaries.
+/// Most paragraphs fit in a single block and need no character scan.
+final class _ParagraphChunks {
+  _ParagraphChunks(this.text);
+
+  final String text;
+  late final _characters = text.characters.iterator;
+  int _boundary = 0;
+
+  static const _maxLength = 4096;
+
+  int _preferredEnd(int start) {
+    final end = start + _maxLength;
+    final space = text.substring(start, end).lastIndexOf(RegExp(r'\s'));
+    return space > _maxLength ~/ 2 ? start + space + 1 : end;
+  }
+
+  int nextEnd(int start, int limit) {
+    if (limit - start <= _maxLength) return limit;
+
+    final preferred = _preferredEnd(start);
+    var previous = _boundary;
+
+    while (_boundary < preferred && _characters.moveNext()) {
+      previous = _boundary;
+      _boundary += _characters.current.length;
+    }
+
+    if (_boundary == preferred || previous <= start) {
+      return math.min(limit, _boundary);
+    }
+
+    return previous;
+  }
+}
+
+List<Map<String, Object?>> _sliceRuns(
+  List<Map<String, Object?>> runs,
+  int start,
+  int end,
+) {
+  final slice = <Map<String, Object?>>[];
+  var runOffset = 0;
+
+  for (final run in runs) {
+    final value = run['text'] as String;
+    final from = math.max(0, start - runOffset);
+    final to = math.min(value.length, end - runOffset);
+    if (to > from) slice.add({...run, 'text': value.substring(from, to)});
+    runOffset += value.length;
+    if (runOffset >= end) break;
+  }
+
+  return slice;
 }
 
 // Long paragraphs are split into worker blocks before pagination.

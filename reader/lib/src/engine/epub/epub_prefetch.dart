@@ -46,10 +46,8 @@ final class _EpubPrefetch {
       await current.ensure(count: end + 1, cancelled: cancelled);
       if (cancelled()) return;
 
-      host._publishPrefetch(current);
-      final first =
-          math.max(0, host._pageIndex - _spreadsBehind) * host._columns;
-      _warmImages(current.pages.take(end).skip(first));
+      if (host._paginated) _publishWindow(current);
+      _warmWindow(current, end);
 
       _prepareChapterEdges(current, end, cancelled);
 
@@ -57,6 +55,38 @@ final class _EpubPrefetch {
     } catch (_) {
       // Foreground navigation surfaces errors. Speculation preserves the page.
     }
+  }
+
+  void _warmWindow(EpubPageLayout layout, int end) {
+    final first = math.max(0, host._pageIndex - _spreadsBehind) * host._columns;
+    _warmImages(layout.pages.take(end).skip(first));
+  }
+
+  void _publishWindow(EpubPageLayout layout) {
+    if (!layout.complete || host._publishedCompleteLayout) {
+      _publishPageCount(layout);
+      return;
+    }
+
+    // A turn can exhaust the cursor before prefetch publishes final coverage.
+    final locator = host.widget.engine.locator;
+    host._publishPage(
+      host._pageIndex,
+      restoredOffset: locator.textOffset,
+      preservedProgress: locator.localProgression,
+    );
+  }
+
+  void _publishPageCount(EpubPageLayout layout) {
+    if (host._preparing || !host._paginated) return;
+    if (!identical(layout, host._layoutCache[host._layoutKey])) return;
+
+    final engine = host.widget.engine;
+    engine.viewportPaginationChanged(
+      layout.estimatedPageCount(engine.contentLength),
+      host._pageIndex * host._columns + 1,
+      estimated: layout.pageCount == null,
+    );
   }
 
   void _prepareChapterEdges(
@@ -108,7 +138,7 @@ final class _EpubPrefetch {
       await layout.yieldWork();
       if (cancelled()) return;
       await layout.countPages(cancelled: cancelled);
-      if (!cancelled()) host._publishPageCount(layout);
+      if (!cancelled()) _publishPageCount(layout);
     } catch (_) {
       // Keep the estimated total when speculative counting fails.
     }
