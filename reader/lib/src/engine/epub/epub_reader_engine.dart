@@ -23,6 +23,8 @@ import '../../presentation/reader_swipe_tracker.dart';
 import '../../presentation/reader_text_toolbar.dart';
 import '../reader_engine.dart';
 import 'epub_content_renderer.dart';
+import 'epub_font_loader.dart';
+import 'epub_links.dart';
 import 'epub_page_layout.dart';
 import 'epub_paginator.dart';
 import 'epub_progress_index.dart';
@@ -37,7 +39,13 @@ part 'epub_prefetch.dart';
 
 typedef EpubWorkerFactory = Future<EpubWorker> Function();
 
-final class EpubReaderEngine extends ReaderEngine {
+typedef _EpubVisit = ({
+  EpubReaderLocator location,
+  EpubReaderLocator? referenceOrigin,
+  Map<(int, int), double> tableOffsets,
+});
+
+final class EpubReaderEngine extends ReaderEngine implements ReaderHistory {
   EpubReaderEngine({
     this.renderer,
     EpubPaginator? paginator,
@@ -49,6 +57,7 @@ final class EpubReaderEngine extends ReaderEngine {
   final EpubPaginator _paginator;
   final EpubWorkerFactory _workerFactory;
   EpubWorker? _worker;
+  EpubFontLoader? _fonts;
   EpubWorker? _openingWorker;
   ReaderDocument? _document;
   ReaderPreferences _preferences = const ReaderPreferences();
@@ -58,12 +67,19 @@ final class EpubReaderEngine extends ReaderEngine {
   List<ReaderTocEntry> _toc = const [];
   List<EpubContentBlock> _blocks = const [];
   Map<String, int> _anchors = const {};
+  static const _historyLimit = 64;
+  final _back = <_EpubVisit>[];
+  final _forward = <_EpubVisit>[];
+  Map<(int, int), double> _tableOffsets = {};
+  EpubReaderLocator? _referenceOrigin;
+  EpubLinks _links = EpubLinks(const []);
   int _chapterCount = 0;
   int _documentRevision = 0;
   EpubProgressIndex? _progressIndex;
   final Map<int, Map<String, Object?>> _chapterCache = {};
   final Map<int, Future<Map<String, Object?>>> _chapterRequests = {};
   ReaderReadySnapshot? _displayed;
+  ReaderNavigationCause? _pendingNavigation;
   Future<void> Function(
     EpubReaderLocator target,
     List<EpubContentBlock> blocks,
@@ -108,8 +124,12 @@ final class EpubReaderEngine extends ReaderEngine {
     ReaderFormat.txt,
   };
   @override
-  ReaderCapabilities get capabilities =>
-      ReaderCapabilities.forFormat(ReaderFormat.epub);
+  ReaderCapabilities get capabilities => ReaderCapabilities.forFormat(
+    _document?.format ?? ReaderFormat.epub,
+    publisherFonts:
+        renderer == null ||
+        preferences.layoutMode == ReaderLayoutMode.paginated,
+  );
   @override
   ReaderSnapshot snapshot = const ReaderIdleSnapshot();
 
@@ -162,16 +182,13 @@ final class EpubReaderEngine extends ReaderEngine {
       final chapter = await candidate.chapter(target.spineIndex);
       _requireCurrent(generation);
 
-      final old = _worker;
-      _worker = candidate;
-      _openingWorker = null;
-      old?.dispose();
+      _activateWorker(candidate);
       _document = document;
       _preferences = preferences;
       _chapterCount = count;
       _documentRevision++;
       _progressIndex = progress;
-      _openChapter(chapter, target, metadata['toc'] as List<Object?>);
+      _openChapter(chapter, target, metadata);
       document.pagination?.onReady(progress);
       _publish();
     } on ReaderException {
@@ -186,6 +203,14 @@ final class EpubReaderEngine extends ReaderEngine {
       if (!identical(candidate, _worker)) candidate?.dispose();
       if (identical(candidate, _openingWorker)) _openingWorker = null;
     }
+  }
+
+  void _activateWorker(EpubWorker worker) {
+    _fonts?.dispose();
+    _worker?.dispose();
+    _worker = worker;
+    _fonts = EpubFontLoader(worker);
+    _openingWorker = null;
   }
 
   EpubReaderLocator _initialLocation(
@@ -237,12 +262,21 @@ final class EpubReaderEngine extends ReaderEngine {
   void _openChapter(
     Map<String, Object?> chapter,
     EpubReaderLocator target,
-    List<Object?> entries,
+    Map<String, Object?> metadata,
   ) {
+    final entries = metadata['toc'] as List<Object?>;
+    _links = EpubLinks(
+      (metadata['paths'] as List?)?.cast<String>() ?? const [],
+    );
+    _back.clear();
+    _forward.clear();
+    _tableOffsets = {};
+    _referenceOrigin = null;
     _chapterCache.clear();
     _chapterRequests.clear();
     _cacheChapter(target.spineIndex, chapter);
     _displayed = null;
+    _pendingNavigation = null;
     _toc = [
       for (final entry in entries)
         _tocEntry(Map<String, Object?>.from(entry as Map), _chapterCount),
@@ -284,6 +318,13 @@ final class EpubReaderEngine extends ReaderEngine {
     );
   }
 
+  EpubContentBlocks _chapterBlocks(Map<String, Object?> chapter) =>
+      EpubContentBlocks(
+        chapter['blocks'] as List,
+        loader: _fonts,
+        fonts: chapter['fonts'] as List? ?? const [],
+      );
+
   void _setChapter(
     Map<String, Object?> chapter,
     EpubReaderLocator target, {
@@ -293,7 +334,7 @@ final class EpubReaderEngine extends ReaderEngine {
     _viewportReady = false;
     _atEnd = false;
     _currentChapter = chapter;
-    _blocks = EpubContentBlocks(chapter['blocks'] as List);
+    _blocks = _chapterBlocks(chapter);
     _anchors = (chapter['anchors'] as Map).cast<String, int>();
     _contentLength = chapter['length'] as int;
     _toc = [
@@ -303,7 +344,11 @@ final class EpubReaderEngine extends ReaderEngine {
     _paginator.clear();
     _contentRevision++;
     _pageCount = 0;
-    if (restore) _restorationRevision++;
+    if (restore) {
+      _restorationRevision++;
+    } else {
+      _referenceOrigin = null;
+    }
   }
 
   EpubReaderLocator _resolveLocation(EpubReaderLocator target) {
@@ -350,12 +395,156 @@ final class EpubReaderEngine extends ReaderEngine {
   }
 
   @override
-  Future<void> goTo(ReaderLocator locator) {
-    cancelPendingSeek();
-    return _goTo(locator);
+  bool get canReturn => _back.isNotEmpty;
+
+  @override
+  bool get canGoForward => _forward.isNotEmpty;
+
+  @override
+  Future<void> returnToPrevious() => _restoreHistory(_back, _forward);
+
+  @override
+  Future<void> goForward() => _restoreHistory(_forward, _back);
+
+  Future<void> _restoreHistory(
+    List<_EpubVisit> source,
+    List<_EpubVisit> destination,
+  ) async {
+    if (_disposed || source.isEmpty) {
+      return;
+    }
+
+    final visit = source.last;
+    await _goTo(
+      visit.location,
+      onCommit: (previous) {
+        source.removeLast();
+        destination.add(previous);
+        _referenceOrigin = visit.referenceOrigin;
+        _tableOffsets = visit.tableOffsets;
+      },
+    );
   }
 
-  Future<void> _goTo(ReaderLocator locator, {_EpubSeek? seek}) async {
+  Future<void> followLink(
+    String href, {
+    Future<bool> Function()? confirmNavigation,
+  }) async {
+    final uri = Uri.tryParse(href.trim());
+
+    if (_disposed || _worker == null || uri == null) {
+      return;
+    }
+
+    final revision = _documentRevision;
+
+    try {
+      if (isExternalEpubLink(uri)) {
+        await _document?.onOpenLink?.call(uri);
+        return;
+      }
+
+      final previous = locator;
+      final generation = _navigationGeneration;
+      bool stale() =>
+          generation != _navigationGeneration || previous != locator;
+
+      final target = await _linkTarget(previous, uri);
+
+      if (target == null || stale()) {
+        return;
+      }
+
+      if (confirmNavigation != null &&
+          (!await confirmNavigation() || stale())) {
+        return;
+      }
+
+      await _goTo(target, onCommit: _rememberLink);
+    } catch (error) {
+      if (_disposed || revision != _documentRevision) {
+        return;
+      }
+
+      throw ReaderException(
+        ReaderErrorCode.engineUnavailable,
+        'This link could not be opened.',
+        cause: error,
+      );
+    }
+  }
+
+  Future<EpubReaderLocator?> _linkTarget(
+    EpubReaderLocator previous,
+    Uri uri,
+  ) async {
+    final destination = _links.resolve(previous.spineIndex, uri);
+
+    if (destination == null) {
+      return null;
+    }
+
+    final sameChapter = destination.spine == previous.spineIndex;
+    final chapter = sameChapter
+        ? _currentChapter!
+        : await chapterContent(destination.spine);
+
+    if (chapter['missing'] == true) {
+      return null;
+    }
+
+    final offset = destination.anchor == null
+        ? 0
+        : (chapter['anchors'] as Map)[destination.anchor] as int?;
+
+    if (offset == null || (sameChapter && previous.textOffset == offset)) {
+      return null;
+    }
+
+    return _locatorFor(
+      destination.spine,
+      textOffset: offset,
+      local: offset / math.max(1, chapter['length'] as int),
+    );
+  }
+
+  void _rememberLink(_EpubVisit previous) {
+    if (_back.length == _historyLimit) {
+      _back.removeAt(0);
+    }
+
+    _back.add(previous);
+    _forward.clear();
+    _tableOffsets = {};
+
+    // A link can land directly on a single-page endnote at the end of the
+    // spine. Retain the reading position until the viewport checks the page.
+    if (locator.spineIndex == _chapterCount - 1) {
+      _referenceOrigin = previous.referenceOrigin ?? previous.location;
+    }
+  }
+
+  void _clearForward(_EpubVisit previous) {
+    if (previous.location != _locator) {
+      _tableOffsets = {};
+      _forward.clear();
+    }
+  }
+
+  @override
+  Future<void> goTo(ReaderLocator locator) =>
+      _goTo(locator, onCommit: _clearForward);
+
+  Future<void> _goTo(
+    ReaderLocator locator, {
+    _EpubSeek? seek,
+    ReaderNavigationCause cause = ReaderNavigationCause.jump,
+    ValueChanged<_EpubVisit>? onCommit,
+  }) async {
+    if (seek == null) {
+      cancelPendingSeek();
+    }
+
     if (locator is! EpubReaderLocator ||
         locator.spineIndex >= _chapterCount ||
         _worker == null) {
@@ -364,10 +553,12 @@ final class EpubReaderEngine extends ReaderEngine {
         'The locator is not valid for the current EPUB.',
       );
     }
+
+    final previous = _locator!;
     _cancelTurns?.call();
     final generation = ++_navigationGeneration;
 
-    if (locator.spineIndex == _locator?.spineIndex) {
+    if (locator.spineIndex == previous.spineIndex) {
       final target = _resolveLocation(locator);
       await _prepare(target, _blocks, seek);
       _requireCurrent(generation);
@@ -389,12 +580,21 @@ final class EpubReaderEngine extends ReaderEngine {
               : (chapter['anchors'] as Map)[locator.anchor] as int? ??
                     locator.textOffset,
         ),
-        EpubContentBlocks(chapter['blocks'] as List),
+        _chapterBlocks(chapter),
         seek,
       );
       _requireCurrent(generation);
       _setChapter(chapter, locator);
     }
+
+    _pendingNavigation = cause;
+    final visit = (
+      location: previous,
+      referenceOrigin: _referenceOrigin,
+      tableOffsets: _tableOffsets,
+    );
+    _referenceOrigin = null;
+    onCommit?.call(visit);
     _publish();
   }
 
@@ -439,7 +639,11 @@ final class EpubReaderEngine extends ReaderEngine {
     _activeSeek = seek;
 
     try {
-      await _goTo(_progressLocator(progress), seek: seek);
+      await _goTo(
+        _progressLocator(progress),
+        seek: seek,
+        onCommit: _clearForward,
+      );
     } catch (_) {
       // A cancelled request must not report a late preparation failure.
       if (!seek.cancelled) rethrow;
@@ -548,7 +752,10 @@ final class EpubReaderEngine extends ReaderEngine {
         'There is no page in that direction.',
       );
     }
-    await goTo(_locatorFor(index, local: direction < 0 ? 1 : 0));
+    await _goTo(
+      _locatorFor(index, local: direction < 0 ? 1 : 0),
+      cause: ReaderNavigationCause.turn,
+    );
   }
 
   void viewportChanged(
@@ -605,7 +812,11 @@ final class EpubReaderEngine extends ReaderEngine {
   }) {
     if (_disposed || _locator == null) return;
     final coverage = _visibleCoverage(start, end, pageRanges);
-    final nextEnd = atEnd && _locator!.spineIndex == _chapterCount - 1;
+    if (!atEnd) _referenceOrigin = null;
+    final nextEnd =
+        atEnd &&
+        _referenceOrigin == null &&
+        _locator!.spineIndex == _chapterCount - 1;
     final needsCompletion = nextEnd && _locator!.totalProgression != 1;
 
     if (_viewportReady &&
@@ -733,7 +944,11 @@ final class EpubReaderEngine extends ReaderEngine {
       document: _document!,
       coverage: _coverage,
       contentReady: _viewportReady,
+      navigationCause: _pendingNavigation,
       atEnd: _atEnd,
+      resumeLocator: _viewportReady
+          ? _referenceOrigin
+          : _displayed?.resumeLocator,
       preferences: _preferences,
       capabilities: capabilities,
       locator: !_viewportReady && _displayed != null
@@ -746,6 +961,7 @@ final class EpubReaderEngine extends ReaderEngine {
     );
     if (_viewportReady) {
       _displayed = snapshot as ReaderReadySnapshot;
+      _pendingNavigation = null;
     }
 
     notifyListeners();
@@ -769,8 +985,15 @@ final class EpubReaderEngine extends ReaderEngine {
     _cancelTurns?.call();
     _cancelTurns = null;
     _currentChapter = null;
+    _back.clear();
+    _forward.clear();
+    _tableOffsets = {};
+    _referenceOrigin = null;
     _disposed = true;
     _navigationGeneration++;
+    _fonts?.dispose();
+    _fonts = null;
+    _blocks = const [];
     _openingWorker?.dispose();
     _worker?.dispose();
     _worker = null;

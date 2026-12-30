@@ -28,6 +28,72 @@ final class _EpubScrollLayout {
   final heights = <double>[];
   late final double extent;
 
+  static _EpubScrollLayout? forChapter(
+    List<EpubRichPage> pages,
+    ReaderPreferences preferences, {
+    required _EpubScrollLayout? previous,
+  }) {
+    if (preferences.layoutMode != ReaderLayoutMode.scroll) return null;
+
+    if (identical(previous?.pages, pages) &&
+        previous?.preferences == preferences) {
+      return previous;
+    }
+
+    return _EpubScrollLayout(pages, preferences);
+  }
+
+  ScrollController controllerFor(
+    EpubReaderLocator locator,
+    int page,
+    Size contentSize,
+  ) {
+    final available =
+        extent - contentSize.height - preferences.pageMargins.vertical;
+
+    return ScrollController(
+      initialScrollOffset: pixelsFor(locator, page, math.max(0.0, available)),
+      keepScrollOffset: false,
+    );
+  }
+
+  // Reconcile the initial estimate once Flutter has measured the viewport.
+  void restore(
+    ScrollController controller,
+    EpubReaderLocator locator,
+    int page,
+  ) {
+    if (!controller.hasClients) return;
+
+    controller.jumpTo(
+      pixelsFor(locator, page, controller.position.maxScrollExtent),
+    );
+  }
+
+  void publishVisible(ScrollPosition position, EpubReaderEngine engine) {
+    final pixels = position.pixels;
+    final index = pageAt(pixels);
+    final offset = firstOffset(index, pixels);
+    final max = position.maxScrollExtent;
+    final atEnd = pixels >= max - 1;
+    final bottom = pixels + position.viewportDimension;
+    final length = engine.contentLength;
+
+    engine.viewportChanged(
+      max <= 0 ? 0 : (pixels / max).clamp(0, 1),
+      textOffset: offset,
+      pageNumber: index + 1,
+      pageCount: pages.length,
+      coverageStart: offset,
+      // Include the normalized separator after the final fragment.
+      coverageEnd: atEnd
+          ? length
+          : lastOffset(index, bottom, offset).clamp(0, length),
+      pageRanges: visibleRanges(index, bottom, length),
+      atEnd: atEnd,
+    );
+  }
+
   double _contentTop(int page) => offsets[page] + preferences.pageMargins.top;
 
   double pixelsFor(EpubReaderLocator locator, int page, double maxExtent) {

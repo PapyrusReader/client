@@ -26,7 +26,13 @@ final class ReaderPreferences {
        assert(lineHeight > 0),
        assert(paragraphSpacing >= 0);
 
+  /// A typeface preference, never passed to Flutter as a font family name.
+  static const publisherFont = 'publisher';
+
   final String? fontFamily;
+  bool get usesPublisherFont => fontFamily == publisherFont;
+  String? get baseFontFamily => usesPublisherFont ? 'Literata' : fontFamily;
+
   final double fontSize;
   final double lineHeight;
   final double letterSpacing;

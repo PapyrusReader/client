@@ -125,7 +125,7 @@ class PreferencesProvider extends ChangeNotifier {
       'pageTurnAnimation': _prefs.get(_keyPageTurnAnimation),
       if (group != ReadingGroup.pdfs) 'readingMode': _prefs.get(_keyReadingMode),
       if (group == ReadingGroup.books) ...{
-        'font': _prefs.get(_keyDefaultFont),
+        'font': saved['font'] ?? _prefs.get(_keyDefaultFont),
         'fontSize': _prefs.get(_keyDefaultFontSize),
         'lineHeight': switch (_prefs.get(_keyLineSpacing)) {
           'compact' => 1.25,

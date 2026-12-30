@@ -69,7 +69,7 @@ void main() {
       final fonts = tester.widget<DropdownButtonFormField<String>>(find.byType(DropdownButtonFormField<String>));
       expect(fonts.initialValue, 'Literata');
       final menu = tester.widget<DropdownButton<String>>(find.byType(DropdownButton<String>));
-      expect(menu.items!.map((item) => item.value), ['system', ...readingFonts]);
+      expect(menu.items!.map((item) => item.value), [ReaderPreferences.publisherFont, 'system', ...readingFonts]);
       await tester.tap(find.byTooltip('Desktop preview'));
       await tester.pumpAndSettle();
       expect(preview().size.width, 1280);
@@ -93,6 +93,29 @@ void main() {
       await tester.pump();
       expect(expanded, findsNothing);
       expect(preview().size.width, 1280);
+
+      // Allow the newly visible preview to finish paginating after close.
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('Default persists and the preview uses Literata without an EPUB', (tester) async {
+      await tester.pumpWidget(buildSection());
+      await tester.pumpAndSettle();
+      final typeface = find.byType(DropdownButton<String>);
+      await tester.ensureVisible(typeface);
+      await tester.tap(typeface);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Default').last);
+      await tester.pumpAndSettle();
+
+      final preview = tester.widget<ReaderPagePreview>(find.byType(ReaderPagePreview));
+      expect(preview.preferences.baseFontFamily, 'Literata');
+      final storage = await SharedPreferences.getInstance();
+      await storage.reload();
+      final restored = PreferencesProvider(storage);
+      addTearDown(restored.dispose);
+      final preferences = restored.readerPreferences(ReaderFormat.epub, const ColorScheme.light());
+      expect(preferences.usesPublisherFont, isTrue);
     });
 
     testWidgets('only controls supported by the selected format and mode are visible', (tester) async {
