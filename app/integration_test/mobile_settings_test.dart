@@ -24,7 +24,7 @@ void main() {
     await binding.takeScreenshot('settings-index-light');
 
     for (final (title, control) in [
-      ('Account', 'Display name'),
+      ('Account', 'Edit'),
       ('Appearance', 'Theme'),
       ('Storage', 'Clear local data'),
       ('Accessibility', 'Reduce animations'),

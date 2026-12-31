@@ -14,7 +14,7 @@ second scaffold, scroll view, title, back button or outer padding.
 | | Compact, below `Breakpoints.desktopSmall` | Wide, from `Breakpoints.desktopSmall` |
 | --- | --- | --- |
 | Navigation | Settings index opens a page with `AppPageBar` and `AppBackButton` | Keep the sidebar visible and the parent section selected |
-| Title | Show once in the app bar | Use the panel's `headlineMedium` title followed by `Spacing.lg` |
+| Title | Show once in the app bar | Use the panel's `headlineMedium` title followed by `Spacing.md` |
 | Content | Flat rows in the page list | Top-left aligned column, at most 600 logical pixels wide |
 | Insets | `Spacing.md` on each side, `sm` above, `lg` below | `Spacing.lg` on each side and below, `md` above |
 | Groups | Start a single group directly with its first row. Use `SettingsSectionHeader` for distinct groups such as Reader preferences and Statistics | Use one `SettingsCard` per group with `Spacing.lg` between cards. Omit a card title that would repeat the page title |
@@ -22,6 +22,9 @@ second scaffold, scroll view, title, back button or outer padding.
 Use [design tokens](lib/themes/design_tokens.dart) when composing groups.
 The current breakpoint is 840 logical pixels. The shell already applies the
 insets above. Keep the first row or card flush with the content bounds.
+Leave `Spacing.sm` between a group heading and its first row on both layouts.
+If the group starts with an outlined field, allow `Spacing.md` in total so the
+floating label has room above the border.
 
 ## Choose a component
 

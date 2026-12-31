@@ -512,6 +512,8 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(buildApp(screenSize: screenSize));
       await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Edit'));
+      await tester.pumpAndSettle();
       final name = find.widgetWithText(TextFormField, 'Display name');
       final initialTop = tester.getTopLeft(name).dy;
       const pointerPosition = Offset(1240, 300);
@@ -609,9 +611,9 @@ void main() {
       // Account section default
       expect(find.text('Account'), findsWidgets);
       expect(find.text('Reader Profile'), findsOneWidget);
-      expect(find.text('Edit profile'), findsNothing);
-      expect(find.widgetWithText(TextFormField, 'Display name'), findsOneWidget);
-      expect(find.widgetWithText(FilledButton, 'Save'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Edit'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'Display name'), findsNothing);
+      expect(find.widgetWithText(FilledButton, 'Save'), findsNothing);
 
       // Navigate to Appearance
       await tester.tap(find.widgetWithText(InkWell, 'Appearance'));

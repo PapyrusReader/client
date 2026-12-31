@@ -273,9 +273,10 @@ class AuthRepository {
     }
   }
 
-  Future<PapyrusUser> updateCurrentUser({String? displayName, String? avatarUrl}) async {
-    final accessToken = await _requireAccessToken();
-    return apiClient.updateCurrentUser(accessToken: accessToken, displayName: displayName, avatarUrl: avatarUrl);
+  Future<PapyrusUser> updateCurrentUser({String? displayName, String? avatarUrl}) {
+    return _withFreshAccessToken((accessToken) {
+      return apiClient.updateCurrentUser(accessToken: accessToken, displayName: displayName, avatarUrl: avatarUrl);
+    });
   }
 
   Future<PapyrusUser> uploadProfilePhoto(Uint8List bytes, {required String displayName}) {

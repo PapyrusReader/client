@@ -50,7 +50,7 @@ class AcquisitionSettingsSection extends StatelessWidget {
               ),
           ],
         ),
-        SizedBox(height: showsEmptyState ? Spacing.sm : Spacing.md),
+        const SizedBox(height: SettingsSectionHeader.contentGap),
         if (children.isNotEmpty)
           for (var index = 0; index < children.length; index++) ...[
             if (index > 0) const SizedBox(height: Spacing.sm),

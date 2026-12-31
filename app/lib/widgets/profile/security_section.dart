@@ -3,41 +3,37 @@ import 'package:go_router/go_router.dart';
 import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/providers/auth_provider.dart';
-import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/widgets/settings/settings_row.dart';
 import 'package:papyrus/widgets/settings/settings_section.dart';
 import 'package:provider/provider.dart';
 
 class SecuritySection extends StatelessWidget {
   final bool isDesktop;
-  const SecuritySection({super.key, required this.isDesktop});
+  final Widget deleteAccount;
+
+  const SecuritySection({super.key, required this.isDesktop, required this.deleteAccount});
 
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
 
-    if (!auth.isSignedIn && !auth.hasOfflineAccount) return const SizedBox.shrink();
-
-    final rows = auth.isSignedIn
-        ? _SecurityRows(key: ValueKey((auth.serverKey, auth.user!.userId)))
-        : SettingsRow(label: 'Sign in', onTap: () => context.push('/login'));
+    final rows = [
+      if (auth.isSignedIn)
+        _SecurityRows(key: ValueKey((auth.serverKey, auth.user!.userId)))
+      else
+        SettingsRow(label: 'Sign in', onTap: () => context.push('/login')),
+      deleteAccount,
+    ];
 
     if (isDesktop) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: Spacing.lg),
-        child: SettingsCard(title: 'Security', children: [rows]),
-      );
+      return SettingsCard(title: 'Security', children: rows);
     }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SettingsSectionHeader(
-          title: 'Security',
-          padding: EdgeInsets.only(bottom: Spacing.md),
-        ),
-        rows,
-        const SizedBox(height: Spacing.lg),
+        const SettingsSectionHeader(title: 'Security', topPadding: 0),
+        ...rows,
       ],
     );
   }

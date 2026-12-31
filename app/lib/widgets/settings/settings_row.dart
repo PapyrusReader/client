@@ -77,7 +77,6 @@ class SettingsRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final title = Text(label, style: labelStyle ?? textTheme.bodyLarge);
     final showsValueAsTrailing = value != null && !showChevron && trailing == null;
 
     return Semantics(
@@ -98,18 +97,11 @@ class SettingsRow extends StatelessWidget {
                   children: [
                     if (leading != null) ...[leading!, const SizedBox(width: Spacing.md)],
                     Expanded(
-                      child: switch (showsValueAsTrailing) {
-                        true => title,
-                        false when value != null => Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            title,
-                            const SizedBox(height: 2),
-                            Text(value!, style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant)),
-                          ],
-                        ),
-                        false => title,
-                      },
+                      child: _SettingsLabel(
+                        label: label,
+                        style: labelStyle,
+                        description: showsValueAsTrailing ? null : value,
+                      ),
                     ),
                     if (trailing != null)
                       trailing!
@@ -130,6 +122,31 @@ class SettingsRow extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _SettingsLabel extends StatelessWidget {
+  final String label;
+  final TextStyle? style;
+  final String? description;
+
+  const _SettingsLabel({required this.label, this.style, this.description});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final title = Text(label, style: style ?? theme.textTheme.bodyLarge);
+
+    if (description == null) return title;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        title,
+        const SizedBox(height: 2),
+        Text(description!, style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      ],
     );
   }
 }
@@ -173,6 +190,8 @@ class SettingsToggleRow extends StatelessWidget {
   /// Primary label text.
   final String label;
 
+  final String? description;
+
   /// Current toggle value.
   final bool value;
 
@@ -185,8 +204,13 @@ class SettingsToggleRow extends StatelessWidget {
     required this.label,
     required this.value,
     this.onChanged,
-    this.padding = const EdgeInsets.symmetric(horizontal: Spacing.sm, vertical: Spacing.xs),
-  });
+    this.description,
+    EdgeInsetsGeometry? padding,
+  }) : padding =
+           padding ??
+           (description == null
+               ? const EdgeInsets.symmetric(horizontal: Spacing.sm, vertical: Spacing.xs)
+               : const EdgeInsets.all(Spacing.sm));
 
   final EdgeInsetsGeometry padding;
 
@@ -221,13 +245,13 @@ class SettingsToggleRow extends StatelessWidget {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        label,
-                        style: textTheme.bodyLarge?.copyWith(
-                          color: enabled ? null : Theme.of(context).disabledColor,
-                        ),
+                      child: _SettingsLabel(
+                        label: label,
+                        description: description,
+                        style: enabled ? null : textTheme.bodyLarge?.copyWith(color: Theme.of(context).disabledColor),
                       ),
                     ),
+                    if (description != null) const SizedBox(width: Spacing.sm),
                     ExcludeSemantics(
                       child: ExcludeFocus(
                         child: IgnorePointer(

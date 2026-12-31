@@ -17,7 +17,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final store = GuestProfileStore(prefs);
     addTearDown(store.clear);
-    final original = prepareProfilePhoto(image.encodePng(image.Image(width: 80, height: 100)));
+    final original = await prepareProfilePhoto(image.encodePng(image.Image(width: 80, height: 100)));
     await store.save(displayName: 'Browser test', photoBytes: original);
     await _expectDecodable(store);
     await prefs.reload();
