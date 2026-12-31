@@ -6,7 +6,10 @@ The hook checks capacity before copying and again before stopping the API.
 It hashes the staged tar stream, then streams the same tree through age into R2.
 After the upload it removes the staging tree before streaming the download
 through age to a single restore tar. A separate capacity check uses the encrypted
-object size before decryption. Keep both hook scripts at the same revision.
+object size before decryption. With the tar on disk, the hook checks remaining
+space again before starting PostgreSQL. It budgets the temporary dump, three
+times the captured database size, 512 MiB of working space and the 8 GiB reserve.
+Keep both hook scripts at the same revision.
 If a check fails, provide more space before retrying. Keep the guard enabled.
 
 ## Verify an existing backup
@@ -23,7 +26,14 @@ With the hook installed, use the exact object key from the receipt.
 /etc/papyrus-release/backup-check --verify 'backups/<version>/<id>-<sha256>.tar.age'
 ```
 
-This downloads the object, verifies its checksum and restores the database in an
+For older archives without a recorded database size, add
+`--legacy-database-bytes N` to the verification command. Use a conservative
+upper estimate of the original PostgreSQL database size in bytes from a storage
+measurement near the backup date. The compressed dump size is insufficient
+for this estimate. Verification stops before starting PostgreSQL if the size
+is missing. New archives always use their recorded size.
+
+Verification downloads the object, checks its checksum and restores the database in an
 isolated container. It can run while production serves traffic. Release backups
 run on Hetzner without a Mac agent.
 

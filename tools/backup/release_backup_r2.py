@@ -90,7 +90,7 @@ def validate_request(request):
         raise ValueError("Invalid release request")
 
 
-def verify(client, bucket, key, job, expected=None):
+def verify(client, bucket, key, job, expected=None, *, legacy_database_bytes=None):
     match = OBJECT.fullmatch(key)
     if not match:
         raise ValueError("Expected a Papyrus backup object key")
@@ -121,7 +121,7 @@ def verify(client, bucket, key, job, expected=None):
             member = archive.getmember("deploy/" + filename)
             if not member.isfile() or not member.size:
                 raise ValueError(f"Missing deployment file {filename}")
-        restore_database(archive, metadata, job_id)
+        restore_database(archive, metadata, job_id, legacy_database_bytes=legacy_database_bytes)
     return {
         "bucket": bucket,
         "key": key,
@@ -152,14 +152,30 @@ def backup(client, bucket, job, request):
     return receipt
 
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--verify",
         metavar="OBJECT_KEY",
         help="Repeat the restore drill for an existing backup",
     )
+    parser.add_argument(
+        "--legacy-database-bytes",
+        type=int,
+        help="Upper estimate of the original PostgreSQL database size for backups without a recorded size",
+    )
     args = parser.parse_args()
+    if args.legacy_database_bytes is not None:
+        if not args.verify:
+            parser.error("--legacy-database-bytes requires --verify")
+        if args.legacy_database_bytes <= 0:
+            parser.error("--legacy-database-bytes requires a positive byte count")
+
+    return args
+
+
+def main():
+    args = parse_args()
     os.umask(0o077)
     settings = json.loads((CONFIG / "storage.json").read_text())
     client = connect(settings)
@@ -167,7 +183,10 @@ def main():
     with tempfile.TemporaryDirectory(dir=SPOOL) as tmp:
         job = Path(tmp)
         if args.verify:
-            receipt = verify(client, settings["bucket"], args.verify, job)
+            receipt = verify(
+                client, settings["bucket"], args.verify, job,
+                legacy_database_bytes=args.legacy_database_bytes,
+            )
         else:
             receipt = backup(client, settings["bucket"], job, json.load(sys.stdin))
     print(

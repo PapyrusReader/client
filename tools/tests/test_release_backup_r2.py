@@ -14,6 +14,44 @@ import archive
 
 
 class RestoreGateTests(unittest.TestCase):
+    def test_restore_checks_remaining_space_before_docker_starts(self):
+        gib = 1024**3
+        dump_bytes = 16 * 1024**2
+        tar = Mock(name="downloaded archive")
+        tar.name = "/spool/job/restored.tar"
+        tar.getmember.return_value.size = dump_bytes
+        metadata = {"database_image": "postgres:17-alpine", "database_bytes": gib}
+        required = archive.LOKI_RESERVE + archive.RESTORE_MARGIN + dump_bytes + 3 * gib
+
+        with (
+            patch.object(archive.shutil, "disk_usage") as usage,
+            patch.object(archive.subprocess, "run", side_effect=AssertionError("Docker started")) as docker,
+        ):
+            usage.return_value.free = required - 1
+            with self.assertRaisesRegex(RuntimeError, "Loki"):
+                archive.restore_database(tar, metadata, "test")
+
+            tar.getmember.assert_called_once_with("database.dump")
+            usage.assert_called_once_with(Path("/spool/job"))
+            docker.assert_not_called()
+
+    def test_legacy_restore_needs_an_expanded_size_estimate(self):
+        tar = Mock()
+        tar.name = "/spool/job/restored.tar"
+        tar.getmember.return_value.size = 1024
+        metadata = {"database_image": "postgres:17-alpine"}
+        with (
+            patch.object(archive.shutil, "disk_usage") as usage,
+            patch.object(archive.subprocess, "run", side_effect=AssertionError("Docker started")) as docker,
+        ):
+            usage.return_value.free = 9 * 1024**3
+            with self.assertRaisesRegex(ValueError, "legacy-database-bytes"):
+                archive.restore_database(tar, metadata, "test")
+            with self.assertRaisesRegex(RuntimeError, "Loki"):
+                archive.restore_database(tar, metadata, "test", legacy_database_bytes=1024**3)
+
+            docker.assert_not_called()
+
     def test_capacity_includes_loki_reserve_for_capture(self):
         gib = 1024**3
         with patch.object(archive.shutil, "disk_usage") as usage:
