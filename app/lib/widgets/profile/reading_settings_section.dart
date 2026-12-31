@@ -35,17 +35,21 @@ class _ReadingSettingsSectionState extends State<ReadingSettingsSection> {
     final preferences = store.readerPreferences(format, theme.colorScheme);
     final capabilities = ReaderCapabilities.forFormat(format);
 
-    Widget controls(ReaderSettingsGroup group) => ReaderSettingsControls(
-      key: ValueKey((_group, group)),
-      group: group,
-      preferences: preferences,
-      capabilities: capabilities,
-      fontFamilies: readingFonts,
-      onPreview: (value) => setState(() => _preview = value),
-      onChanged: (value) {
-        setState(() => _preview = null);
-        store.saveReaderPreferences(format, value);
-      },
+    // Both groups start with an outlined field whose label extends above its border.
+    Widget controls(ReaderSettingsGroup group) => Padding(
+      padding: const EdgeInsets.only(top: Spacing.sm),
+      child: ReaderSettingsControls(
+        key: ValueKey((_group, group)),
+        group: group,
+        preferences: preferences,
+        capabilities: capabilities,
+        fontFamilies: readingFonts,
+        onPreview: (value) => setState(() => _preview = value),
+        onChanged: (value) {
+          setState(() => _preview = null);
+          store.saveReaderPreferences(format, value);
+        },
+      ),
     );
 
     Widget section(
@@ -64,10 +68,7 @@ class _ReadingSettingsSectionState extends State<ReadingSettingsSection> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SettingsSectionHeader(
-            title: title,
-            padding: EdgeInsets.only(top: mobileTopPadding, bottom: Spacing.md),
-          ),
+          SettingsSectionHeader(title: title, topPadding: mobileTopPadding),
           ...children,
         ],
       );

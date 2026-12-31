@@ -17,6 +17,7 @@ import 'package:papyrus/themes/app_theme.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/services/guest_account_deletion_service.dart';
 import 'package:papyrus/widgets/profile/account_settings_section.dart';
+import 'package:papyrus/widgets/profile/security_section.dart';
 import 'package:papyrus/widgets/settings/settings_row.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -303,6 +304,8 @@ void main() {
       expect(find.text('Connected accounts'), findsNothing);
       expect(find.widgetWithText(SettingsRow, 'Google'), findsNothing);
       expect(find.text('Managed by Google'), findsOneWidget);
+      expect(find.widgetWithText(SecuritySection, 'Delete account'), findsOneWidget);
+      expect(find.widgetWithText(SettingsDestructiveAction, 'Delete account'), findsOneWidget);
 
       for (final label in ['Two-factor authentication', 'Active sessions']) {
         final row = find.widgetWithText(SettingsRow, label);

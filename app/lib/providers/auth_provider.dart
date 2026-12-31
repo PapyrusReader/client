@@ -396,9 +396,15 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> updateProfile({required String displayName, String? avatarUrl, Uint8List? photoBytes}) async {
+  Future<bool> updateProfile({
+    required String displayName,
+    String? avatarUrl,
+    Uint8List? photoBytes,
+    bool removePhoto = false,
+  }) async {
     if (_hasLocalProfile) {
-      return _updateGuestProfile(displayName, photoBytes);
+      final photo = photoBytes ?? (removePhoto ? null : _guestProfile.photoBytes);
+      return _updateGuestProfile(displayName, photo);
     }
 
     final user = _signedInUser;
@@ -411,8 +417,9 @@ class AuthProvider extends ChangeNotifier {
     bool isCurrentProfile() => identical(_repository, repository) && _signedInUser?.userId == user.userId;
 
     try {
+      // An omitted avatar keeps the saved photo. An empty URL clears it.
       final updatedUser = photoBytes == null
-          ? await repository.updateCurrentUser(displayName: displayName, avatarUrl: avatarUrl)
+          ? await repository.updateCurrentUser(displayName: displayName, avatarUrl: removePhoto ? '' : avatarUrl)
           : await repository.uploadProfilePhoto(photoBytes, displayName: displayName);
 
       if (!isCurrentProfile()) {

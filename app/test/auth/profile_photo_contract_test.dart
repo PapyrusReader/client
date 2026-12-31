@@ -32,9 +32,11 @@ class _DelayedRepository extends FakeAuthRepository {
   Future<PapyrusUser> uploadProfilePhoto(Uint8List bytes, {required String displayName}) => saved.future;
 }
 
+enum _PhotoAction { upload, download, remove }
+
 void main() {
-  test('photo upload and download retry with refreshed credentials', () async {
-    for (final uploading in [true, false]) {
+  test('photo changes and downloads retry with refreshed credentials', () async {
+    for (final action in _PhotoAction.values) {
       var attempts = 0;
       var refreshes = 0;
       final store = TokenStore(MemoryRefreshTokenStorage());
@@ -71,15 +73,27 @@ void main() {
             }
 
             expect(request.headers['Authorization'], 'Bearer fresh-access');
-            return uploading ? http.Response(jsonEncode(_userJson), 200) : http.Response.bytes([1, 2, 3], 200);
+            if (action == _PhotoAction.remove) {
+              expect(request.method, 'PATCH');
+              expect(request.url.path, '/v1/users/me');
+              expect(jsonDecode(request.body), {'display_name': 'Reader', 'avatar_url': ''});
+              return http.Response(jsonEncode({..._userJson, 'avatar_url': null}), 200);
+            }
+
+            return action == _PhotoAction.upload
+                ? http.Response(jsonEncode(_userJson), 200)
+                : http.Response.bytes([1, 2, 3], 200);
           }),
         ),
       );
 
-      if (uploading) {
-        expect((await repository.uploadProfilePhoto(Uint8List(3), displayName: 'Reader')).avatarUrl, _avatarUrl);
-      } else {
-        expect(await repository.downloadProfilePhoto(_avatarUrl), [1, 2, 3]);
+      switch (action) {
+        case _PhotoAction.upload:
+          expect((await repository.uploadProfilePhoto(Uint8List(3), displayName: 'Reader')).avatarUrl, _avatarUrl);
+        case _PhotoAction.download:
+          expect(await repository.downloadProfilePhoto(_avatarUrl), [1, 2, 3]);
+        case _PhotoAction.remove:
+          expect((await repository.updateCurrentUser(displayName: 'Reader', avatarUrl: '')).avatarUrl, isNull);
       }
 
       expect(attempts, 2);

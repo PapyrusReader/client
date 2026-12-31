@@ -50,17 +50,10 @@ class PrivacySettingsSection extends StatelessWidget {
           children: [
             SettingsToggleRow(
               label: 'Send anonymous usage data',
+              description:
+                  'Help improve Papyrus by sharing anonymous usage statistics. '
+                  'No personal data or reading content is collected.',
               value: prefs.analyticsOptIn,
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Spacing.sm),
-              child: Text(
-                'Help improve Papyrus by sharing anonymous usage statistics. '
-                'No personal data or reading content is collected.',
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-              ),
             ),
           ],
         ),

@@ -39,9 +39,9 @@ class GuestProfileStore {
     }
   }
 
-  Future<void> save({required String displayName, Uint8List? photoBytes}) async {
+  Future<void> save({required String displayName, required Uint8List? photoBytes}) async {
     // Flutter's web image decoder requires a native typed buffer, not an unmodifiable view.
-    final photo = photoBytes == null ? _photoBytes : Uint8List.fromList(photoBytes);
+    final photo = photoBytes == null ? null : Uint8List.fromList(photoBytes);
     final record = jsonEncode({
       'display_name': displayName,
       'photo': photo == null ? null : base64Encode(photo),

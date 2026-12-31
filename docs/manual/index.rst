@@ -71,14 +71,16 @@ Accounts and offline access
 An account connects a library to a Papyrus server for synchronization. Different
 users and server profiles have separate libraries and cached media.
 
-In **Settings > Account**, users can edit their display name and choose
-a profile photo directly. **Save** applies both changes together. JPEG and PNG
-photos up to 5 MB and 25 megapixels are supported. Photos are resized and image
-metadata is removed before saving. In anonymous mode, the name and photo are
-saved on this device without a network connection and survive app restarts.
-They stay separate from signed-in profiles and are removed when the anonymous
-account is deleted. Signed-in profile changes are saved to the account's server.
-Email is shown for reference and cannot be edited here.
+In **Settings > Account**, select your photo to preview it and zoom in.
+Choose **Edit** to change your display name or photo. Select **Change photo**
+to choose a JPEG or PNG up to 5 MB and 25 megapixels. To return to your
+initials, select the trash icon next to your photo. **Save** applies your
+changes together. **Cancel** discards them. Your email address is read-only.
+
+Papyrus resizes photos and removes image metadata before saving. If you
+chose **Continue offline**, your name and photo stay on this device across
+restarts, separate from signed-in profiles. Deleting the local profile
+removes both. When you sign in, profile changes are saved to your server.
 
 Books need to be available locally to read without a network connection.
 Synchronization and online catalogs require connectivity. Full-library content
@@ -112,7 +114,8 @@ restored files.
 Account deletion and recovery
 -----------------------------
 
-Open **Settings > Account > Delete account**. Review the warning about the
+For a signed-in account, open **Settings > Account** and select **Delete
+account** under **Security**. Review the warning about the
 30-day recovery period and choose **Delete account**. Your current signed-in session
 authorizes the request without another password or Google sign-in. The receipt shows
 the deletion date. Cancelling the dialog leaves the account unchanged.

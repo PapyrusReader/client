@@ -64,27 +64,24 @@ class AccessibilitySettingsSection extends StatelessWidget {
       ),
       SettingsToggleRow(
         label: 'Increase contrast',
+        description: prefs.isEinkMode
+            ? 'E-ink already provides increased contrast.'
+            : 'Always increase contrast. When off, follows your device setting.',
         value: prefs.isEinkMode || prefs.increaseContrast,
         onChanged: prefs.isEinkMode ? null : (value) => prefs.increaseContrast = value,
       ),
-      _description(
-        context,
-        prefs.isEinkMode
-            ? 'E-ink already provides increased contrast.'
-            : 'Always increase contrast. When off, follows your device setting.',
-      ),
       SettingsToggleRow(
         label: 'Bold interface text',
+        description: 'Always use bold interface text. When off, follows your device setting.',
         value: prefs.boldInterfaceText,
         onChanged: (value) => prefs.boldInterfaceText = value,
       ),
-      _description(context, 'Always use bold interface text. When off, follows your device setting.'),
       SettingsToggleRow(
         label: 'Reduce animations',
+        description: 'Your device’s reduced-motion setting is always respected. E-ink also reduces motion.',
         value: prefs.reduceAnimations,
         onChanged: (value) => prefs.reduceAnimations = value,
       ),
-      _description(context, 'Your device’s reduced-motion setting is always respected. E-ink also reduces motion.'),
     ];
 
     if (isDesktop) {
@@ -99,12 +96,4 @@ class AccessibilitySettingsSection extends StatelessWidget {
       ],
     );
   }
-
-  Widget _description(BuildContext context, String text) => Padding(
-    padding: const EdgeInsets.only(left: Spacing.sm, right: Spacing.sm, bottom: Spacing.md),
-    child: Text(
-      text,
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-    ),
-  );
 }

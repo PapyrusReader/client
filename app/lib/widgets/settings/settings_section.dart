@@ -7,13 +7,15 @@ import 'package:papyrus/themes/design_tokens.dart';
 class SettingsSectionHeader extends StatelessWidget {
   /// Section title text.
   final String title;
-  final EdgeInsetsGeometry padding;
+  final double topPadding;
+
+  static const contentGap = Spacing.sm;
 
   /// Creates a settings section header.
   const SettingsSectionHeader({
     super.key,
     required this.title,
-    this.padding = const EdgeInsets.only(top: Spacing.lg, bottom: Spacing.md),
+    this.topPadding = Spacing.lg,
   });
 
   @override
@@ -22,7 +24,7 @@ class SettingsSectionHeader extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
 
     return Padding(
-      padding: padding,
+      padding: EdgeInsets.only(top: topPadding, bottom: contentGap),
       child: Semantics(
         header: true,
         child: Text(
@@ -64,7 +66,7 @@ class SettingsCard extends StatelessWidget {
         children: [
           if (title != null) ...[
             Text(title!, style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
-            const SizedBox(height: Spacing.md),
+            const SizedBox(height: SettingsSectionHeader.contentGap),
           ],
           ...children,
         ],

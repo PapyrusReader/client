@@ -85,6 +85,13 @@ class _AccountEmailState extends State<AccountEmail> {
     final supportingStyle = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     final email = widget.email;
 
+    final address = SelectableText(
+      email == null || email.isEmpty ? 'No email provided' : email,
+      style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+    );
+
+    if (!widget.canVerify) return address;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -97,16 +104,13 @@ class _AccountEmailState extends State<AccountEmail> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(widget.canVerify ? 'Email · Unverified' : 'Email', style: supportingStyle),
+                  Text('Email · Unverified', style: supportingStyle),
                   const SizedBox(height: Spacing.xs),
-                  SelectableText(
-                    email == null || email.isEmpty ? 'No email provided' : email,
-                    style: theme.textTheme.bodyLarge,
-                  ),
+                  address,
                 ],
               ),
 
-              if (widget.canVerify && !waiting)
+              if (!waiting)
                 TextButton(
                   style: TextButton.styleFrom(
                     padding: EdgeInsets.zero,

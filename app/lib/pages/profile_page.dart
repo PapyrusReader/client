@@ -332,7 +332,7 @@ class _ProfilePageState extends State<ProfilePage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(_sectionTitle, style: textTheme.headlineMedium),
-              const SizedBox(height: Spacing.lg),
+              const SizedBox(height: Spacing.md),
               _buildSectionContent(context),
             ],
           ),
