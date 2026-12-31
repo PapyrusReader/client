@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 API = "papyrus-production-api-1"
@@ -15,6 +16,15 @@ COUNTS = """SELECT json_build_object('users',(SELECT count(*) FROM users),
 'books',(SELECT count(*) FROM books),'media_assets',(SELECT count(*) FROM media_assets),
 'migration',(SELECT version_num FROM alembic_version))"""
 DEPLOY = Path("/srv/apps/papyrus/deploy")
+LOKI_RESERVE = 8 * 1024**3
+RESTORE_MARGIN = 512 * 1024**2
+
+
+def require_capacity(job, payload_bytes, db_bytes=0):
+    # Leave room for the isolated restore, archive overhead and concurrent writes.
+    required = LOKI_RESERVE + payload_bytes + 3 * db_bytes + RESTORE_MARGIN
+    if shutil.disk_usage(job).free < required:
+        raise RuntimeError("Backup would encroach on the Loki disk reserve")
 
 
 def run(*args, **kwargs):
@@ -35,6 +45,17 @@ def database(command, *args, **kwargs):
     )
 
 
+def database_size():
+    return int(
+        database(
+            "psql",
+            "-Atc",
+            "SELECT pg_database_size(current_database())",
+            capture_output=True,
+        ).stdout
+    )
+
+
 def snapshot(job, request):
     info = json.loads(run("docker", "inspect", API, capture_output=True).stdout)[0]
     if not info["State"]["Running"]:
@@ -51,22 +72,13 @@ def snapshot(job, request):
     media_bytes = (
         int(run("du", "-sk", media, capture_output=True).stdout.split()[0]) * 1024
     )
-    db_bytes = int(
-        database(
-            "psql",
-            "-Atc",
-            "SELECT pg_database_size(current_database())",
-            capture_output=True,
-        ).stdout
-    )
-    if shutil.disk_usage(job).free < 2 * media_bytes + 3 * db_bytes + 1024**3:
-        raise RuntimeError(
-            "Insufficient free space for backup capture and isolated restore"
-        )
+    db_bytes = database_size()
+    require_capacity(job, media_bytes, db_bytes)
     first = subprocess.run(sync, check=False).returncode
     if first not in (0, 24):
         raise RuntimeError(f"Media pre-copy failed ({first})")
 
+    require_capacity(job, 0, db_bytes)
     try:
         run("docker", "stop", "--time", "30", API, stdout=subprocess.DEVNULL)
         run(sync[0], "--checksum", *sync[1:])
@@ -85,31 +97,73 @@ def snapshot(job, request):
         "release": request,
         "source_image": info["Config"]["Image"],
         "counts": counts,
+        "database_bytes": db_bytes,
         "database_image": json.loads(
             run("docker", "inspect", DB, capture_output=True).stdout
         )[0]["Config"]["Image"],
     }
     (tree / "metadata.json").write_text(json.dumps(metadata))
-    archive = job / "backup.tar"
-    run(
-        "tar",
-        "-cf",
-        archive,
-        "-C",
-        tree,
-        "metadata.json",
-        "database.dump",
-        "deploy",
-        "media",
-    )
-    shutil.rmtree(tree)
-    return archive
+    return tree
 
 
-def restore_database(archive, metadata, job_id):
+@contextmanager
+def archive_stream(tree):
+    # Use the same immutable staging tree and member order for hashing and upload.
+    command = [
+        "tar", "-cf", "-", "-C", tree, "metadata.json", "database.dump", "deploy", "media",
+    ]
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as tar:
+        with tar.stdout as stream:
+            yield stream
+        if tar.wait():
+            raise subprocess.CalledProcessError(tar.returncode, command)
+
+
+def check_restore_capacity(archive, metadata, legacy_database_bytes):
+    database_bytes = metadata.get("database_bytes", legacy_database_bytes)
+    if type(database_bytes) is not int or database_bytes <= 0:
+        raise ValueError("Missing or invalid database size. For older backups supply --legacy-database-bytes.")
+
+    dump = archive.getmember("database.dump")
+    if not dump.isfile() or dump.size <= 0:
+        raise ValueError("Missing or invalid database dump")
+
+    # Free space already reflects the downloaded tar. Budget the extra dump and the restore.
+    require_capacity(Path(archive.name).parent, dump.size, database_bytes)
+
+
+def restore_dump(archive, name):
+    with tempfile.TemporaryFile(dir=Path(archive.name).parent) as dump:
+        shutil.copyfileobj(archive.extractfile("database.dump"), dump)
+        dump.seek(0)
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                "-i",
+                name,
+                "pg_restore",
+                "--exit-on-error",
+                "--no-owner",
+                "--no-privileges",
+                "-U",
+                "postgres",
+                "-d",
+                "postgres",
+            ],
+            stdin=dump,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
+def restore_database(archive, metadata, job_id, *, legacy_database_bytes=None):
     image = metadata["database_image"]
     if not re.fullmatch(r"postgres:[0-9]+-alpine", image):
         raise ValueError("Unexpected PostgreSQL image")
+
+    check_restore_capacity(archive, metadata, legacy_database_bytes)
     name = "papyrus-restore-" + job_id + "-" + secrets.token_hex(3)
     subprocess.run(
         [
@@ -154,29 +208,7 @@ def restore_database(archive, metadata, job_id):
             raise TimeoutError(
                 "Isolated PostgreSQL restore container did not become ready"
             )
-        with tempfile.TemporaryFile(dir=Path(archive.name).parent) as dump:
-            shutil.copyfileobj(archive.extractfile("database.dump"), dump)
-            dump.seek(0)
-            subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    "-i",
-                    name,
-                    "pg_restore",
-                    "--exit-on-error",
-                    "--no-owner",
-                    "--no-privileges",
-                    "-U",
-                    "postgres",
-                    "-d",
-                    "postgres",
-                ],
-                stdin=dump,
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+        restore_dump(archive, name)
         counts = json.loads(
             subprocess.check_output(
                 ["docker", "exec", name, "psql", "-U", "postgres", "-Atc", COUNTS]

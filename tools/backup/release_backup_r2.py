@@ -13,9 +13,10 @@ import sys
 import tarfile
 import tempfile
 import uuid
+from contextlib import closing
 from pathlib import Path
 
-from archive import restore_database, snapshot
+from archive import archive_stream, require_capacity, restore_database, snapshot
 
 CONFIG = Path("/etc/papyrus-release/r2")
 SPOOL = Path("/var/lib/papyrus-release-r2")
@@ -24,9 +25,38 @@ OBJECT = re.compile(
 )
 
 
-def checksum(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+def upload(client, bucket, tree, version):
+    from boto3.s3.transfer import TransferConfig
+
+    with archive_stream(tree) as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+
+    key = f"backups/{version}/{uuid.uuid4().hex}-{digest}.tar.age"
+    command = ["age", "-R", CONFIG / "recipients"]
+    with archive_stream(tree) as stream, subprocess.Popen(
+        command, stdin=stream, stdout=subprocess.PIPE,
+    ) as age:
+        with age.stdout as encrypted:
+            client.upload_fileobj(encrypted, bucket, key, Config=TransferConfig(use_threads=False))
+        if age.wait():
+            raise subprocess.CalledProcessError(age.returncode, command)
+
+    return key
+
+
+def download(client, bucket, key, job):
+    restored = job / "restored.tar"
+    response = client.get_object(Bucket=bucket, Key=key)
+    with closing(response["Body"]) as encrypted:
+        require_capacity(job, response["ContentLength"])
+        command = ["age", "-d", "-i", CONFIG / "identity", "-o", restored]
+        with subprocess.Popen(command, stdin=subprocess.PIPE) as age:
+            with age.stdin as stream:
+                shutil.copyfileobj(encrypted, stream, length=1024**2)
+            if age.wait():
+                raise subprocess.CalledProcessError(age.returncode, command)
+
+    return restored
 
 
 def connect(settings):
@@ -60,22 +90,17 @@ def validate_request(request):
         raise ValueError("Invalid release request")
 
 
-def verify(client, bucket, key, job, expected=None):
+def verify(client, bucket, key, job, expected=None, *, legacy_database_bytes=None):
     match = OBJECT.fullmatch(key)
     if not match:
         raise ValueError("Expected a Papyrus backup object key")
     version, job_id, digest = match.groups()
-    encrypted = job / "download.age"
-    client.download_file(bucket, key, str(encrypted))
-    restored = job / "restored.tar"
-    subprocess.run(
-        ["age", "-d", "-i", CONFIG / "identity", "-o", restored, encrypted], check=True
-    )
-    encrypted.unlink()
-    if checksum(restored) != digest:
-        raise ValueError(
-            "Downloaded archive checksum differs from the captured snapshot"
-        )
+    restored = download(client, bucket, key, job)
+    with restored.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            raise ValueError(
+                "Downloaded archive checksum differs from the captured snapshot"
+            )
     with tarfile.open(restored, "r:") as archive:
         metadata = json.load(archive.extractfile("metadata.json"))
         request = metadata["release"]
@@ -96,7 +121,7 @@ def verify(client, bucket, key, job, expected=None):
             member = archive.getmember("deploy/" + filename)
             if not member.isfile() or not member.size:
                 raise ValueError(f"Missing deployment file {filename}")
-        restore_database(archive, metadata, job_id)
+        restore_database(archive, metadata, job_id, legacy_database_bytes=legacy_database_bytes)
     return {
         "bucket": bucket,
         "key": key,
@@ -115,15 +140,9 @@ def backup(client, bucket, job, request):
             "Install age and configure the backup recipient and restore identity"
         )
     client.head_bucket(Bucket=bucket)
-    source = snapshot(job, request)
-    key = f"backups/{request['version']}/{uuid.uuid4().hex}-{checksum(source)}.tar.age"
-    encrypted = job / "upload.age"
-    subprocess.run(
-        ["age", "-R", CONFIG / "recipients", "-o", encrypted, source], check=True
-    )
-    source.unlink()
-    client.upload_file(str(encrypted), bucket, key)
-    encrypted.unlink()
+    tree = snapshot(job, request)
+    key = upload(client, bucket, tree, request["version"])
+    shutil.rmtree(tree)
     receipt = verify(client, bucket, key, job, request)
     with tempfile.NamedTemporaryFile("w", dir=job, delete=False) as output:
         json.dump(receipt, output)
@@ -133,14 +152,30 @@ def backup(client, bucket, job, request):
     return receipt
 
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--verify",
         metavar="OBJECT_KEY",
         help="Repeat the restore drill for an existing backup",
     )
+    parser.add_argument(
+        "--legacy-database-bytes",
+        type=int,
+        help="Upper estimate of the original PostgreSQL database size for backups without a recorded size",
+    )
     args = parser.parse_args()
+    if args.legacy_database_bytes is not None:
+        if not args.verify:
+            parser.error("--legacy-database-bytes requires --verify")
+        if args.legacy_database_bytes <= 0:
+            parser.error("--legacy-database-bytes requires a positive byte count")
+
+    return args
+
+
+def main():
+    args = parse_args()
     os.umask(0o077)
     settings = json.loads((CONFIG / "storage.json").read_text())
     client = connect(settings)
@@ -148,7 +183,10 @@ def main():
     with tempfile.TemporaryDirectory(dir=SPOOL) as tmp:
         job = Path(tmp)
         if args.verify:
-            receipt = verify(client, settings["bucket"], args.verify, job)
+            receipt = verify(
+                client, settings["bucket"], args.verify, job,
+                legacy_database_bytes=args.legacy_database_bytes,
+            )
         else:
             receipt = backup(client, settings["bucket"], job, json.load(sys.stdin))
     print(

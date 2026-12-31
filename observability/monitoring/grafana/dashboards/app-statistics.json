@@ -5,7 +5,7 @@
   "version": 1,
   "editable": false,
   "timezone": "browser",
-  "refresh": "1m",
+  "refresh": "5m",
   "time": {
     "from": "now-6h",
     "to": "now"
@@ -112,7 +112,7 @@
       "id": 3,
       "title": "Uploaded files",
       "type": "stat",
-      "description": "Current registered media assets: book files and covers. Device-only files are excluded.",
+      "description": "Registered book files and covers. Device-only files are excluded.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -378,7 +378,7 @@
       "id": 8,
       "title": "Registered users over time",
       "type": "timeseries",
-      "description": "Enabled means the account is not disabled. It does not imply recent activity.",
+      "description": "",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -386,8 +386,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "papyrus_app_users",
-          "legendFormat": "{{status}}",
+          "expr": "sum(papyrus_app_users)",
+          "legendFormat": "Accounts",
           "instant": false,
           "range": true
         }
@@ -410,7 +410,7 @@
       "id": 9,
       "title": "Recent registrations",
       "type": "timeseries",
-      "description": "Accounts still present that were created in each trailing window. Deleted accounts are excluded. These are gauges, not lifetime signup counters.",
+      "description": "Accounts created in each trailing window that still exist.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -450,8 +450,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "papyrus_app_books",
-          "legendFormat": "{{kind}}",
+          "expr": "sum(papyrus_app_books)",
+          "legendFormat": "Library entries",
           "instant": false,
           "range": true
         }
@@ -472,169 +472,9 @@
     },
     {
       "id": 11,
-      "title": "Uploaded files by kind",
+      "title": "Upload storage",
       "type": "timeseries",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by(kind) (papyrus_app_files)",
-          "legendFormat": "{{kind}}",
-          "instant": false,
-          "range": true
-        }
-      ],
-      "gridPos": {
-        "x": 12,
-        "y": 16,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 12,
-      "title": "Book files by format",
-      "type": "timeseries",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by(format) (papyrus_app_files{kind=\"book_file\"})",
-          "legendFormat": "{{format}}",
-          "instant": false,
-          "range": true
-        }
-      ],
-      "gridPos": {
-        "x": 0,
-        "y": 24,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 13,
-      "title": "Cover images by format",
-      "type": "timeseries",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by(format) (papyrus_app_files{kind=\"cover_image\"})",
-          "legendFormat": "{{format}}",
-          "instant": false,
-          "range": true
-        }
-      ],
-      "gridPos": {
-        "x": 12,
-        "y": 24,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 14,
-      "title": "Book file storage by format",
-      "type": "timeseries",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by(format) (papyrus_app_file_bytes{kind=\"book_file\"})",
-          "legendFormat": "{{format}}",
-          "instant": false,
-          "range": true
-        }
-      ],
-      "gridPos": {
-        "x": 0,
-        "y": 32,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "min": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 15,
-      "title": "Cover storage by format",
-      "type": "timeseries",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by(format) (papyrus_app_file_bytes{kind=\"cover_image\"})",
-          "legendFormat": "{{format}}",
-          "instant": false,
-          "range": true
-        }
-      ],
-      "gridPos": {
-        "x": 12,
-        "y": 32,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "min": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 16,
-      "title": "Uploaded bytes and media disk usage",
-      "type": "timeseries",
-      "description": "Media disk usage also includes filesystem allocation, in-flight uploads and unregistered files. It is measured separately every ten minutes.",
+      "description": "Media disk usage includes filesystem allocation, in-flight uploads and unregistered files.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -650,46 +490,14 @@
         {
           "refId": "B",
           "expr": "papyrus_storage_bytes{kind=\"media\"}",
-          "legendFormat": "Media volume disk usage",
-          "instant": false,
-          "range": true
-        }
-      ],
-      "gridPos": {
-        "x": 0,
-        "y": 40,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "min": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 17,
-      "title": "Average uploaded file size",
-      "type": "timeseries",
-      "description": "All registered uploads, including covers. Zero when no files are uploaded.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum(papyrus_app_file_bytes) / clamp_min(sum(papyrus_app_files), 1)",
-          "legendFormat": "Average bytes per file",
+          "legendFormat": "Media disk usage",
           "instant": false,
           "range": true
         }
       ],
       "gridPos": {
         "x": 12,
-        "y": 40,
+        "y": 16,
         "w": 12,
         "h": 8
       },
@@ -702,5 +510,5 @@
       }
     }
   ],
-  "description": "Server-synced data, collected every five minutes. Guest libraries and device-only data are excluded. Trends begin when collection is enabled. Only aggregate counts and bytes are retained."
+  "description": "Server-synced data, collected every five minutes. Device-only data is excluded. Trends begin when collection is enabled. Only aggregate counts and bytes are retained."
 }

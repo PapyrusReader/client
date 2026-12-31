@@ -2,6 +2,16 @@
 
 The release host calls `/etc/papyrus-release/backup-check` under the server deployment lock. The installed hook captures the running database, media, deployment files and PowerSync keys. It briefly stops the API for the final media sync and database dump, then restarts it before encryption or network transfers. Each attempt writes one independently encrypted age archive under `backups/`. Before allowing migration, the hook downloads that exact object, decrypts it, compares the whole tar's SHA-256, checks deployment files and restores the dump into a disposable PostgreSQL container with networking disabled. The restored user, book and media-asset counts and Alembic revision must match the capture.
 
+The hook checks capacity before copying and again before stopping the API.
+It hashes the staged tar stream, then streams the same tree through age into R2.
+After the upload it removes the staging tree before streaming the download
+through age to a single restore tar. A separate capacity check uses the encrypted
+object size before decryption. With the tar on disk, the hook checks remaining
+space again before starting PostgreSQL. It budgets the temporary dump, three
+times the captured database size, 512 MiB of working space and the 8 GiB reserve.
+Keep both hook scripts at the same revision.
+If a check fails, provide more space before retrying. Keep the guard enabled.
+
 ## Verify an existing backup
 
 The release host writes the most recent verified object key, checksum and release
@@ -16,7 +26,14 @@ With the hook installed, use the exact object key from the receipt.
 /etc/papyrus-release/backup-check --verify 'backups/<version>/<id>-<sha256>.tar.age'
 ```
 
-This downloads the object, verifies its checksum and restores the database in an
+For older archives without a recorded database size, add
+`--legacy-database-bytes N` to the verification command. Use a conservative
+upper estimate of the original PostgreSQL database size in bytes from a storage
+measurement near the backup date. The compressed dump size is insufficient
+for this estimate. Verification stops before starting PostgreSQL if the size
+is missing. New archives always use their recorded size.
+
+Verification downloads the object, checks its checksum and restores the database in an
 isolated container. It can run while production serves traffic. Release backups
 run on Hetzner without a Mac agent.
 
@@ -59,7 +76,7 @@ chmod 0700 /etc/papyrus-release/backup-check.r2
 
 ## Initial capture and activation
 
-1. Schedule a brief API interruption for the first full-size backup. Check free space for two archive copies plus the isolated database on the spool and Docker filesystems. The production host keeps both on its root filesystem. The release hook creates temporary files under `/var/lib/papyrus-release-r2/`.
+1. Schedule a brief API interruption for the first full-size backup. Check free space for one media copy, three database sizes, 512 MiB of working space and the 8 GiB Loki reserve. The production host keeps both on its root filesystem. The release hook creates temporary files under `/var/lib/papyrus-release-r2/`.
 2. Put the current server release request in a root-only file with the fields `version`, full server `revision`, and `image` (ghcr.io/papyrusreader/server pinned by SHA-256). Run the staged hook under the same lock as the release job. This takes and verifies a backup without running a deployment.
 
    ```sh

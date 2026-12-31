@@ -13,12 +13,14 @@
 
 (access_log) {
 	log {
+		level ERROR
 		output stdout
 		format filter {
 			wrap json
 			fields {
 				request>headers delete
-				request>uri regexp "[?].*" ""
+				request>uri delete
+				request>client_ip delete
 				request>remote_ip delete
 				request>remote_port delete
 				request>tls delete

@@ -54,8 +54,9 @@ def observations(containers, previous):
         old = previous.get(key)
         restarts = container['RestartCount']
         cumulative = old['restarts'] if old else 0
-        if old:
-            cumulative += max(0, restarts - old['last_restart']) if old['id'] == container['Id'] else 1
+        # A deployment changes the container ID. Only Docker restarts count.
+        baseline = old['last_restart'] if old and old['id'] == container['Id'] else 0
+        cumulative += max(0, restarts - baseline)
         oom = int(state.get('OOMKilled', False))
         result[key] = {
             'id': container['Id'], 'last_restart': restarts, 'restarts': cumulative,

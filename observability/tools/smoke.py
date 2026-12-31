@@ -13,7 +13,6 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from app_statistics import collect
-from render import PUBLIC_HOSTS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,24 +42,48 @@ def retry(fn, seconds=90):
             time.sleep(2)
 
 
+def configure_alloy(folder):
+    alloy = (ROOT / 'monitoring/config.alloy').read_text()
+    sanitizer = alloy[alloy.index('loki.process "sanitize"'):]
+    metrics = alloy[:alloy.index('prometheus.exporter.unix')]
+    metrics += alloy[alloy.index('prometheus.relabel "essential"'):alloy.index('prometheus.scrape "host"')]
+    (folder / 'test.alloy').write_text(metrics + '''
+prometheus.scrape "app" {
+  targets = [{"__address__" = "caddy:8081"}]
+  metrics_path = "/app-statistics.prom"
+  scrape_interval = "2s"
+  scrape_timeout = "1s"
+  forward_to = [prometheus.relabel.essential.receiver]
+}
+prometheus.scrape "edge" {
+  targets = [{"__address__" = "caddy:9180"}]
+  scrape_interval = "2s"
+  scrape_timeout = "1s"
+  forward_to = [prometheus.relabel.essential.receiver]
+}
+loki.source.api "test" {
+  http {
+    listen_address = "0.0.0.0"
+    listen_port = 9091
+  }
+  forward_to = [loki.process.sanitize.receiver]
+}
+''' + sanitizer)
+
+
 def smoke():
     images = json.loads((ROOT / 'images.lock.json').read_text())
     with tempfile.TemporaryDirectory(prefix='papyrus-observability-') as directory:
         folder = Path(directory)
         shutil.copytree(ROOT / 'monitoring/grafana', folder / 'grafana')
         shutil.copy(ROOT / 'monitoring/loki.yml', folder / 'loki.yml')
-        (folder / 'prometheus.yml').write_text('global:\n  scrape_interval: 1s\nscrape_configs:\n  - job_name: self\n    static_configs:\n      - targets: ["prometheus:9090"]\n  - job_name: app-statistics\n    metrics_path: /app-statistics.prom\n    static_configs:\n      - targets: ["caddy:8081"]\n  - job_name: services\n    static_configs:\n      - targets: ["caddy:9180"]\n        labels:\n          service: edge\n')
+        shutil.copy(ROOT / 'monitoring/prometheus.yml', folder / 'prometheus.yml')
         statistics = folder / 'metrics/app-statistics.prom'
-        collect(statistics, lambda: {'users': {'enabled': 4, 'disabled': 1},
-                'registrations': {'24h': 1, '7d': 2, '30d': 3}, 'books': {'digital': 6, 'physical': 1},
-                'distinct_uploaded_contents': 2,
-                'files': [{'kind': 'book_file', 'format': 'epub', 'files': 2, 'bytes': 1000},
-                          {'kind': 'cover_image', 'format': 'jpg', 'files': 1, 'bytes': 100}]})
+        collect(statistics, lambda: {'users': 5, 'registrations': {'24h': 1, '7d': 2, '30d': 3},
+                'books': 7, 'distinct_uploaded_contents': 2, 'files': 3, 'file_bytes': 1100})
         with statistics.open('a') as stream:
             stream.write('papyrus_storage_bytes{kind="media"} 4096\n')
-        alloy = (ROOT / 'monitoring/config.alloy').read_text()
-        sanitizer = alloy[alloy.index('loki.process "sanitize"'):]
-        (folder / 'test.alloy').write_text('loki.source.api "test" {\n http { listen_address = "0.0.0.0"\n listen_port = 9091 }\n forward_to = [loki.process.sanitize.receiver]\n}\n' + sanitizer)
+        configure_alloy(folder)
         caddy = (ROOT / 'edge/Caddyfile').read_text()
         snippet = caddy[caddy.index('(access_log)'):caddy.index(':9180')]
         # Exercise the production trust settings with a loopback fixture proxy.
@@ -102,7 +125,7 @@ http://papyrus-reader.com:8080 {
             'grafana': {'image':images['grafana'],'environment':{'GF_SECURITY_ADMIN_PASSWORD':'smoke-password','GF_USERS_ALLOW_SIGN_UP':'false','GF_AUTH_ANONYMOUS_ENABLED':'false','GF_ANALYTICS_REPORTING_ENABLED':'false','GF_SMTP_ENABLED':'false','ALERT_EMAIL':'smoke@example.invalid'},'ports':['127.0.0.1::3000'],'volumes':['grafana:/var/lib/grafana',str(folder/'grafana/provisioning')+':/etc/grafana/provisioning:ro',str(folder/'grafana/dashboards')+':/var/lib/grafana/dashboards:ro']},
             'prometheus': {'image':images['prometheus'],'command':['--config.file=/etc/prometheus/prometheus.yml','--web.enable-remote-write-receiver'],'ports':['127.0.0.1::9090'],'volumes':[str(folder/'prometheus.yml')+':/etc/prometheus/prometheus.yml:ro','prometheus:/prometheus']},
             'loki': {'image':images['loki'],'command':['-config.file=/etc/loki/config.yml'],'ports':['127.0.0.1::3100'],'volumes':[str(folder/'loki.yml')+':/etc/loki/config.yml:ro','loki:/loki']},
-            'alloy': {'image':images['alloy'],'command':['run','--disable-reporting','--storage.path=/var/lib/alloy','/etc/alloy/config.alloy'],'ports':['127.0.0.1::9091'],'volumes':[str(folder/'test.alloy')+':/etc/alloy/config.alloy:ro','alloy:/var/lib/alloy']},
+            'alloy': {'image':images['alloy'],'command':['run','--server.http.listen-addr=0.0.0.0:12345','--disable-reporting','--storage.path=/var/lib/alloy','/etc/alloy/config.alloy'],'ports':['127.0.0.1::9091'],'volumes':[str(folder/'test.alloy')+':/etc/alloy/config.alloy:ro','alloy:/var/lib/alloy']},
             'caddy': {'image':images['caddy'],'ports':['127.0.0.1::8080'],'volumes':[str(folder/'Caddyfile')+':/etc/caddy/Caddyfile:ro',str(folder/'metrics')+':/srv/fixtures:ro']},
         }, 'volumes':{name:{} for name in ['grafana','prometheus','loki','alloy']}}
         compose_file = folder / 'compose.json'
@@ -139,19 +162,30 @@ http://papyrus-reader.com:8080 {
                 request(edge+'/fixture-error', headers=edge_headers)
             except urllib.error.HTTPError as error:
                 assert error.code == 500
+            def verify_metrics():
+                def samples(expression):
+                    url = prometheus + '/api/v1/query?' + urllib.parse.urlencode({'query': expression})
+                    return request(url)['data']['result']
+                assert samples('caddy_http_request_duration_seconds_count{handler="subroute",code="500"}')
+                assert not samples('caddy_http_request_duration_seconds_count{handler!="subroute"}')
+                assert not samples('caddy_http_request_duration_seconds_bucket')
+                assert samples('prometheus_tsdb_head_series')
+                assert len(samples('up{job="observability"} == 1')) == 4
+                assert not samples('prometheus_http_requests_total')
+            retry(verify_metrics)
             for dashboard in (folder/'grafana/dashboards').glob('*.json'):
                 for panel in json.loads(dashboard.read_text())['panels']:
                     if panel['type'] == 'logs':
                         continue
                     for target in panel['targets']:
-                        query = target['expr'].replace('$__range','1h').replace('${host}', PUBLIC_HOSTS)
+                        query = target['expr'].replace('$__range','1h')
                         def verify_query():
                             result = request(prometheus+'/api/v1/query?'+urllib.parse.urlencode({'query':query}))
                             assert result['status'] == 'success'
-                            if dashboard.stem in {'app-statistics', 'live-traffic'}:
+                            if dashboard.stem == 'app-statistics':
                                 assert result['data']['result'], (panel['title'], query)
                         retry(verify_query)
-                        if dashboard.stem in {'app-statistics', 'live-traffic'}:
+                        if dashboard.stem == 'app-statistics':
                             def verify_grafana_query():
                                 payload = {'from': str(int(time.time()*1000)-3600000), 'to': str(int(time.time()*1000)),
                                            'queries': [{**target, 'expr': query, 'datasource': panel['datasource'], 'intervalMs': 1000, 'maxDataPoints': 1000}]}
@@ -166,12 +200,12 @@ http://papyrus-reader.com:8080 {
                 expression = rule['data'][0]['model']['expr']
                 assert request(prometheus+'/api/v1/query?'+urllib.parse.urlencode({'query':expression}))['status'] == 'success'
             stamp = str(time.time_ns())
-            raw = 'smoke-secret-test GET /books/private-book?token=fixture-query Authorization: Bearer fixture-bearer password=fixture-password user@example.com 192.0.2.10'
-            retry(lambda: request(alloy+'/loki/api/v1/push',{'streams':[{'stream':{'project':'papyrus-smoke','service_name':'test'},'values':[[stamp,raw]]}]}))
+            raw = 'ERROR smoke-secret-test GET /books/private-book?token=fixture-query Authorization: Bearer fixture-bearer password=fixture-password user@example.com 192.0.2.10'
+            retry(lambda: request(alloy+'/loki/api/v1/push',{'streams':[{'stream':{'project':'papyrus-smoke','service_name':'test'},'values':[[str(int(stamp)-1), 'INFO routine-request'], [stamp,raw]]}]}))
             def verify_log():
                 data = request(loki+'/loki/api/v1/query_range?'+urllib.parse.urlencode({'query':'{project="papyrus-smoke"}','start':str(int(stamp)-1_000_000_000),'end':str(time.time_ns())}))
                 lines = [line[1] for stream in data['data']['result'] for line in stream['values']]
-                assert lines
+                assert lines and all('routine-request' not in line for line in lines)
                 for secret in ['fixture-query','fixture-bearer','fixture-password','user@example.com','192.0.2.10','private-book']:
                     assert all(secret not in line for line in lines), (secret, lines)
                 return lines
@@ -213,46 +247,28 @@ http://papyrus-reader.com:8080 {
                 except urllib.error.HTTPError as error:
                     assert error.code == 404
             logs = compose('logs','--no-color','caddy',capture=True).stdout
-            assert all(secret not in logs for secret in private_values) and '"status":200' in logs
+            assert all(secret not in logs for secret in private_values) and '"status":200' not in logs
             access_logs = compose('logs','--no-color','--no-log-prefix','caddy',capture=True).stdout.splitlines()
             access_logs = [line for line in access_logs if line.startswith('{') and 'http.log.access.' in line]
             assert access_logs
-            requests = {json.loads(line)['request']['uri']: json.loads(line)['request'] for line in access_logs}
-            actual_ip = requests[fixture_path]['client_ip']
+            for line in access_logs:
+                entry = json.loads(line)
+                assert entry['status'] >= 500, entry
+                assert not {'uri', 'client_ip', 'remote_ip', 'headers'}.intersection(entry['request'])
+            actual_ip = direct_forwarded.split('|')[0]
             ipaddress.ip_address(actual_ip)
             assert direct_forwarded == f'{actual_ip}|{actual_ip}|{actual_ip}|http|papyrus-reader.com|', direct_forwarded
-            assert actual_ip != '203.0.113.99', 'Direct clients can spoof the logged IP'
-            assert requests['/books/trusted-ipv4']['client_ip'] == '203.0.113.23'
-            assert requests['/books/trusted-ipv6']['client_ip'] == '2001:db8::23'
-            assert '/reset-password' in requests and '/encoded%3Fsegment' in requests
-            assert all('?' not in value['uri'] and 'headers' not in value for value in requests.values())
-            legacy = json.loads(access_logs[0])
-            del legacy['request']['uri'], legacy['request']['client_ip']
-            access_logs.append(json.dumps(legacy))
+            assert actual_ip != '203.0.113.99'
+            runtime_log = json.dumps({'level': 'error', 'msg': 'runtime-fixture /books/private-book 192.0.2.10'})
             request(alloy+'/loki/api/v1/push', {'streams': [{'stream': {'project': 'papyrus-edge', 'service_name': 'proxy'},
-                    'values': [[str(time.time_ns()+index), line] for index, line in enumerate(access_logs)]}]})
-            runtime_log = json.dumps({'logger': 'http.log.error', 'msg': 'runtime-fixture /books/private-book 192.0.2.10'})
-            request(alloy+'/loki/api/v1/push', {'streams': [{'stream': {'project': 'papyrus-edge', 'service_name': 'proxy'},
-                    'values': [[str(time.time_ns()), runtime_log]]}]})
-            live = json.loads((folder/'grafana/dashboards/live-traffic.json').read_text())
-            log_query = live['panels'][-1]['targets'][0]['expr'].replace('${host}', PUBLIC_HOSTS)
-            def verify_access_feed():
-                result = request(loki+'/loki/api/v1/query_range?'+urllib.parse.urlencode({'query': log_query, 'limit': 100}))
-                lines = [line[1] for stream in result['data']['result'] for line in stream['values']]
-                assert any('/fixture-error · ' in line and ' · 500 · ' in line for line in lines), lines
-                assert any(fixture_path+' · '+actual_ip in line for line in lines), lines
-                assert any('/books/trusted-ipv4 · 203.0.113.23' in line for line in lines), lines
-                assert any('/books/trusted-ipv6 · 2001:db8::23' in line for line in lines), lines
-                assert any('[path unavailable]' in line and '[IP unavailable]' in line for line in lines), lines
-                assert all(secret not in line for line in lines for secret in private_values)
-                raw_logs = request(loki+'/loki/api/v1/query_range?'+urllib.parse.urlencode({'query': '{project="papyrus-edge",service_name="proxy"}', 'limit': 100}))
-                for stream in raw_logs['data']['result']:
-                    assert set(stream['stream']) <= {'project', 'service_name', 'detected_level'}, stream['stream']
-                    for _, line in stream['values']:
-                        assert all(secret not in line for secret in private_values)
-                errors = [line for stream in raw_logs['data']['result'] for _, line in stream['values'] if 'runtime-fixture' in line]
-                assert errors and all('private-book' not in line and '192.0.2.10' not in line for line in errors)
-            retry(verify_access_feed)
+                    'values': [[str(time.time_ns()+index), line] for index, line in enumerate([*access_logs, runtime_log])]}]})
+            def verify_error_logs():
+                result = request(loki+'/loki/api/v1/query_range?'+urllib.parse.urlencode({'query': '{project="papyrus-edge"}'}))
+                lines = [line for stream in result['data']['result'] for _, line in stream['values']]
+                assert any('runtime-fixture' in line for line in lines)
+                assert any('"status":500' in line for line in lines)
+                assert all(secret not in line for line in lines for secret in [*private_values, 'private-book', '192.0.2.10'])
+            retry(verify_error_logs)
             compose('up','-d','--force-recreate','loki','grafana')
             loki = address('loki',3100)
             grafana = address('grafana',3000)

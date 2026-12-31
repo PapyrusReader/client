@@ -629,8 +629,8 @@ missing. See :doc:`index` for status definitions.
 
    **Acceptance criteria:**
 
-   - Four provisioned dashboards cover service health, subdomain traffic, resources, and database/sync activity
-   - Email alerts cover failures, capacity pressure, restarts, and missing telemetry
+   - Two provisioned dashboards cover aggregate app statistics, resource use and service health
+   - Email alerts cover service failures, HTTP errors, database and sync health, capacity pressure, restarts and missing telemetry
    - Metrics retain up to 90 days with a size limit; logs retain 14 days with a disk guard
    - Grafana requires authentication through the shared HTTPS proxy; collectors remain private
    - Restart, redaction, notification, and rollback behavior are verified
