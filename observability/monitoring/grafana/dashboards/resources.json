@@ -249,7 +249,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "probe_success",
+          "expr": "last_over_time(probe_success[6m])",
           "legendFormat": "{{job}}"
         }
       ],

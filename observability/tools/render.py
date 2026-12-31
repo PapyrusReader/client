@@ -20,7 +20,7 @@ RESOURCE_PANELS = [
     ('Container memory working set', container_usage('container_memory_working_set_bytes{image!=""}'), 'bytes', '{{service}}'),
     ('Network received', 'rate(papyrus_host_network_receive_bytes_total[5m])', 'Bps', 'Network received'),
     ('Network sent', 'rate(papyrus_host_network_transmit_bytes_total[5m])', 'Bps', 'Network sent'),
-    ('Public probes', 'probe_success', 'short', '{{job}}'),
+    ('Public probes', 'last_over_time(probe_success[6m])', 'short', '{{job}}'),
     ('Required services', 'papyrus_container_healthy', 'short', '{{service}}'),
 ]
 
@@ -52,7 +52,8 @@ def unless_loki_paused(metric, selector):
 
 
 ALERTS = [
- ('probe-failed','Public service probe failed','min(probe_success) < 1','3m','critical'),
+ ('probe-failed','Public service probe failed','min(probe_success{instance="prometheus.exporter.blackbox.public"}) < 1','3m','critical'),
+ ('web-probe-failed','Website or web app probe failed','last_over_time(probe_success{instance="prometheus.exporter.blackbox.web"}[6m]) < 1','6m','critical'),
  ('vpn-unavailable','Monitoring VPN or private DNS unavailable','min(papyrus_vpn_service_up) < 1','3m','critical'),
  ('container-unhealthy','Required container unhealthy',unless_loki_paused('papyrus_container_healthy', 'service="loki"'),'3m','critical'),
  ('collection-down','Metrics scrape failed',unless_loki_paused('up', 'instance="loki:3100"'),'3m','critical'),
@@ -71,7 +72,7 @@ ALERTS = [
  ('replication-inactive','Logical replication slot inactive','papyrus_replication_active < 1','5m','warning'),
  ('db-connections','Database connections above 80%','sum by(instance) (pg_stat_database_numbackends) / on(instance) pg_settings_max_connections > 0.8','10m','warning'),
  ('wal-retained','Replication retaining over 512 MiB WAL','papyrus_replication_retained_wal_bytes > 536870912','10m','warning'),
- ('tls-expiry','TLS certificate expires within 14 days','probe_ssl_earliest_cert_expiry - time() < 1209600','10m','warning'),
+ ('tls-expiry','TLS certificate expires within 14 days','last_over_time(probe_ssl_earliest_cert_expiry[6m]) - time() < 1209600','10m','warning'),
  ('loki-paused','Loki paused by disk guard','papyrus_loki_disk_guard_active > 0','0s','critical'),
 ]
 

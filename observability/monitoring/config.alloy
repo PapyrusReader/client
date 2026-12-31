@@ -107,7 +107,7 @@ prometheus.scrape "edge" {
   forward_to = [prometheus.relabel.essential.receiver]
 }
 
-prometheus.exporter.blackbox "public" {
+prometheus.exporter.blackbox "web" {
   config_file = "/etc/alloy/blackbox.yml"
   target {
     name = "website"
@@ -119,6 +119,16 @@ prometheus.exporter.blackbox "public" {
     address = "https://app.papyrus-reader.com/"
     module = "http_2xx"
   }
+}
+prometheus.scrape "web_probes" {
+  targets = prometheus.exporter.blackbox.web.targets
+  scrape_interval = "5m"
+  job_name = "web_probes_from_production"
+  forward_to = [prometheus.relabel.essential.receiver]
+}
+
+prometheus.exporter.blackbox "public" {
+  config_file = "/etc/alloy/blackbox.yml"
   target {
     name = "api"
     address = "https://api.papyrus-reader.com/health"
