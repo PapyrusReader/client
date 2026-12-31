@@ -3,7 +3,7 @@ providers:
   - name: Papyrus
     folder: Papyrus
     type: file
-    disableDeletion: true
+    disableDeletion: false
     allowUiUpdates: false
     options:
       path: /var/lib/grafana/dashboards

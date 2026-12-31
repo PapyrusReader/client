@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 API = "papyrus-production-api-1"
@@ -15,6 +16,15 @@ COUNTS = """SELECT json_build_object('users',(SELECT count(*) FROM users),
 'books',(SELECT count(*) FROM books),'media_assets',(SELECT count(*) FROM media_assets),
 'migration',(SELECT version_num FROM alembic_version))"""
 DEPLOY = Path("/srv/apps/papyrus/deploy")
+LOKI_RESERVE = 8 * 1024**3
+RESTORE_MARGIN = 512 * 1024**2
+
+
+def require_capacity(job, payload_bytes, db_bytes=0):
+    # Leave room for the isolated restore, archive overhead and concurrent writes.
+    required = LOKI_RESERVE + payload_bytes + 3 * db_bytes + RESTORE_MARGIN
+    if shutil.disk_usage(job).free < required:
+        raise RuntimeError("Backup would encroach on the Loki disk reserve")
 
 
 def run(*args, **kwargs):
@@ -59,14 +69,12 @@ def snapshot(job, request):
             capture_output=True,
         ).stdout
     )
-    if shutil.disk_usage(job).free < 2 * media_bytes + 3 * db_bytes + 1024**3:
-        raise RuntimeError(
-            "Insufficient free space for backup capture and isolated restore"
-        )
+    require_capacity(job, media_bytes, db_bytes)
     first = subprocess.run(sync, check=False).returncode
     if first not in (0, 24):
         raise RuntimeError(f"Media pre-copy failed ({first})")
 
+    require_capacity(job, 0, db_bytes)
     try:
         run("docker", "stop", "--time", "30", API, stdout=subprocess.DEVNULL)
         run(sync[0], "--checksum", *sync[1:])
@@ -90,20 +98,20 @@ def snapshot(job, request):
         )[0]["Config"]["Image"],
     }
     (tree / "metadata.json").write_text(json.dumps(metadata))
-    archive = job / "backup.tar"
-    run(
-        "tar",
-        "-cf",
-        archive,
-        "-C",
-        tree,
-        "metadata.json",
-        "database.dump",
-        "deploy",
-        "media",
-    )
-    shutil.rmtree(tree)
-    return archive
+    return tree
+
+
+@contextmanager
+def archive_stream(tree):
+    # Use the same immutable staging tree and member order for hashing and upload.
+    command = [
+        "tar", "-cf", "-", "-C", tree, "metadata.json", "database.dump", "deploy", "media",
+    ]
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as tar:
+        with tar.stdout as stream:
+            yield stream
+        if tar.wait():
+            raise subprocess.CalledProcessError(tar.returncode, command)
 
 
 def restore_database(archive, metadata, job_id):

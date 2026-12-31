@@ -1,20 +1,20 @@
 # App statistics
 
 The **Papyrus / App statistics** dashboard shows server-side aggregates every five
-minutes. Guest libraries and device-only books or files are outside its scope.
+minutes. Device-only data is excluded.
 
 | Measurement | Definition |
 | --- | --- |
-| Registered users | Current `users` rows, split into enabled and disabled accounts. Enabled does not mean active. |
+| Registered users | All current accounts, including disabled accounts. |
 | Recent registrations | Accounts still present that were created in the last 24 hours, 7 days, or 30 days. Deleted accounts are excluded. |
 | Library entries | Current `books` rows, including physical and metadata-only books. Copies across libraries count separately. |
 | Distinct uploaded book contents | Distinct valid SHA-256 checksums in uploaded book files. Different formats or editions may count separately. |
-| Uploaded files and bytes | Current `media_assets` rows and their recorded sizes, grouped by kind and a fixed format allowlist. Duplicate copies consume bytes separately. |
+| Uploaded files and bytes | Current `media_assets` rows and their recorded sizes across all kinds and formats. Duplicate copies consume bytes separately. |
 | Media disk usage | Existing host measurement of the media volume, including filesystem allocation and unregistered or temporary files. Refreshed every ten minutes. |
 
 Counts and bytes are gauges: deletions can reduce them. Historical charts start
 at collection, not at the app's launch. No user IDs, emails, titles, filenames,
-paths, or checksums are exported. Unknown formats map to `other`.
+paths, or checksums are exported.
 
 ## Deployment
 

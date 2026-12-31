@@ -20,7 +20,9 @@ class HostMetricsTests(unittest.TestCase):
         first = module.observations([self.container()], {})
         restarted = module.observations([self.container(restarts=3)], first)
         recreated = module.observations([self.container(identifier='two')], restarted)
-        self.assertEqual(recreated['papyrus-production/api']['restarts'], 4)
+        self.assertEqual(recreated['papyrus-production/api']['restarts'], 3)
+        crash_loop = module.observations([self.container(identifier='three', restarts=2)], recreated)
+        self.assertEqual(crash_loop['papyrus-production/api']['restarts'], 5)
 
     def test_oom_is_counted_once_and_unhealthy_is_not_healthy(self):
         failed = self.container(running=False, healthy='unhealthy', oom=True)

@@ -31,7 +31,8 @@ prometheus.exporter.unix "host" {
 }
 
 prometheus.exporter.cadvisor "containers" {
-  containerd_host = "/run/containerd/containerd.sock"
+  // Follow the current socket after containerd restarts via the existing host mount.
+  containerd_host = "/rootfs/run/containerd/containerd.sock"
   containerd_namespace = "moby"
   docker_only = true
   storage_duration = "1m"
@@ -57,23 +58,39 @@ prometheus.exporter.postgres "sync_storage" {
   data_source_names = [local.file.powersync_storage_dsn.content]
 }
 
+// Retain dashboard, alert and acceptance signals before writing the metrics WAL.
+prometheus.relabel "essential" {
+  forward_to = [prometheus.remote_write.local.receiver]
+
+  rule {
+    source_labels = ["__name__"]
+    regex = "up|probe_success|probe_ssl_earliest_cert_expiry|papyrus_.*|node_cpu_seconds_total|node_memory_Mem(Available|Total)_bytes|container_cpu_usage_seconds_total|container_memory_working_set_bytes|pg_up|pg_stat_database_numbackends|pg_settings_max_connections|caddy_http_request_duration_seconds_count"
+    action = "keep"
+  }
+  rule {
+    source_labels = ["__name__", "handler"]
+    regex = "caddy_http_request_duration_seconds_count;subroute|[^;]+;"
+    action = "keep"
+  }
+}
+
 prometheus.scrape "host" {
   targets = prometheus.exporter.unix.host.targets
   scrape_interval = "30s"
   job_name = "host"
-  forward_to = [prometheus.remote_write.local.receiver]
+  forward_to = [prometheus.relabel.essential.receiver]
 }
 prometheus.scrape "containers" {
   targets = prometheus.exporter.cadvisor.containers.targets
   scrape_interval = "30s"
   job_name = "containers"
-  forward_to = [prometheus.remote_write.local.receiver]
+  forward_to = [prometheus.relabel.essential.receiver]
 }
 prometheus.scrape "databases" {
   targets = array.concat(prometheus.exporter.postgres.application.targets, prometheus.exporter.postgres.sync_storage.targets)
   scrape_interval = "60s"
   job_name = "postgres"
-  forward_to = [prometheus.remote_write.local.receiver]
+  forward_to = [prometheus.relabel.essential.receiver]
 }
 prometheus.scrape "services" {
   targets = [
@@ -81,14 +98,13 @@ prometheus.scrape "services" {
   ]
   scrape_interval = "30s"
   job_name = "services"
-  forward_to = [prometheus.remote_write.local.receiver]
+  forward_to = [prometheus.relabel.essential.receiver]
 }
 prometheus.scrape "edge" {
   targets = [{"__address__" = "proxy:9180", "service" = "edge"}]
-  scrape_interval = "5s"
-  scrape_timeout = "4s"
+  scrape_interval = "30s"
   job_name = "services"
-  forward_to = [prometheus.remote_write.local.receiver]
+  forward_to = [prometheus.relabel.essential.receiver]
 }
 
 prometheus.exporter.blackbox "public" {
@@ -118,7 +134,7 @@ prometheus.scrape "probes" {
   targets = prometheus.exporter.blackbox.public.targets
   scrape_interval = "60s"
   job_name = "probes_from_production"
-  forward_to = [prometheus.remote_write.local.receiver]
+  forward_to = [prometheus.relabel.essential.receiver]
 }
 
 discovery.docker "local" {
@@ -147,12 +163,10 @@ loki.source.docker "local" {
   forward_to = [loki.process.sanitize.receiver]
 }
 loki.process "sanitize" {
-  // Preserve paths and client IPs only in Caddy's structured access logs.
+  // Keep warnings and failures. Avoid forwarding routine requests or collector chatter.
   stage.match {
-    selector = "{project=\"papyrus-edge\",service_name=\"proxy\"} |~ \"\\\"logger\\\"[[:space:]]*:[[:space:]]*\\\"http[.]log[.]access[.]\""
-    stage.static_labels {
-      values = {papyrus_access_log = "true"}
-    }
+    selector = `{project=~"papyrus-.+"} !~ "(?i)\\b(warn(ing)?|error|fatal|panic|critical|exception|traceback|failed)\\b"`
+    action = "drop"
   }
   stage.replace {
     expression = "\\?([^\\s\\\"]+)"
@@ -170,19 +184,13 @@ loki.process "sanitize" {
     expression = "([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})"
     replace = "[REDACTED]"
   }
-  stage.match {
-    selector = "{papyrus_access_log!=\"true\"}"
-    stage.replace {
-      expression = "(\\b(?:[0-9]{1,3}\\.){3}[0-9]{1,3}\\b)"
-      replace = "[REDACTED]"
-    }
-    stage.replace {
-      expression = "(/(?:books|users|media)/[A-Za-z0-9_-]+)"
-      replace = "/[REDACTED]"
-    }
+  stage.replace {
+    expression = "(\\b(?:[0-9]{1,3}\\.){3}[0-9]{1,3}\\b)"
+    replace = "[REDACTED]"
   }
-  stage.label_drop {
-    values = ["papyrus_access_log"]
+  stage.replace {
+    expression = "(/(?:books|users|media)/[A-Za-z0-9_-]+)"
+    replace = "/[REDACTED]"
   }
   forward_to = [loki.write.local.receiver]
 }

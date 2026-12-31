@@ -7,3 +7,7 @@ scrape_configs:
   - job_name: observability
     static_configs:
       - targets: ['prometheus:9090', 'alloy:12345', 'loki:3100', 'grafana:3000']
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'prometheus_tsdb_head_series|loki_distributor_(bytes|lines)_received_total|loki_write_dropped_(bytes|entries)_total'
+        action: keep

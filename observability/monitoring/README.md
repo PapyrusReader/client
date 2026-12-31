@@ -8,25 +8,21 @@ Grafana requires WireGuard and a login. Other monitoring services have no public
 
 See [App statistics](APP_STATISTICS.md) for user, book, file, and storage counts.
 
-## Live traffic
+## Dashboards and alerts
 
-Open **Papyrus / Live traffic** for five-second refreshes and a public-subdomain
-filter. Caddy alone is sampled every five seconds. Other collectors retain their
-existing intervals. Metrics and logs can take several seconds to arrive.
+**App statistics** shows global counts and trends. **Resources** shows CPU,
+memory, disk, network, container health and public probes. For incident details,
+use Explore with Loki and filter by project and service.
 
-The dashboard counts completed origin HTTPS requests, including bots, health
-probes and background sync. It excludes monitoring traffic and HTTP redirects.
-In-flight requests include open sync connections and are not visitor counts.
-Cached browser or Cloudflare responses never reaching Caddy are not counted.
-Duration, bytes and logs for long-lived streams appear when those streams close.
+Alloy forwards the metrics used by dashboards, alert rules and acceptance checks.
+Caddy request counts for the outer subroute handler support the HTTP error alert.
+Prometheus keeps scrape health and selected ingestion and storage metrics.
+Database, replication, VPN and TLS alerts remain active without dedicated dashboards.
 
-The request feed shows the latest 100 sanitized entries. Use **Stream requests**
-and click **Live** in Explore for continuous tailing. New entries show request
-paths and client IPs. Query strings and headers remain excluded. Older entries
-show unavailable paths/IPs because those fields were not collected. HTTP status queries use
-`caddy_http_request_duration_seconds_count`, because `caddy_http_requests_total`
-does not have a status-code label. The outer `subroute` handler counts requests
-once, excluding the separate HTTP redirect handler.
+A disk guard pause emits one Loki alert. Other services continue to report failures.
+Capacity forecasts use three days of samples and must persist for two hours.
+The immediate free space thresholds and guard still apply during short spikes.
+Replacing a container during deployment does not count as a Docker restart.
 
 ## Installation
 
@@ -34,21 +30,29 @@ First validate with `python3 tools/check.py`, `python3 -m unittest discover -s t
 `python3 tools/render.py` (must leave no diff), and `python3 tools/smoke.py`.
 The smoke test uses isolated networks, volumes, fake credentials and localhost ports.
 It does not access production databases or send email. The production collector
-uses Docker's containerd image store, its `moby` namespace, and the host
-`/run/containerd/containerd.sock`. Linux collector acceptance
+uses Docker's containerd image store and its `moby` namespace. The socket at
+`/rootfs/run/containerd/containerd.sock` follows host socket replacement through
+the existing host root mount. Linux collector acceptance
 must additionally run on the actual Linux host, not the Docker Desktop guest.
 
 1. Deploy the [PowerSync configuration](../../server/powersync/service.yaml) with metrics on port 9090.
    Restart only PowerSync and check `/probes/readiness`. Do not publish that port.
 2. Install the contents of `observability/` from the reviewed monorepo `master` revision
    into `/srv/apps/papyrus-observability`, preserving generated configuration and secrets.
+   Synchronize the provisioned dashboard directory exactly. Remove the retired
+   `overview.json`, `traffic.json`, `live-traffic.json` and `database-sync.json` files
+   on upgrade. Grafana removes missing dashboards managed by this file provider.
 3. As root run `python3 tools/bootstrap.py --recipient YOUR_ALERT_ADDRESS`.
    It reads existing SMTP settings locally and provisions `papyrus_monitor` roles
    with `pg_monitor`, no application-table grants, and random separate passwords.
    Generated secrets stay in `monitoring/secrets/` under a root-only directory.
    The bind-mounted secret files are readable by their container users. Do not
    print them or use secrets in shell arguments. Existing secrets are preserved.
-4. Run `sh monitoring/deploy.sh`. No application stack is recreated by this command.
+4. Run `sh monitoring/deploy.sh`. For a configuration upgrade, recreate the monitoring
+   services with `docker compose --env-file monitoring/monitoring.env -f monitoring/compose.yml up -d --force-recreate`
+   to reload file mounts, rules and dashboard provisioning. Keep the named volumes.
+   On upgrade, run `systemctl start papyrus-app-statistics.service` after updating its collector
+   and SQL together. No application stack is recreated by these commands.
 5. Install the units in `systemd/` into `/etc/systemd/system`, then run
    `systemctl daemon-reload` and `systemctl enable --now papyrus-observability.timer`.
    Run `systemctl start papyrus-observability.service` for initial measurements.
@@ -79,18 +83,13 @@ space. Metrics remain available. Log delivery retries are bounded and eventually
 drop logs rather than buffer indefinitely. Alert thresholds start earlier.
 The guard marker persists across deployments and requires deliberate recovery.
 
-Caddy retains request paths and client IPs, removing query strings and headers
-before Docker stores access logs. Paths can contain book/file identifiers. Alloy
-preserves those access-log fields in Loki for the existing 14-day retention,
-without indexing paths or IPs as labels. Other logs retain their existing query,
-token, address, email, and user/media identifier redaction. This is defense in depth, not a guarantee against arbitrary
-sensitive free-form messages. Application code must still avoid logging secrets
-and book content. Loki labels contain only project and service identity.
-Alloy has privileged host and Docker access and must stay private.
+Caddy limits access logs to errors and removes request URIs, client addresses
+and headers before writing them. Alloy retains lines matching warning or failure
+terms and redacts query strings, tokens, IPv4 addresses, emails and common
+user and media identifiers. Free-form messages can still contain sensitive data.
+Keep secrets and book content out of the application logs. Alloy has privileged
+host and Docker access and must stay private.
 
-HTTP bytes are response payload measurements, not billed network traffic.
-Request counts are not visitor counts. Sync latency represents completed streams,
-not ordinary page latency. Use the PowerSync connection metrics alongside it.
 Host-origin probes cannot report a whole-host outage. External uptime monitoring,
 tracing, visitor analytics, and historical telemetry backups are deferred.
 Provisioned configuration is recoverable from Git; local historical data is not

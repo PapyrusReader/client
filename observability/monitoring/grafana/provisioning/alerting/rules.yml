@@ -157,7 +157,7 @@
               "datasourceUid": "prometheus",
               "model": {
                 "refId": "A",
-                "expr": "papyrus_container_healthy < bool 1",
+                "expr": "(papyrus_container_healthy < bool 1) unless (papyrus_container_healthy{service=\"loki\"} and on() (papyrus_loki_disk_guard_active == 1))",
                 "instant": true,
                 "intervalMs": 1000,
                 "maxDataPoints": 43200
@@ -220,7 +220,7 @@
               "datasourceUid": "prometheus",
               "model": {
                 "refId": "A",
-                "expr": "up < bool 1",
+                "expr": "(up < bool 1) unless (up{instance=\"loki:3100\"} and on() (papyrus_loki_disk_guard_active == 1))",
                 "instant": true,
                 "intervalMs": 1000,
                 "maxDataPoints": 43200
@@ -704,7 +704,7 @@
           "uid": "papyrus-disk-forecast",
           "title": "Root disk projected full within 7 days",
           "condition": "C",
-          "for": "30m",
+          "for": "2h",
           "noDataState": "Alerting",
           "execErrState": "Alerting",
           "annotations": {
@@ -724,7 +724,7 @@
               "datasourceUid": "prometheus",
               "model": {
                 "refId": "A",
-                "expr": "predict_linear(papyrus_root_available_bytes[6h], 604800) < bool 0",
+                "expr": "predict_linear(papyrus_root_available_bytes[3d], 604800) < bool 0",
                 "instant": true,
                 "intervalMs": 1000,
                 "maxDataPoints": 43200

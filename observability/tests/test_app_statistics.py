@@ -10,14 +10,14 @@ from unittest.mock import patch
 
 from tools.app_statistics import collect, query, render
 
-EMPTY = {'users': {'enabled': 0, 'disabled': 0}, 'registrations': {'24h': 0, '7d': 0, '30d': 0},
-         'books': {'digital': 0, 'physical': 0}, 'distinct_uploaded_contents': 0, 'files': []}
+EMPTY = {'users': 0, 'registrations': {'24h': 0, '7d': 0, '30d': 0},
+         'books': 0, 'distinct_uploaded_contents': 0, 'files': 0, 'file_bytes': 0}
 
 
 class CollectionTests(unittest.TestCase):
     def test_failure_preserves_snapshot_and_timestamp_then_recovers(self):
         snapshot = copy.deepcopy(EMPTY)
-        snapshot['users']['enabled'] = 3
+        snapshot['users'] = 3
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'app.prom'
             with patch('tools.app_statistics.time.time', return_value=1000):
@@ -25,13 +25,13 @@ class CollectionTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 collect(path, lambda: (_ for _ in ()).throw(subprocess.TimeoutExpired('psql', 15)))
             failed = path.read_text()
-            self.assertIn('papyrus_app_users{status="enabled"} 3\n', failed)
+            self.assertIn('papyrus_app_users 3\n', failed)
             self.assertIn('papyrus_app_statistics_timestamp_seconds 1000\n', failed)
             self.assertIn('papyrus_app_collection_success 0\n', failed)
             with patch('tools.app_statistics.time.time', return_value=2000):
                 collect(path, lambda: EMPTY)
             self.assertIn('papyrus_app_statistics_timestamp_seconds 2000\n', path.read_text())
-            self.assertIn('papyrus_app_users{status="enabled"} 0\n', path.read_text())
+            self.assertIn('papyrus_app_users 0\n', path.read_text())
 
     def test_first_failure_does_not_fabricate_zero_counts(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -42,12 +42,10 @@ class CollectionTests(unittest.TestCase):
             self.assertNotIn('papyrus_app_statistics_timestamp_seconds', path.read_text())
             self.assertIn('papyrus_app_collection_success 0', path.read_text())
 
-    def test_rejects_unbounded_labels_and_invalid_values(self):
-        for row in [{'kind': 'book_file', 'format': 'private-title', 'files': 1, 'bytes': 2},
-                    {'kind': 'book_file', 'format': 'epub', 'files': 1, 'bytes': -2}]:
-            snapshot = {**EMPTY, 'files': [row]}
+    def test_rejects_invalid_totals(self):
+        for value in [-1, True, 'private-title']:
             with self.assertRaises(ValueError):
-                render(snapshot)
+                render({**EMPTY, 'file_bytes': value})
 
 
 class DatabaseStatisticsTests(unittest.TestCase):
@@ -95,11 +93,11 @@ class DatabaseStatisticsTests(unittest.TestCase):
     def setUp(self):
         self.sql('TRUNCATE users, books, media_assets;')
 
-    def test_empty_database_and_zero_buckets(self):
+    def test_empty_database_and_zero_totals(self):
         self.assertEqual(query(self.command), EMPTY)
         text = render(EMPTY)
-        self.assertIn('papyrus_app_files{kind="book_file",format="epub"} 0\n', text)
-        self.assertIn('papyrus_app_file_bytes{kind="cover_image",format="png"} 0\n', text)
+        self.assertIn('papyrus_app_files 0\n', text)
+        self.assertIn('papyrus_app_file_bytes 0\n', text)
 
     def test_counts_duplicates_formats_registrations_and_cascaded_deletion(self):
         self.sql('''
@@ -117,24 +115,21 @@ class DatabaseStatisticsTests(unittest.TestCase):
                 (4,'unknown-kind','private-extension',10,repeat('d',64));
         ''')
         snapshot = query(self.command)
-        self.assertEqual(snapshot['users'], {'enabled': 3, 'disabled': 1})
+        self.assertEqual(snapshot['users'], 4)
         self.assertEqual(snapshot['registrations'], {'24h': 1, '7d': 2, '30d': 3})
-        self.assertEqual(snapshot['books'], {'digital': 3, 'physical': 1})
+        self.assertEqual(snapshot['books'], 4)
         self.assertEqual(snapshot['distinct_uploaded_contents'], 2)
-        buckets = {(row['kind'], row['format']): (row['files'], row['bytes']) for row in snapshot['files']}
-        self.assertEqual(buckets[('book_file', 'epub')], (2, 200))
-        self.assertEqual(buckets[('book_file', 'other')], (1, 75))
-        self.assertEqual(buckets[('other', 'other')], (1, 10))
-        self.assertEqual(sum(row['bytes'] for row in snapshot['files']), 310)
+        self.assertEqual(snapshot['files'], 5)
+        self.assertEqual(snapshot['file_bytes'], 310)
         self.assertNotIn('private-', json.dumps(snapshot))
         self.assertNotIn('a' * 64, render(snapshot))
         self.sql('DELETE FROM users WHERE user_id = 1;')
         after = query(self.command)
-        self.assertEqual(after['users']['enabled'], 2)
+        self.assertEqual(after['users'], 3)
         self.assertEqual(after['registrations']['24h'], 0)
-        self.assertEqual(after['books']['digital'], 2)
+        self.assertEqual(after['books'], 3)
         self.assertEqual(after['distinct_uploaded_contents'], 2)
-        self.assertEqual(sum(row['bytes'] for row in after['files']), 185)
+        self.assertEqual(after['file_bytes'], 185)
 
     def test_production_query_rejects_writes(self):
         original = Path('monitoring/app-statistics.sql').read_text()

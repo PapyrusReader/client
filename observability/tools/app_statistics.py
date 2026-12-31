@@ -7,11 +7,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = Path('/var/lib/papyrus-observability/textfile/app-statistics.prom')
-FORMATS = {
-    'book_file': ('epub', 'pdf', 'mobi', 'azw3', 'txt', 'cbr', 'cbz', 'other'),
-    'cover_image': ('jpg', 'jpeg', 'png', 'webp', 'gif', 'other'),
-    'other': ('other',),
-}
 
 
 def atomic_write(path, text):
@@ -44,26 +39,13 @@ def render(snapshot):
         lines.extend([f'# HELP {name} {help_text}', f'# TYPE {name} gauge'])
         lines.extend(f'{name}{labels} {number(value)}' for labels, value in samples)
 
-    gauge('users', 'Current registered accounts by enabled or disabled status.',
-          [(f'{{status="{status}"}}', snapshot['users'][status]) for status in ('enabled', 'disabled')])
+    gauge('users', 'Current registered accounts.', [('', snapshot['users'])])
     gauge('recent_registrations', 'Accounts still present that were created within the trailing window.',
           [(f'{{window="{window}"}}', snapshot['registrations'][window]) for window in ('24h', '7d', '30d')])
-    gauge('books', 'Current synced library entries including physical and metadata-only books.',
-          [(f'{{kind="{kind}"}}', snapshot['books'][kind]) for kind in ('digital', 'physical')])
-    gauge('distinct_uploaded_contents', 'Distinct valid SHA-256 contents among uploaded book files.',
-          [('', snapshot['distinct_uploaded_contents'])])
-    buckets = {(kind, format): (0, 0) for kind, formats in FORMATS.items() for format in formats}
-    seen = set()
-    for row in snapshot['files']:
-        key = (row['kind'], row['format'])
-        if key not in buckets or key in seen:
-            raise ValueError('Unexpected or duplicate aggregate bucket')
-        seen.add(key)
-        buckets[key] = (number(row['files']), number(row['bytes']))
-    for index, name, description in [(0, 'files', 'Current uploaded media records by kind and format.'),
-                                     (1, 'file_bytes', 'Logical bytes of current uploaded media records, including duplicate copies.')]:
-        gauge(name, description, [(f'{{kind="{kind}",format="{format}"}}', values[index])
-                                  for (kind, format), values in buckets.items()])
+    gauge('books', 'Current synced library entries including physical and metadata-only books.', [('', snapshot['books'])])
+    gauge('distinct_uploaded_contents', 'Distinct uploaded book file contents.', [('', snapshot['distinct_uploaded_contents'])])
+    gauge('files', 'Current uploaded media records.', [('', snapshot['files'])])
+    gauge('file_bytes', 'Logical bytes of current uploads, including duplicate copies.', [('', snapshot['file_bytes'])])
     return '\n'.join(lines) + '\n'
 
 

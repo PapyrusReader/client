@@ -26,6 +26,30 @@ class AlertExpressionTests(unittest.TestCase):
             {'series': 'pg_stat_database_numbackends{instance="postgresql://database:5432/papyrus",datname="papyrus"}', 'values': '5 90 5'},
             {'series': 'pg_settings_max_connections{instance="postgresql://database:5432/papyrus",server="database:5432"}', 'values': '100 100 100'},
         ], 'promql_expr_test': cases}]}
+        # The disk guard masks only Loki. An unrelated outage still fires.
+        fixture['tests'].append({'interval': '1m', 'input_series': [
+            {'series': 'papyrus_loki_disk_guard_active', 'values': '0 1 0'},
+            {'series': 'papyrus_container_healthy{service="loki"}', 'values': '0 0 0'},
+            {'series': 'papyrus_container_healthy{service="api"}', 'values': '0 0 0'},
+            {'series': 'up{instance="loki:3100"}', 'values': '0 0 0'},
+            {'series': 'up{instance="proxy:9180"}', 'values': '0 0 0'},
+        ], 'promql_expr_test': [
+            {'expr': rules['papyrus-' + rule], 'eval_time': f'{minute}m',
+             'exp_samples': [{'labels': '{' + label + '="' + value + '"}', 'value': 1}
+                             for value in ([other] if minute == 1 else [other, loki])]}
+            for minute in range(3)
+            for rule, label, other, loki in [('container-unhealthy', 'service', 'api', 'loki'),
+                                             ('collection-down', 'instance', 'proxy:9180', 'loki:3100')]
+        ]})
+        fixture['tests'].append({'interval': '1h', 'input_series': [
+            {'series': 'papyrus_root_available_bytes{host="burst"}', 'values': '15000000000+0x70 6000000000 15000000000'},
+            {'series': 'papyrus_root_available_bytes{host="growth"}', 'values': '20000000000-100000000x72'},
+        ], 'promql_expr_test': [
+            {'expr': rules['papyrus-disk-forecast'], 'eval_time': '72h', 'exp_samples': [
+                {'labels': '{host="burst"}', 'value': 0},
+                {'labels': '{host="growth"}', 'value': 1},
+            ]}
+        ]})
         identifier = 'a' * 64
         fixture['tests'].append({'interval': '1m', 'input_series': [
             {'series': f'container_memory_working_set_bytes{{id="/system.slice/docker-{identifier}.scope",image="example",instance="old"}}', 'values': '100'},
