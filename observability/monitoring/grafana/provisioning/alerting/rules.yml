@@ -31,7 +31,70 @@
               "datasourceUid": "prometheus",
               "model": {
                 "refId": "A",
-                "expr": "min(probe_success) < bool 1",
+                "expr": "min(probe_success{instance=\"prometheus.exporter.blackbox.public\"}) < bool 1",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "reducer": {
+                      "type": "last"
+                    },
+                    "type": "query",
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "uid": "papyrus-web-probe-failed",
+          "title": "Website or web app probe failed",
+          "condition": "C",
+          "for": "6m",
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "annotations": {
+            "summary": "Website or web app probe failed",
+            "description": "Inspect the Papyrus dashboards and the observability recovery runbook."
+          },
+          "labels": {
+            "severity": "critical"
+          },
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "last_over_time(probe_success{instance=\"prometheus.exporter.blackbox.web\"}[6m]) < bool 1",
                 "instant": true,
                 "intervalMs": 1000,
                 "maxDataPoints": 43200
@@ -1228,7 +1291,7 @@
               "datasourceUid": "prometheus",
               "model": {
                 "refId": "A",
-                "expr": "probe_ssl_earliest_cert_expiry - time() < bool 1209600",
+                "expr": "last_over_time(probe_ssl_earliest_cert_expiry[6m]) - time() < bool 1209600",
                 "instant": true,
                 "intervalMs": 1000,
                 "maxDataPoints": 43200

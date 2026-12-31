@@ -8,6 +8,26 @@ from tools.render import container_usage
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def probe_alert_fixture(rules):
+    # The API recovers while the failed web check waits for its next five-minute sample.
+    web = 'instance="prometheus.exporter.blackbox.web",job="integrations/blackbox/website"'
+    api = 'instance="prometheus.exporter.blackbox.public",job="integrations/blackbox/api"'
+    return {
+        'interval': '1m',
+        'input_series': [
+            {'series': 'probe_success{' + web + '}', 'values': '1 _ _ _ _ 0 _ _ _ _ 1'},
+            {'series': 'probe_success{' + api + '}', 'values': '1 0 0 0 0 1 1 1 1 1 1'},
+        ],
+        'promql_expr_test': [
+            {'expr': rules['papyrus-' + rule], 'eval_time': f'{minute}m',
+             'exp_samples': [{'labels': labels, 'value': expected}]}
+            for minute, api_failed, web_failed in [(4, 1, 0), (5, 0, 1), (9, 0, 1), (10, 0, 0)]
+            for rule, labels, expected in [('probe-failed', '{}', api_failed),
+                                           ('web-probe-failed', '{' + web + '}', web_failed)]
+        ],
+    }
+
+
 class AlertExpressionTests(unittest.TestCase):
     def test_memory_and_container_alerts_clear_and_fire(self):
         document = json.loads((ROOT / 'monitoring/grafana/provisioning/alerting/rules.yml').read_text())
@@ -26,6 +46,7 @@ class AlertExpressionTests(unittest.TestCase):
             {'series': 'pg_stat_database_numbackends{instance="postgresql://database:5432/papyrus",datname="papyrus"}', 'values': '5 90 5'},
             {'series': 'pg_settings_max_connections{instance="postgresql://database:5432/papyrus",server="database:5432"}', 'values': '100 100 100'},
         ], 'promql_expr_test': cases}]}
+        fixture['tests'].append(probe_alert_fixture(rules))
         # The disk guard masks only Loki. An unrelated outage still fires.
         fixture['tests'].append({'interval': '1m', 'input_series': [
             {'series': 'papyrus_loki_disk_guard_active', 'values': '0 1 0'},
