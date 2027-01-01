@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:papyrus/widgets/shared/error_feedback.dart';
 import 'package:papyrus/auth/account_security.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/widgets/settings/settings_row.dart';
@@ -10,8 +9,9 @@ import 'package:provider/provider.dart';
 class SecuritySection extends StatelessWidget {
   final bool isDesktop;
   final Widget deleteAccount;
+  final SecurityStatus? status;
 
-  const SecuritySection({super.key, required this.isDesktop, required this.deleteAccount});
+  const SecuritySection({super.key, required this.isDesktop, required this.deleteAccount, required this.status});
 
   @override
   Widget build(BuildContext context) {
@@ -19,7 +19,7 @@ class SecuritySection extends StatelessWidget {
 
     final rows = [
       if (auth.isSignedIn)
-        _SecurityRows(key: ValueKey((auth.serverKey, auth.user!.userId)))
+        ..._securityRows(context)
       else
         SettingsRow(label: 'Sign in', onTap: () => context.push('/login')),
       deleteAccount,
@@ -37,83 +37,35 @@ class SecuritySection extends StatelessWidget {
       ],
     );
   }
-}
 
-class _SecurityRows extends StatefulWidget {
-  const _SecurityRows({super.key});
+  List<Widget> _securityRows(BuildContext context) {
+    final status = this.status;
+    final count = status?.sessions.length;
+    final available = status != null;
 
-  @override
-  State<_SecurityRows> createState() => _SecurityRowsState();
-}
+    void open(SecurityPage page) => context.push('/profile/account/${page.path}');
 
-class _SecurityRowsState extends State<_SecurityRows> {
-  Future<SecurityStatus>? _status;
-  bool _visible = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final current = ModalRoute.isCurrentOf(context) ?? true;
-
-    if (current && !_visible) {
-      _status = context.read<AuthProvider>().security.status();
-    }
-
-    _visible = current;
-  }
-
-  void _reload() {
-    setState(() {
-      _status = context.read<AuthProvider>().security.status();
-    });
-  }
-
-  void _open(SecurityPage page) {
-    context.push('/profile/account/${page.path}');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder(
-      future: _status,
-      builder: (context, snapshot) {
-        final loading = snapshot.connectionState != ConnectionState.done;
-        final status = snapshot.data ?? context.read<AuthProvider>().security.latestStatus;
-        final count = status?.sessions.length;
-        final available = status != null;
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (status?.hasPassword == false)
-              const SettingsRow(label: 'Password', value: 'Managed by Google', showChevron: false)
-            else
-              SettingsRow(
-                label: SecurityPage.password.title,
-                enabled: available,
-                onTap: () => _open(SecurityPage.password),
-              ),
-            SettingsRow(
-              label: SecurityPage.factor.title,
-              value: available ? (status.twoFactor ? 'On' : 'Off') : '—',
-              enabled: available,
-              onTap: () => _open(SecurityPage.factor),
-            ),
-            SettingsRow(
-              label: SecurityPage.sessions.title,
-              value: available ? (count == 1 ? 'Only this session' : '$count sessions') : '—',
-              enabled: available,
-              onTap: () => _open(SecurityPage.sessions),
-            ),
-            if (snapshot.hasError && !loading) ...[
-              InlineError(
-                securityError(snapshot.error!),
-                action: TextButton(onPressed: _reload, child: const Text('Try again')),
-              ),
-            ],
-          ],
-        );
-      },
-    );
+    return [
+      if (status?.hasPassword == false)
+        const SettingsRow(label: 'Password', value: 'Managed by Google', showChevron: false)
+      else
+        SettingsRow(
+          label: SecurityPage.password.title,
+          enabled: available,
+          onTap: () => open(SecurityPage.password),
+        ),
+      SettingsRow(
+        label: SecurityPage.factor.title,
+        value: available ? (status.twoFactor ? 'On' : 'Off') : '—',
+        enabled: available,
+        onTap: () => open(SecurityPage.factor),
+      ),
+      SettingsRow(
+        label: SecurityPage.sessions.title,
+        value: available ? (count == 1 ? 'Only this session' : '$count sessions') : '—',
+        enabled: available,
+        onTap: () => open(SecurityPage.sessions),
+      ),
+    ];
   }
 }

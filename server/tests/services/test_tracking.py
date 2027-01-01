@@ -15,6 +15,7 @@ from papyrus.schemas.goal import GoalType
 from papyrus.schemas.sync import PowerSyncCrudMutation
 from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule, PeriodRecord, StatisticsReset
 from papyrus.services import goal_history, goals, media, progress
+from papyrus.services.activity_history import activities
 from papyrus.services.sync import apply_powersync_upload_batch
 from tests.services.test_sync import _create_book, _create_user
 
@@ -502,7 +503,7 @@ async def test_offline_resets_advance_only_the_owner_and_clip_late_sessions(test
                 mutation("reading_activities", activity),
             ],
         )
-        ledger = await goals.activities(session, owner)
+        ledger = await activities(session, owner, (activity.start_time, activity.end_time))
         assert [entry.id for entry in ledger] == [activity.id]
         assert ledger[0].start_time == cutoff
         assert (await goals.get_goal(session, owner, goal.id)).current_value == 4
@@ -515,7 +516,7 @@ async def test_offline_resets_advance_only_the_owner_and_clip_late_sessions(test
         with pytest.raises(ForbiddenError):
             await apply_powersync_upload_batch(session, attacker_id, [mutation("statistics_resets", latest)])
 
-        assert await goals.activities(session, attacker_id) == []
+        assert await activities(session, attacker_id, (activity.start_time, activity.end_time)) == []
 
 
 async def test_delayed_activity_keeps_its_own_deleted_book_reference(test_session_maker):
@@ -530,3 +531,48 @@ async def test_delayed_activity_keeps_its_own_deleted_book_reference(test_sessio
         assert await apply_powersync_upload_batch(session, owner, [delayed]) == 1
         assert (await session.get(SyncReadingActivity, activity.id)).owner_user_id == owner
         assert (await session.get(SyncBook, book_id)).owner_user_id == other.user_id
+
+
+async def test_history_pages_resolve_late_corrections_and_repeated_page_credits(test_session_maker):
+    async with test_session_maker() as session:
+        start = datetime(2026, 1, 1, 10, tzinfo=UTC)
+        owner, book, _, activity = await setup(session, start)
+        compact = Activity.model_validate(
+            {
+                **activity.model_dump(),
+                "source": "reader",
+                "end_time": start + timedelta(seconds=30),
+                "coverage": [
+                    {"key": "page", "start": 0, "end": 1, "pages_per_unit": 1, "credit_offsets_us": [20000000, 0]}
+                ],
+            }
+        )
+        other = activity.model_copy(update={"id": uuid4()})
+        undo_time = start + timedelta(days=1)
+        undo = activity.model_copy(
+            update={
+                "id": uuid4(),
+                "kind": "reversal",
+                "correction_of": activity.id,
+                "start_time": undo_time,
+                "end_time": undo_time,
+                "created_at": undo_time,
+            }
+        )
+        await apply_powersync_upload_batch(
+            session, owner, [mutation("reading_activities", item) for item in (compact, other)]
+        )
+        end = start + timedelta(seconds=15)
+        ledger = await activities(session, owner, (start, end))
+        assert progress.project_goal(progress.totals_definition(start, end), ledger, end)["pages"] == 1
+
+        async def page(number):
+            return await progress.list_sessions(
+                session, owner, progress.SessionQuery(number, 1, book, start.date(), start.date())
+            )
+
+        assert [(await page(i)).sessions[0].session_id for i in [1, 2]] == sorted([compact.id, other.id])
+        assert (await page(3)).pagination.total == 2
+        await apply_powersync_upload_batch(session, owner, [mutation("reading_activities", undo)])
+        assert (await page(1)).pagination.total == 1
+        assert [row.id for row in await activities(session, owner, (start, end))] == [other.id]

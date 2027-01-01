@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/activity_repository.dart';
 import 'package:papyrus/goals/goal_calendar.dart';
+import 'package:papyrus/goals/goal_progress.dart';
+import 'package:papyrus/powersync/activity_history.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
@@ -120,6 +122,159 @@ ActivityQuery filter(String kind, {Set<String>? ids, ReadingGoal? goal}) {
 }
 
 void main() {
+  test('pre-1970 manual activity stays on the same day after caching and correction', () async {
+    final library = await _openLibrary();
+    final day = DateTime.utc(1969, 12, 31);
+    final end = day.add(const Duration(hours: 12));
+    final range = GoalRange(day, DateTime.utc(1970));
+    final query = (
+      year: 1969,
+      yearRange: range,
+      range: range,
+      timezone: 'UTC',
+      now: now,
+      kind: 'all',
+      bookId: null,
+      selected: null,
+      shelf: null,
+      topic: null,
+    );
+    await library.commitTracking(
+      activities: [
+        ReadingActivity(
+          id: 'early',
+          bookId: 'a',
+          bookTitle: 'Book',
+          startTime: end.subtract(const Duration(minutes: 10)),
+          endTime: end,
+          createdAt: now,
+          pages: 3,
+        ),
+      ],
+    );
+    final history = (await library.snapshot(indexed: true)).history! as LocalActivityHistory;
+    expect((await history.page(query, 0)).rows.single.day, day);
+    await history.refresh('UTC');
+    expect((await history.summary(query)).seconds, 600);
+    await library.commitTracking(
+      activities: [entry('undo', now, book: 'a', undo: 'early')],
+    );
+    await history.refresh('UTC');
+    expect((await history.page(query, 0)).rows, isEmpty);
+  });
+
+  test('an interrupted index upgrade opens the original library and resumes with live writes', () async {
+    final library = await _openLibrary();
+    await library.enableTracking();
+    await library.commitTracking(activities: [entry('old', time)]);
+    final first = await library.snapshot(indexed: true);
+    expect(first.readBookIds, {'old'});
+    final db = library.database;
+    expect((await db.get('SELECT cursor FROM activity_calendar'))['cursor'], 0);
+    await library.commitTracking(activities: [entry('new', now)]);
+    final reopened = LibraryDatabase(db, () async {}, profileId: 'owner');
+    final snapshot = await reopened.snapshot(indexed: true);
+    final history = snapshot.history! as LocalActivityHistory;
+    expect(snapshot.readBookIds, {'old', 'new'});
+    await history.refresh('UTC');
+    expect((await history.entries()).map((e) => e.id), unorderedEquals(['old', 'new']));
+    expect((await db.get('SELECT cursor FROM activity_calendar'))['cursor'], isNull);
+    expect((await reopened.snapshot(indexed: true)).readBookIds, snapshot.readBookIds);
+    expect(await db.getAll('SELECT * FROM ps_crud'), hasLength(2));
+  });
+
+  test('reader drafts survive restart and seal exactly once without downtime', () async {
+    final library = await _openLibrary();
+    await library.enableTracking(compactActivity: true);
+    final db = library.database;
+    final start = DateTime.utc(2026, 3, 29, 0, 58);
+    ReadingActivity sample(int i) {
+      final at = start.add(Duration(seconds: i * 10));
+      final stop = at.add(const Duration(seconds: 10));
+      return ReadingActivity(
+        id: 'part-$i',
+        bookId: 'a',
+        bookTitle: 'A',
+        startTime: at,
+        endTime: stop,
+        createdAt: stop,
+        sessionId: 's',
+        source: 'reader',
+        coverage: [
+          PageCoverage(key: 'page-${i ~/ 6}', start: 0, end: 1, pagesPerUnit: 1),
+        ],
+      );
+    }
+
+    final history = (await library.snapshot(indexed: true)).history! as LocalActivityHistory;
+    final query = _berlinQuery('all');
+    for (var i = 0; i < 30; i++) {
+      await library.commitTracking(activities: [sample(i)], readerSessionId: 's');
+      if (i == 10) {
+        expect(await db.getAll('SELECT * FROM ps_crud'), isEmpty);
+        expect((await history.entries()).single.seconds, 110);
+      }
+    }
+
+    final sealed = (await history.entries()).single;
+    expect(sealed.id, 'part-0');
+    expect(sealed.coverage.length, 5);
+    expect(sealed.seconds, 300);
+    expect(sealed.coverage.first.creditOffsets.last, 240000000);
+    expect(await db.getAll('SELECT * FROM tracking_staging'), isEmpty);
+    final range = GoalRange(start.add(const Duration(seconds: 45)), start.add(const Duration(seconds: 105)));
+    final clipped = projectReadingTotals([sealed], range.start, range.end, timezone: 'UTC');
+    expect(clipped.pages, 2);
+    expect(clipped.seconds, 60);
+    await history.refresh(query.timezone);
+    final summary = await history.summary(query);
+    expect(summary.pages, 5);
+    expect(summary.seconds, 300);
+    expect((await history.page(query, 0)).rows.single.multiple, isFalse);
+
+    await library.commitTracking(activities: [sample(30)], readerSessionId: 's');
+    expect((await history.summary(query)).pages, 6);
+    final recovered = LibraryDatabase(db, () async {}, profileId: 'owner');
+    await recovered.recoverReaderIntervals();
+    await recovered.enableTracking(compactActivity: true);
+    await recovered.finishReaderIntervals();
+    expect((await history.entries()).map((e) => e.seconds), unorderedEquals([300, 10]));
+    expect(await db.getAll('SELECT * FROM ps_crud'), hasLength(2));
+    await history.refresh(query.timezone);
+    expect((await history.summary(query)).seconds, 310);
+
+    await recovered.commitTracking(
+      activities: [entry('undo', now, book: 'a', undo: sealed.id)],
+    );
+    await history.refresh(query.timezone);
+    final corrected = await history.summary(query);
+    expect(corrected.seconds, 10);
+    expect(corrected.pages, 1);
+    expect((await history.sessions(query, (await history.page(query, 0)).rows.single)).single.id, 'part-30');
+  });
+
+  test('cached history follows changes to staging, timezone, reset and old corrections', () async {
+    final library = await _openLibrary();
+    final ledger = _offlineLedger();
+    await library.commitTracking(activities: ledger);
+    final query = _berlinQuery('all');
+    final history = (await library.snapshot(indexed: true)).history! as LocalActivityHistory;
+    final direct = await history.summary(query);
+    final before = await history.page(query, 0);
+    await history.refresh(query.timezone);
+    expect((await history.page(query, 0)).rows, before.rows);
+    expect((await history.summary(query)).seconds, direct.seconds);
+    await library.enableTracking();
+    await history.refresh('UTC');
+    await library.commitTracking(statisticsResetAt: time.add(const Duration(minutes: 2)));
+    final reset = (await library.snapshot(indexed: true)).history! as LocalActivityHistory;
+    await reset.refresh(query.timezone);
+    expect((await reset.summary(query)).seconds, 60);
+    await library.database.execute("DELETE FROM reading_activities WHERE id='id2'");
+    await reset.refresh(query.timezone);
+    expect((await reset.page(query, 0)).rows, isEmpty);
+  });
+
   test('a malformed timestamp does not hide valid history when a book is removed', () async {
     final library = await _openLibrary();
     final book = Book(id: 'a', title: 'Alpha', author: 'Author', addedAt: time);

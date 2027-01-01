@@ -96,6 +96,9 @@ void main() {
           expect((await repository.updateCurrentUser(displayName: 'Reader', avatarUrl: '')).avatarUrl, isNull);
       }
 
+      final session = await store.readSession();
+      expect(session!.refreshToken, 'fresh-refresh');
+      expect(session.user!.avatarUrl, action == _PhotoAction.remove ? isNull : _avatarUrl);
       expect(attempts, 2);
       expect(refreshes, 1);
     }

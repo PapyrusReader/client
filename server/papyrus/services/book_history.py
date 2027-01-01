@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from PIL import Image, ImageOps
-from sqlalchemy import DateTime, cast, delete, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from papyrus.models import (
@@ -206,20 +206,20 @@ async def _reading_references(
     session: AsyncSession, user_id: UUID, changes: BookHistoryChanges
 ) -> tuple[set[str], datetime | None]:
     cutoff = await session.get(SyncStatisticsReset, user_id)
-    activity = SyncReadingActivity.payload
-    history = select(activity["book_id"].astext).where(
+    activity = SyncReadingActivity
+    history = select(activity.book_id).where(
         SyncReadingActivity.owner_user_id == user_id,
-        activity["kind"].astext.is_distinct_from("reversal"),
+        activity.kind.is_distinct_from("reversal"),
     )
 
     if not changes.reset:
-        history = history.where(activity["book_id"].astext.in_([str(key) for key in changes.deleted]))
+        history = history.where(activity.book_id.in_(changes.deleted))
 
     since = StatisticsReset.model_validate(cutoff.payload).reset_at if cutoff else None
     if since is not None:
-        history = history.where(cast(activity["end_time"].astext, DateTime(timezone=True)) > since)
+        history = history.where(activity.ended_at > since)
 
-    return set(await session.scalars(history.distinct())), since
+    return {str(key) for key in await session.scalars(history.distinct())}, since
 
 
 async def _replace_with_thumbnail(

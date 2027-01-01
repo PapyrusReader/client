@@ -722,8 +722,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Storage').first);
     await tester.pumpAndSettle();
-    expect(find.text('Error'), findsWidgets);
-    expect(find.text('Sync error: upload failed'), findsOneWidget);
+    expect(find.text('Sync delayed'), findsWidgets);
+    expect(find.textContaining('Sync will retry automatically'), findsOneWidget);
     expect(find.text('Pending changes'), findsNothing);
     expect(find.text('Local changes pending upload'), findsNothing);
 

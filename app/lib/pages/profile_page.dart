@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:papyrus/widgets/shared/app_page_bar.dart';
 import 'package:go_router/go_router.dart';
 import 'package:papyrus/providers/auth_provider.dart';
+import 'package:papyrus/providers/connectivity_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/themes/design_tokens.dart';
@@ -96,7 +97,9 @@ class _ProfilePageState extends State<ProfilePage> {
             _buildMobileItem(
               context,
               ProfileSection.storageSync,
-              subtitle: auth.isOfflineMode ? 'Library on this device' : 'Sync, servers, downloads',
+              subtitle: auth.isOfflineMode
+                  ? 'Library on this device'
+                  : context.watch<ConnectivityProvider?>()?.issue?.label ?? 'Sync, servers, downloads',
             ),
             const ListTile(
               enabled: false,
@@ -166,6 +169,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Widget _buildDesktopNav(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final issue = context.watch<ConnectivityProvider?>()?.issue;
 
     return SizedBox(
       width: 240,
@@ -209,8 +213,9 @@ class _ProfilePageState extends State<ProfilePage> {
                   ),
                   _buildNavItem(
                     context,
-                    icon: Icons.cloud_outlined,
+                    icon: issue?.unreachable == true ? Icons.cloud_off_outlined : Icons.cloud_outlined,
                     label: 'Storage',
+                    subtitle: issue?.label,
                     section: ProfileSection.storageSync,
                   ),
                   _buildNavItem(
@@ -250,6 +255,7 @@ class _ProfilePageState extends State<ProfilePage> {
     BuildContext context, {
     required IconData icon,
     required String label,
+    String? subtitle,
     ProfileSection? section,
     bool enabled = true,
     bool isDestructive = false,
@@ -292,12 +298,18 @@ class _ProfilePageState extends State<ProfilePage> {
                   Icon(icon, color: enabled ? iconColor : Theme.of(context).disabledColor, size: IconSizes.medium),
                   const SizedBox(width: Spacing.md),
                   Expanded(
-                    child: Text(
-                      label,
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: enabled ? textColor : Theme.of(context).disabledColor,
-                        fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: enabled ? textColor : Theme.of(context).disabledColor,
+                            fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                          ),
+                        ),
+                        if (subtitle != null) Text(subtitle, style: textTheme.bodySmall?.copyWith(color: textColor)),
+                      ],
                     ),
                   ),
                 ],

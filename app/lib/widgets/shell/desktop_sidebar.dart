@@ -5,6 +5,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:papyrus/providers/sidebar_provider.dart';
 import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/utils/navigation_utils.dart';
+import 'package:papyrus/widgets/shell/navigation_icon.dart';
 import 'package:papyrus/widgets/shell/nav_item_count.dart';
 import 'package:provider/provider.dart';
 
@@ -149,8 +150,9 @@ class DesktopSidebar extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: isCollapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
                 children: [
-                  Icon(
-                    isSelected ? item.selectedIcon ?? item.icon : item.icon,
+                  NavigationIcon(
+                    item,
+                    selected: isSelected,
                     color: isSelected
                         ? Theme.of(context).colorScheme.onPrimaryContainer
                         : Theme.of(context).colorScheme.onSurfaceVariant,

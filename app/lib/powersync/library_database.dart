@@ -12,9 +12,11 @@ import 'package:papyrus/models/goal_period_record.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
 import 'package:papyrus/powersync/activity_history.dart';
+import 'package:papyrus/powersync/activity_index.dart';
 import 'package:papyrus/powersync/library_row_mapper.dart';
 import 'package:papyrus/powersync/powersync_book_mapper.dart';
 import 'package:papyrus/powersync/removed_books.dart';
+import 'package:papyrus/powersync/reader_intervals.dart';
 import 'package:papyrus/powersync/tracking_schema_version.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/timer/reading_timer.dart';
@@ -29,6 +31,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
   final String? profileId;
   bool supportsStatisticsReset = false;
   bool supportsArchivedGoalDeletion = false;
+  bool supportsCompactActivity = false;
   bool _active = true;
   StreamIterator<bool>? _replacement;
   bool get active => _active;
@@ -39,6 +42,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
   }
 
   bool restoring = false;
+  bool trackingDiscoveryFailed = false;
   int trackingSchemaVersion = 0;
   bool get trackingSupported => trackingSchemaVersion == currentTrackingSchemaVersion;
   set trackingSupported(bool value) => trackingSchemaVersion = value ? currentTrackingSchemaVersion : 0;
@@ -73,6 +77,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     for (final table in libraryTableNames.reversed) {
       await tx.execute('DELETE FROM $table');
     }
+    await ActivityIndex.clear(tx);
   }
 
   Future<void> write(Future<void> Function(SqliteWriteContext) action) async {
@@ -383,8 +388,12 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
   // server corrections can reuse an ID with a different payload.
   Map<String, (String, ReadingActivity)> _activityCache = {};
 
-  Future<LibrarySnapshot> snapshot({bool indexed = false}) =>
-      database.readTransaction((tx) => readSnapshot(tx, indexed: indexed));
+  late final activityIndex = ActivityIndex(database);
+
+  Future<LibrarySnapshot> snapshot({bool indexed = false}) async {
+    if (indexed) await activityIndex.install();
+    return database.readTransaction((tx) => readSnapshot(tx, indexed: indexed));
+  }
 
   Future<LibrarySnapshot> readSnapshot(SqliteReadContext tx, {bool indexed = false}) async {
     Future<List<T>> rows<T>(LibraryRowMapper<T> mapper) async => (await tx.getAll(
@@ -398,8 +407,8 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
       };
 
       for (final staged in await tx.getAll(
-        'SELECT row_id, payload, deleted FROM tracking_staging WHERE table_name = ?',
-        [table],
+        'SELECT row_id, payload, deleted FROM tracking_staging WHERE table_name IN (?, ?)',
+        [table, table == 'reading_activities' ? ReaderIntervals.draft : table],
       )) {
         if (staged['deleted'] == 1) {
           rows.remove(staged['row_id']);
@@ -433,7 +442,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     }
 
     final cutoff = await _statisticsResetAt(tx);
-    final history = LocalActivityHistory(database, cutoff, checkActive);
+    final history = LocalActivityHistory(database, cutoff, checkActive, projection: activityIndex);
     final index = indexed ? await history.index(tx) : null;
     final ledger = index?.completions ?? await activities();
     final readIds =
@@ -486,7 +495,9 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     int schemaVersion = currentTrackingSchemaVersion,
     bool statisticsReset = false,
     bool archivedGoalDeletion = false,
+    bool compactActivity = false,
   }) async {
+    final previousCompact = supportsCompactActivity;
     final previousDeletion = supportsArchivedGoalDeletion;
     final previousReset = supportsStatisticsReset;
     final previous = trackingSchemaVersion;
@@ -494,14 +505,31 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     try {
       await write((tx) async {
         trackingSchemaVersion = schemaVersion;
+        if (schemaVersion == currentTrackingSchemaVersion && profileId != null) {
+          supportsCompactActivity = compactActivity;
+          await tx.execute("INSERT OR REPLACE INTO activity_capabilities(id,compact) VALUES ('reader',?)", [
+            compactActivity ? 1 : 0,
+          ]);
+        }
 
         supportsStatisticsReset = statisticsReset;
         supportsArchivedGoalDeletion = archivedGoalDeletion;
 
-        final staged = await tx.getAll('SELECT * FROM tracking_staging ORDER BY table_name DESC');
+        final staged = await tx.getAll(
+          r"SELECT * FROM tracking_staging ORDER BY json_extract(payload,'$.correction_of') IS NOT NULL",
+        );
 
         for (final table in trackingTableNames) {
-          for (final row in staged.where((row) => row['table_name'] == table)) {
+          final rows = staged.where((row) => row['table_name'] == table);
+          if (table == 'reading_activities' &&
+              !supportsCompactActivity &&
+              rows.any(
+                (row) => requiresCompactActivity(jsonDecode(row['payload'] as String) as Map<String, dynamic>),
+              )) {
+            continue;
+          }
+
+          for (final row in rows) {
             final payload = Map<String, dynamic>.from(jsonDecode(row['payload'] as String) as Map);
             final deleted = row['deleted'] == 1;
             if (!trackingCapability.allows(table, deleting: deleted, archived: payload['is_archived'] == true)) {
@@ -523,6 +551,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
         }
       });
     } catch (_) {
+      supportsCompactActivity = previousCompact;
       trackingSchemaVersion = previous;
       supportsStatisticsReset = previousReset;
       supportsArchivedGoalDeletion = previousDeletion;
@@ -549,6 +578,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
 
   TrackingCapability get trackingCapability => (
     version: trackingSchemaVersion,
+    compactActivity: supportsCompactActivity,
     statisticsReset: supportsStatisticsReset,
     archivedGoalDeletion: supportsArchivedGoalDeletion,
   );
@@ -590,6 +620,17 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     }
 
     final date = DateTime.now().toUtc().toIso8601String();
+    // Replaying an immutable row as UPDATE may only enqueue a timestamp
+    // because PowerSync omits unchanged columns from PATCH operations.
+    if (force && table == 'reading_activities') {
+      await tx.execute('INSERT OR REPLACE INTO reading_activities(id,payload,created_at,updated_at) VALUES (?,?,?,?)', [
+        id,
+        jsonEncode(payload),
+        payload['created_at'] ?? date,
+        date,
+      ]);
+      return;
+    }
     final existing = force ? await tx.getOptional('SELECT id FROM $table WHERE id = ?', [id]) : null;
 
     await upsertRow(tx, table, {
@@ -766,7 +807,7 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
       SELECT payload FROM (
         SELECT payload FROM reading_activities
         UNION ALL
-        SELECT payload FROM tracking_staging WHERE table_name = 'reading_activities' AND deleted = 0
+        SELECT payload FROM tracking_staging WHERE table_name IN ('reading_activities','reader_draft') AND deleted = 0
       )
       WHERE json_extract(payload, '$.book_id') = ? AND json_extract(payload, '$.kind') IN ('completion', 'reversal')
       """,
@@ -778,6 +819,26 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
         .toList();
     // Older books may have only a completion date.
     return history.any((entry) => entry.kind == 'completion') && effectiveActivities(history).isEmpty;
+  }
+
+  Future<void> recoverReaderIntervals() async {
+    supportsCompactActivity =
+        profileId == null ||
+        (await database.getOptional("SELECT compact FROM activity_capabilities WHERE id = 'reader'"))?['compact'] == 1;
+    await finishReaderIntervals();
+  }
+
+  Future<void> finishReaderIntervals() async {
+    if (await database.getOptional("SELECT 1 FROM tracking_staging WHERE table_name = 'reader_draft' LIMIT 1") !=
+        null) {
+      await write(_sealReaderIntervals);
+    }
+  }
+
+  Future<void> _sealReaderIntervals(SqliteWriteContext tx) async {
+    for (final activity in await ReaderIntervals.seal(tx)) {
+      await _trackingRow(tx, 'reading_activities', activity.toJson());
+    }
   }
 
   @override
@@ -792,8 +853,27 @@ class LibraryDatabase implements LibraryMembershipWriter, TrackingRepository, Re
     Book? previousBook,
     ReadingActivity? readerCompletion,
     String? readerBookId,
+    String? readerSessionId,
+    bool finishReaderInterval = false,
     Map<String, dynamic>? readerPatch,
   }) => write((tx) async {
+    if (statisticsResetAt != null || activities.any((entry) => entry.correctionOf != null)) {
+      await _sealReaderIntervals(tx);
+    }
+
+    if (readerSessionId != null) {
+      if (supportsCompactActivity) {
+        activities = await ReaderIntervals.checkpoint(
+          tx,
+          readerSessionId,
+          activities,
+          finish: finishReaderInterval || readerCompletion != null,
+        );
+      } else {
+        await _sealReaderIntervals(tx);
+      }
+    }
+
     if (statisticsResetAt != null) {
       final latest = await _statisticsResetAt(tx);
 

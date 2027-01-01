@@ -46,7 +46,7 @@ class GoalsPage extends StatefulWidget {
 }
 
 class _GoalsPageState extends State<GoalsPage> {
-  late final _provider = GoalsProvider(now: widget.now);
+  late final _provider = GoalsProvider(now: widget.now, paged: widget.history);
   GoalType? _historyType;
   DateTimeRange? _historyDates;
   final _historyScroll = CollectionScrollController();
@@ -336,7 +336,7 @@ class _GoalsPageState extends State<GoalsPage> {
     final goalId = widget.goalId;
     final selected = definitions[goalId];
     final dates = goalDateRange(_historyDates, selected?.timezone ?? GoalCalendar.systemTimezone);
-    final periods = _provider.periodHistory(
+    final periods = _provider.windows(
       goalId: goalId,
       type: _historyType,
       dates: dates,
@@ -367,12 +367,13 @@ class _GoalsPageState extends State<GoalsPage> {
     final pageCount = ((periodCount + archived.length) / _periodPageSize).ceil();
     final page = _periodPage.clamp(0, pageCount > 0 ? pageCount - 1 : 0);
     final offset = page * _periodPageSize;
-    final visiblePeriods = periods.skip(offset).take(_periodPageSize).toList();
-    final visibleArchived = archived
-        .skip((offset - periodCount).clamp(0, archived.length))
-        .take(_periodPageSize - visiblePeriods.length)
-        .map((entry) => _provider.progress(entry.goal))
-        .toList();
+    final requested = periods.skip(offset).take(_periodPageSize).toList();
+    final results = _provider.pageProgress([
+      ...requested,
+      ...archived.skip((offset - periodCount).clamp(0, archived.length)).take(_periodPageSize - requested.length),
+    ]);
+    final visiblePeriods = results?.take(requested.length).toList() ?? <GoalProgress>[];
+    final visibleArchived = results?.skip(requested.length).toList() ?? <GoalProgress>[];
 
     return [
       if (definitions.isNotEmpty || goalId != null) ...[
@@ -416,6 +417,7 @@ class _GoalsPageState extends State<GoalsPage> {
               ? 'No goal history yet'
               : 'No matching goal periods',
         ),
+      if (results == null) const GoalsLoading(history: true, padding: EdgeInsets.zero),
       if (visiblePeriods.isNotEmpty) _cards(context, visiblePeriods, historical: true),
       if (visibleArchived.isNotEmpty) ...[
         if (visiblePeriods.isNotEmpty) const SizedBox(height: Spacing.lg),

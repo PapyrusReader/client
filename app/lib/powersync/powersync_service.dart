@@ -8,6 +8,7 @@ import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
 import 'package:papyrus/data/repositories/tracking_repository.dart';
 import 'package:papyrus/media/media_storage_scope.dart';
+import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/models/annotation.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/book_shelf_relation.dart';
@@ -17,6 +18,7 @@ import 'package:papyrus/models/note.dart';
 import 'package:papyrus/models/shelf.dart';
 import 'package:papyrus/models/tag.dart';
 import 'package:papyrus/powersync/activity_history.dart';
+import 'package:papyrus/powersync/activity_index.dart';
 import 'package:papyrus/powersync/book_metadata_sync_state.dart';
 import 'package:papyrus/powersync/library_database.dart';
 import 'package:papyrus/powersync/library_row_mapper.dart';
@@ -77,6 +79,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
   LibrarySnapshot? _snapshot;
   LibrarySnapshot? _databaseSnapshot;
   bool _waitingForFirstSync = false;
+  bool get supportsCompactActivity => _library?.supportsCompactActivity == true;
   bool get supportsTracking => _library?.trackingSupported == true;
   bool get supportsStatisticsReset => _library?.supportsStatisticsReset == true;
   bool get supportsArchivedGoalDeletion => _library?.supportsArchivedGoalDeletion == true;
@@ -234,6 +237,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
       library.checkActive();
       await recoverLocalFiles?.call(library);
+      await library.finishReaderIntervals();
       return action(library);
     });
   }
@@ -256,6 +260,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
   Future<void> checkAccountBackup(MediaStorageScope scope) => _runModeOperation(() async {
     _checkAccount(scope);
+    await _activeLibrary.finishReaderIntervals();
     await _requireDatabase().readTransaction(_checkBackupReady);
   });
 
@@ -276,6 +281,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     _checkAccount(scope);
     final library = _activeLibrary;
     final database = library.database;
+    await library.finishReaderIntervals();
     await library.replaceFromServer(
       prepare: (tx) async {
         await _checkBackupReady(tx);
@@ -459,6 +465,9 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     if (scope != null) {
       await library.resumeAccountRestore((ids) async => clearReplacedDownloads?.call(scope, ids));
     }
+    if (!library.restoring) {
+      await library.recoverReaderIntervals();
+    }
     _watchBooks(database);
 
     if (mode == LibraryDatabaseMode.authenticated && connectAuthenticated) {
@@ -475,6 +484,12 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
   Future<void>? _trackingPreparation;
   LibraryDatabase? _trackingLibrary;
+
+  Future<void> retryTrackingDiscovery() async {
+    if (_mode == LibraryDatabaseMode.authenticated && _library?.trackingDiscoveryFailed == true) {
+      await _prepareTracking();
+    }
+  }
 
   Future<void> _prepareTracking() {
     final library = _activeLibrary;
@@ -500,24 +515,34 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
   Future<void> _refreshTracking(LibraryDatabase library) async {
     try {
       final capability =
-          await trackingCapability?.call() ?? (version: 0, statisticsReset: false, archivedGoalDeletion: false);
+          await trackingCapability?.call() ??
+          (version: 0, statisticsReset: false, archivedGoalDeletion: false, compactActivity: false);
 
       if (library.active &&
           (capability.version != library.trackingSchemaVersion ||
+              capability.compactActivity != library.supportsCompactActivity ||
               capability.statisticsReset != library.supportsStatisticsReset ||
               capability.archivedGoalDeletion != library.supportsArchivedGoalDeletion)) {
         await library.enableTracking(
           schemaVersion: capability.version,
+          compactActivity: capability.compactActivity,
           statisticsReset: capability.statisticsReset,
           archivedGoalDeletion: capability.archivedGoalDeletion,
         );
       }
+
+      if (library.active && library.trackingDiscoveryFailed) {
+        library.trackingDiscoveryFailed = false;
+        await _refreshPendingWrites();
+      }
     } catch (_) {
       // Discovery failure keeps tracking local and does not prevent library sync.
       if (library.active) {
+        library.trackingDiscoveryFailed = true;
         library.trackingSchemaVersion = 0;
         library.supportsStatisticsReset = false;
         library.supportsArchivedGoalDeletion = false;
+        await _refreshPendingWrites();
       }
     }
   }
@@ -573,6 +598,15 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
               // A transaction opened before the checkpoint may still see the old empty cache.
               _watchBooks(database);
               return;
+            }
+
+            final history = snapshot.history;
+            if (history is LocalActivityHistory) {
+              unawaited(
+                history.refresh(GoalCalendar.systemTimezone).catchError((Object error) {
+                  if (library.active) debugPrint('Could not refresh activity summaries: $error');
+                }),
+              );
             }
 
             _databaseSnapshot = snapshot;
@@ -657,6 +691,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
         uploading: status.uploading,
         downloading: status.downloading,
         hasPendingWrites: pending.any,
+        trackingDiscoveryFailed: _library?.trackingDiscoveryFailed ?? false,
         lastSyncedAt: status.lastSyncedAt,
         uploadError: status.uploadError,
         downloadError: status.downloadError,
@@ -688,6 +723,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
         uploading: current.uploading,
         downloading: current.downloading,
         hasPendingWrites: pending.any,
+        trackingDiscoveryFailed: _library?.trackingDiscoveryFailed ?? false,
         lastSyncedAt: current.lastSyncedAt,
         uploadError: current.uploadError,
         downloadError: current.downloadError,
@@ -711,6 +747,9 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
         CASE WHEN json_extract(data, '$.type') = 'books' THEN json_extract(data, '$.id') END
       END AS book_id
       FROM ps_crud
+      UNION SELECT NULL WHERE EXISTS (
+        SELECT 1 FROM tracking_staging WHERE table_name != 'reader_draft'
+      )
     """);
 
     final bookIds = rows.map((row) => row['book_id']).whereType<String>().toSet();
@@ -748,6 +787,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
     final library = _library;
 
     if (library != null) {
+      if (library.active && !library.restoring) await library.finishReaderIntervals();
       library.active = false;
       _library = null;
       _snapshot = const LibrarySnapshot(isLoaded: false);
@@ -771,6 +811,7 @@ class PapyrusPowerSyncService implements BookRepository, LibraryRepository, Trac
 
     if (mode == LibraryDatabaseMode.authenticated && clearAuthenticated) {
       await database.disconnectAndClear(clearLocal: true);
+      await database.writeTransaction(ActivityIndex.clear);
     } else if (mode == LibraryDatabaseMode.authenticated) {
       await database.disconnect();
     }

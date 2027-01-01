@@ -16,13 +16,18 @@ class AuthRepository {
   final TokenStore tokenStore;
 
   Future<AuthTokens>? _refreshOperation;
+  DateTime? _refreshAfter;
   int _tokenGeneration = 0;
   Future<void> _credentialOperation = Future<void>.value();
   void Function(AuthApiException error)? onVerificationRequired;
   void Function()? onSessionEnded;
+  void Function()? onServiceUnavailable;
+  void Function()? onServiceAvailable;
+  void Function(PapyrusUser user)? onSessionConfirmed;
 
   void cancelPendingAuthentication() {
     _tokenGeneration += 1;
+    _refreshAfter = null;
     _refreshOperation = null;
   }
 
@@ -34,6 +39,27 @@ class AuthRepository {
     }
 
     return defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.windows;
+  }
+
+  Future<PapyrusUser?> restoreUser() async {
+    final generation = _tokenGeneration;
+    final session = await tokenStore.readSession();
+    _requireGeneration(generation);
+
+    // PowerSync and API requests share the first refresh after a cold start.
+    if (session?.user != null && !tokenStore.hasAccessToken) {
+      return session!.user;
+    }
+
+    try {
+      return (await bootstrap())?.user;
+    } catch (error) {
+      if (generation == _tokenGeneration && isTemporaryServiceFailure(error)) {
+        return session?.user;
+      }
+
+      rethrow;
+    }
   }
 
   Future<AuthTokens?> bootstrap() async {
@@ -91,6 +117,19 @@ class AuthRepository {
       return pending;
     }
 
+    final remaining = _refreshAfter?.difference(DateTime.now());
+
+    if (remaining != null && remaining > Duration.zero) {
+      return Future.error(
+        AuthApiException(
+          statusCode: 429,
+          code: 'RATE_LIMIT_EXCEEDED',
+          message: AuthApiClient.rateLimitMessage,
+          retryAfter: remaining,
+        ),
+      );
+    }
+
     final operation = _refresh();
     _refreshOperation = operation;
 
@@ -105,27 +144,45 @@ class AuthRepository {
     final generation = _tokenGeneration;
 
     try {
-      final refreshToken = await tokenStore.readRefreshToken();
-      _requireGeneration(generation);
-
-      if (refreshToken == null) {
-        throw const AuthApiException(statusCode: 401, message: 'No stored refresh token');
-      }
-
-      final tokens = await apiClient.refresh(refreshToken);
-
-      _requireGeneration(generation);
-      await _save(tokens, generation);
-      return tokens;
+      return await _exchangeRefreshToken(generation);
     } on AuthApiException catch (error) {
       final rejected = error.statusCode == 401 || error.statusCode == 403;
 
       if (rejected && generation == _tokenGeneration) {
         await _clearRejectedCredentials(error);
+      } else if (error.statusCode == 429 && generation == _tokenGeneration) {
+        _refreshAfter = DateTime.now().add(error.retryAfter ?? const Duration(minutes: 1));
       }
 
       rethrow;
     }
+  }
+
+  Future<AuthTokens> _exchangeRefreshToken(int generation) async {
+    final session = await tokenStore.readSession();
+    _requireGeneration(generation);
+
+    if (session == null) {
+      throw const AuthApiException(statusCode: 401, message: 'No stored refresh token');
+    }
+
+    final owner = session.user?.userId;
+    final firstAccessToken = !tokenStore.hasAccessToken;
+    final tokens = await apiClient.refresh(session.refreshToken);
+    _requireGeneration(generation);
+
+    if (owner != null && owner != tokens.user.userId) {
+      throw const AuthApiException(statusCode: 401, message: 'Session changed. Please sign in again.');
+    }
+
+    await _save(tokens, generation);
+    _requireGeneration(generation);
+
+    if (firstAccessToken) {
+      onSessionConfirmed?.call(tokens.user);
+    }
+
+    return tokens;
   }
 
   Future<AuthTokens> verifyLogin(String challenge, String code, String clientType, String deviceLabel) async {
@@ -273,15 +330,39 @@ class AuthRepository {
     }
   }
 
+  Future<PapyrusUser> _cacheProfile(Future<PapyrusUser> response) async {
+    final generation = _tokenGeneration;
+    final user = await response;
+
+    await _serializeCredentials(() async {
+      _requireGeneration(generation);
+      final saved = await tokenStore.readSession();
+      _requireGeneration(generation);
+      final access = tokenStore.accessToken;
+
+      if (access == null || saved == null) return;
+
+      if (saved.user?.userId == user.userId) {
+        await tokenStore.saveTokens(accessToken: access, refreshToken: saved.refreshToken, user: user);
+      }
+    });
+
+    return user;
+  }
+
+  Future<PapyrusUser> currentUser(String token) => _cacheProfile(apiClient.currentUser(token));
+
   Future<PapyrusUser> updateCurrentUser({String? displayName, String? avatarUrl}) {
     return _withFreshAccessToken((accessToken) {
-      return apiClient.updateCurrentUser(accessToken: accessToken, displayName: displayName, avatarUrl: avatarUrl);
+      return _cacheProfile(
+        apiClient.updateCurrentUser(accessToken: accessToken, displayName: displayName, avatarUrl: avatarUrl),
+      );
     });
   }
 
   Future<PapyrusUser> uploadProfilePhoto(Uint8List bytes, {required String displayName}) {
     return _withFreshAccessToken((accessToken) {
-      return apiClient.uploadProfilePhoto(accessToken, bytes, displayName: displayName);
+      return _cacheProfile(apiClient.uploadProfilePhoto(accessToken, bytes, displayName: displayName));
     });
   }
 
@@ -393,7 +474,11 @@ class AuthRepository {
 
     await _serializeCredentials(() async {
       _requireGeneration(generation);
-      await tokenStore.saveTokens(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken);
+      await tokenStore.saveTokens(
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        user: tokens.user,
+      );
 
       if (generation != _tokenGeneration) {
         await tokenStore.clear();
@@ -406,15 +491,28 @@ class AuthRepository {
     final generation = _tokenGeneration;
 
     try {
-      return await _retryUnauthorized(action, generation);
-    } on AuthApiException catch (error) {
-      final rejected = error.code == 'EMAIL_VERIFICATION_REQUIRED' || error.code == 'ACCOUNT_DISABLED';
+      final result = await _retryUnauthorized(action, generation);
 
-      if (rejected && generation == _tokenGeneration) {
-        await _clearRejectedCredentials(error);
+      if (generation == _tokenGeneration) {
+        onServiceAvailable?.call();
+      }
+
+      return result;
+    } catch (error) {
+      if (generation == _tokenGeneration) {
+        await _handleRequestFailure(error);
       }
 
       rethrow;
+    }
+  }
+
+  Future<void> _handleRequestFailure(Object error) async {
+    if (isServiceUnavailable(error)) {
+      onServiceUnavailable?.call();
+    } else if (error is AuthApiException &&
+        (error.code == 'EMAIL_VERIFICATION_REQUIRED' || error.code == 'ACCOUNT_DISABLED')) {
+      await _clearRejectedCredentials(error);
     }
   }
 

@@ -15,6 +15,8 @@ typedef MediaWorkAvailableCallback = Future<void> Function();
 
 enum MediaUploadTaskStatus { pending, failed }
 
+enum MediaUploadProblem { storage, file, rejected }
+
 class MediaUploadTask {
   const MediaUploadTask({
     required this.id,
@@ -91,6 +93,27 @@ class MediaUploadQueue extends ChangeNotifier {
   List<MediaUploadTask> get pendingTasks => List.unmodifiable(_tasks);
   MediaStorageScope? get activeScope => _activeScope;
   MediaStorageUsage? get storageUsage => _storageUsage;
+
+  bool get needsRetry =>
+      _tasks.any((task) => task.status == MediaUploadTaskStatus.pending && task.errorMessage != null);
+
+  MediaUploadProblem? get uploadProblem {
+    final failed = _tasks.where((task) => task.status == MediaUploadTaskStatus.failed).firstOrNull;
+
+    if (failed == null) {
+      return null;
+    }
+
+    if (failed.errorMessage == const MediaUploadException.storageFull().message) {
+      return MediaUploadProblem.storage;
+    }
+
+    if (failed.errorMessage == const MediaUploadException.missingFile().message) {
+      return MediaUploadProblem.file;
+    }
+
+    return MediaUploadProblem.rejected;
+  }
 
   Future<void> activateScope(MediaStorageScope? scope) async {
     if (_activeScope == scope) {
@@ -355,21 +378,14 @@ class MediaUploadQueue extends ChangeNotifier {
     }
 
     try {
-      final bytes = await readBytes();
+      final bytes = await readBytes().catchError((Object _) => null);
 
       if (!_isCurrentTask(scope, entry)) {
         return;
       }
 
       if (bytes == null) {
-        await _replaceTaskIfCurrent(
-          scope,
-          task,
-          version,
-          task.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: 'Local file not found'),
-        );
-
-        return;
+        throw const MediaUploadException.missingFile();
       }
 
       await uploadMedia(
@@ -389,7 +405,7 @@ class MediaUploadQueue extends ChangeNotifier {
         task,
         version,
         task.copyWith(
-          status: error.storageFull ? MediaUploadTaskStatus.failed : MediaUploadTaskStatus.pending,
+          status: error.retryable ? MediaUploadTaskStatus.pending : MediaUploadTaskStatus.failed,
           errorMessage: error.message,
         ),
       );

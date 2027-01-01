@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/media/media_cache_service.dart';
@@ -67,7 +68,7 @@ void showBookContextMenu({
       dataStore.updateBook(currentBook.copyWith(readingStatus: status));
     },
     onDownload: () {
-      unawaited(_downloadBookFile(context, book));
+      unawaited(downloadBookFile(context, book));
     },
     onDelete: () async {
       if (context.mounted) {
@@ -181,36 +182,49 @@ Future<void> toggleBookFavorite(BuildContext context, String bookId, bool curren
   }
 }
 
-Future<void> _downloadBookFile(BuildContext context, Book book) async {
+Future<void> downloadBookFile(BuildContext context, Book book) async {
+  final store = context.read<DataStore>();
+  final repository = store.requireBookRepository();
   final messenger = ScaffoldMessenger.of(context);
   final importService = context.read<BookImportService>();
   final mediaCacheService = context.read<MediaCacheService>();
   final downloadService = context.read<BookDownloadService>();
 
+  final animation = AppMotion.animationStyle(context);
+  bool isCurrent() => context.mounted && store.isBookRepositoryCurrent(repository);
+
+  void retry() {
+    if (isCurrent()) {
+      unawaited(downloadBookFile(context, book));
+    }
+  }
+
   messenger.showSnackBar(
-    snackBarAnimationStyle: AppMotion.animationStyle(context),
+    snackBarAnimationStyle: animation,
     const SnackBar(content: Text('Preparing download...')),
   );
 
   try {
-    final cached = await mediaCacheService.getValidCachedBookFile(book, readLocalBookFile: importService.getBookFile);
+    final bytes = await mediaCacheService.ensureBookFileCached(
+      book,
+      readLocalBookFile: importService.getBookFile,
+      writeLocalBookFile: importService.storeBookFile,
+      downloadMedia: (assetId) {
+        if (!isCurrent()) {
+          throw StateError('Library changed during download');
+        }
 
-    if (!context.mounted) {
+        return context.read<AuthProvider>().downloadMedia(assetId);
+      },
+    );
+
+    if (!isCurrent()) {
       return;
     }
 
-    final bytes =
-        cached ??
-        await mediaCacheService.ensureBookFileCached(
-          book,
-          readLocalBookFile: importService.getBookFile,
-          writeLocalBookFile: importService.storeBookFile,
-          downloadMedia: context.read<AuthProvider>().downloadMedia,
-        );
-
     final result = await downloadService.saveBookFile(book: book, bytes: bytes);
 
-    if (!context.mounted) {
+    if (!isCurrent()) {
       return;
     }
 
@@ -218,25 +232,30 @@ Future<void> _downloadBookFile(BuildContext context, Book book) async {
 
     if (result.saved) {
       messenger.showSnackBar(
-        snackBarAnimationStyle: AppMotion.animationStyle(context),
+        snackBarAnimationStyle: animation,
         SnackBar(content: Text('Downloaded "${book.title}"')),
       );
     } else {
       messenger.showSnackBar(
-        snackBarAnimationStyle: AppMotion.animationStyle(context),
+        snackBarAnimationStyle: animation,
         const SnackBar(content: Text('Download canceled')),
       );
     }
-  } catch (_) {
-    if (!context.mounted) {
+  } catch (error) {
+    if (!isCurrent()) {
       return;
     }
 
     messenger.hideCurrentSnackBar();
 
+    final unavailable = isServiceUnavailable(error);
+
     messenger.showSnackBar(
-      snackBarAnimationStyle: AppMotion.animationStyle(context),
-      const SnackBar(content: Text('Could not download this book file.')),
+      snackBarAnimationStyle: animation,
+      SnackBar(
+        content: Text(unavailable ? bookDownloadUnavailableMessage : 'Could not download this book file.'),
+        action: unavailable ? SnackBarAction(label: 'Retry', onPressed: retry) : null,
+      ),
     );
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
+import 'package:papyrus/auth/token_store.dart';
 import 'package:papyrus/pages/auth/verification_page.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/themes/app_theme.dart';
@@ -127,7 +128,7 @@ void main() {
     expect(find.text('Continue offline'), findsNothing);
     refresh.complete(response(tokens()));
     await tester.pumpAndSettle();
-    expect(storage.value, 'refresh-alice');
+    expect(await TokenStore(storage).readRefreshToken(), 'refresh-alice');
     expect(auth.isSignedIn, isTrue);
     await tester.tap(find.text('Back to account'));
     await tester.pumpAndSettle();

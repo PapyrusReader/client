@@ -87,11 +87,13 @@ class MediaStorageUsage {
 }
 
 class MediaUploadException implements Exception {
-  const MediaUploadException(this.message, {this.storageFull = false});
-  const MediaUploadException.storageFull() : this('Storage full', storageFull: true);
+  const MediaUploadException(this.message, {this.retryable = true});
+  const MediaUploadException.storageFull() : this('Storage full', retryable: false);
+  const MediaUploadException.missingFile() : this('Local file not found', retryable: false);
+  const MediaUploadException.rejected() : this('Upload rejected', retryable: false);
 
   final String message;
-  final bool storageFull;
+  final bool retryable;
 
   @override
   String toString() => message;

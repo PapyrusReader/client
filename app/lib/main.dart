@@ -45,6 +45,7 @@ import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/acquisition_availability_provider.dart';
 import 'package:papyrus/providers/acquisition_downloads_provider.dart';
 import 'package:papyrus/providers/book_storage_status_controller.dart';
+import 'package:papyrus/providers/connectivity_provider.dart';
 import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/providers/preferences_provider.dart';
 import 'package:papyrus/reader/reading_defaults.dart';
@@ -229,6 +230,7 @@ class _PapyrusState extends State<Papyrus> {
   late final ReadingTimerProvider _readingTimer;
   late final ReadingTimerNotifications _timerNotifications;
   late final AuthProvider _authProvider;
+  late final ConnectivityProvider _connectivity;
   late final AcquisitionAvailabilityProvider _acquisitionAvailabilityProvider;
   late final AcquisitionDownloadsComposition _acquisitionDownloadsComposition;
   late final PreferencesProvider _preferencesProvider;
@@ -297,6 +299,12 @@ class _PapyrusState extends State<Papyrus> {
       activeApiConfig: () => _syncSettingsProvider.activeApiConfig,
     );
 
+    _connectivity = ConnectivityProvider(
+      uploads: _mediaUploadQueue,
+      availability: _acquisitionAvailabilityProvider,
+      recover: _recoverOnlineServices,
+    );
+
     _powerSyncService =
         widget._database ??
         PapyrusPowerSyncService(
@@ -316,6 +324,7 @@ class _PapyrusState extends State<Papyrus> {
             supportsStatisticsReset: () => _powerSyncService.supportsStatisticsReset,
             supportsArchivedGoalDeletion: () => _powerSyncService.supportsArchivedGoalDeletion,
             supportsTracking: () => _powerSyncService.supportsTracking,
+            supportsCompactActivity: () => _powerSyncService.supportsCompactActivity,
             trackingSchemaVersion: () => _powerSyncService.trackingSchemaVersion,
             authRepository: _authRepository,
             config: _syncSettingsProvider.activeApiConfig,
@@ -406,6 +415,7 @@ class _PapyrusState extends State<Papyrus> {
       history.routeInformationProvider = null;
     }
 
+    _connectivity.dispose();
     _timerNotifications.dispose();
     _readingTimer.dispose();
     _dataStore.removeListener(_handleFolderLibraryReady);
@@ -520,12 +530,14 @@ class _PapyrusState extends State<Papyrus> {
         await _powerSyncService.setOnline(true);
       }
 
-      if (!_switchingSyncProfile &&
+      if (mounted &&
+          !_switchingSyncProfile &&
           _activeProfileKey == profileKey &&
           _syncSettingsProvider.activeProfileKey == profileKey &&
           _authProvider.isSignedIn &&
           _authProvider.user?.userId == userId &&
           !_authProvider.isOfflineMode) {
+        _connectivity.activate(scope, _authRepository, _powerSyncService.syncStates);
         _opdsCatalogs.setScope(scope.persistenceKey);
         unawaited(_watchedFolders.activate(scope.persistenceKey));
       }
@@ -624,12 +636,31 @@ class _PapyrusState extends State<Papyrus> {
       }
     }
 
+    if (!_authProvider.isSignedIn || scope != _connectivity.scope?.persistenceKey) {
+      _connectivity.deactivate();
+    }
+
     _libraryProvider.setViewScope(_authProvider.isDeletingGuestAccount ? null : scope);
 
     // Catalogs become available once the matching database is active.
     if (_opdsCatalogs.scope != scope || _authProvider.hasOfflineAccount) {
       _opdsCatalogs.setScope(null);
     }
+  }
+
+  Future<void> _recoverOnlineServices() async {
+    final downloads = _acquisitionDownloadsComposition.provider;
+
+    await Future.wait([
+      _powerSyncService.retryTrackingDiscovery(),
+      if (_mediaUploadQueue.needsRetry) _processMediaUploads(),
+      if (_acquisitionAvailabilityProvider.retryNeeded)
+        _acquisitionAvailabilityProvider.refresh(_syncSettingsProvider.activeApiConfig.serverBaseUri, force: true)
+      else if (downloads.isConfigured) ...[
+        downloads.refreshConfiguration(),
+        downloads.refreshJobs(),
+      ],
+    ]);
   }
 
   Future<void> _refreshMediaUsage() async {
@@ -676,17 +707,7 @@ class _PapyrusState extends State<Papyrus> {
       uploadMedia: (payload) => uploadAndPersistCover(
         scope: scope,
         payload: payload,
-        uploadMedia: (payload) async {
-          try {
-            return await repository.uploadMedia(payload);
-          } on AuthApiException catch (error) {
-            if (error.statusCode == 409) {
-              throw const MediaUploadException.storageFull();
-            }
-
-            rethrow;
-          }
-        },
+        uploadMedia: (payload) => _uploadMedia(repository, payload),
         promotePendingCover: _bookImportService.promotePendingCoverFile,
         onPromotionError: (error, stackTrace) {
           FlutterError.reportError(
@@ -698,6 +719,37 @@ class _PapyrusState extends State<Papyrus> {
 
     if (identical(repository, _authRepository) && _mediaUploadQueue.activeScope == scope) {
       await _refreshMediaUsage();
+    }
+  }
+
+  Future<MediaAsset> _uploadMedia(AuthRepository repository, MediaUploadPayload payload) async {
+    await _powerSyncService.refreshBookMetadataSyncState();
+    if (_switchingSyncProfile || !identical(repository, _authRepository)) {
+      throw StateError('Upload profile changed');
+    }
+    final pendingAtStart = _powerSyncService.bookMetadataSyncState.isPending(payload.bookId);
+
+    try {
+      return await repository.uploadMedia(payload);
+    } on AuthApiException catch (error) {
+      if (error.statusCode == 409) {
+        throw const MediaUploadException.storageFull();
+      }
+
+      // An offline import can reach the media endpoint before its book row.
+      if (error.statusCode == 404) {
+        await _powerSyncService.refreshBookMetadataSyncState();
+
+        if (pendingAtStart || _powerSyncService.bookMetadataSyncState.isPending(payload.bookId)) {
+          rethrow;
+        }
+      }
+
+      if (error.statusCode >= 400 && error.statusCode < 500 && !const {401, 408, 429}.contains(error.statusCode)) {
+        throw const MediaUploadException.rejected();
+      }
+
+      rethrow;
     }
   }
 
@@ -787,6 +839,7 @@ class _PapyrusState extends State<Papyrus> {
         StreamProvider<SyncState>.value(value: _powerSyncService.syncStates, initialData: _powerSyncService.syncState),
         // Auth and UI state providers
         ChangeNotifierProvider.value(value: _authProvider),
+        ChangeNotifierProvider.value(value: _connectivity),
         ChangeNotifierProvider.value(value: _acquisitionAvailabilityProvider),
         _acquisitionDownloadsComposition.providerRegistration(),
         ChangeNotifierProvider(create: (_) => SidebarProvider()),

@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/powersync/sync_state.dart';
+import 'package:papyrus/providers/acquisition_availability_provider.dart';
+import 'package:papyrus/providers/connectivity_provider.dart';
 import 'package:papyrus/data/repositories/book_repository.dart';
 import 'package:papyrus/media/media_models.dart';
 import 'package:papyrus/media/media_storage_scope.dart';
@@ -12,6 +15,8 @@ import 'package:papyrus/models/book.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 // ignore: depend_on_referenced_packages
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+import '../auth/pending_verification_test.dart' show repository, response;
 
 class _FailingPreferences extends InMemorySharedPreferencesStore {
   _FailingPreferences() : super.empty();
@@ -70,6 +75,46 @@ void main() {
     expect(persisted?.fileMediaId, isNull);
   });
 
+  testWidgets('a failed media upload recovers without new metadata or sync events', (tester) async {
+    final queue = await _activeQueue(await SharedPreferences.getInstance());
+    final data = DataStore();
+    final book = _book();
+    final repo = repository((_) async => response({'status': 'healthy'}));
+    final availability = AcquisitionAvailabilityProvider(loadCapabilities: (_) => throw StateError('unexpected'));
+    addTearDown(availability.dispose);
+    var attempts = 0;
+
+    Future<void> process() => queue.processPending(
+      dataStore: data,
+      readBookFile: (_) async => Uint8List.fromList([1]),
+      readPendingCover: (_, _) async => null,
+      uploadMedia: (payload) async {
+        attempts++;
+
+        if (attempts == 1) {
+          throw TimeoutException('Network timeout');
+        }
+
+        return _asset(assetId: 'file', bookId: book.id, kind: payload.kind);
+      },
+    );
+
+    final connectivity = ConnectivityProvider(uploads: queue, availability: availability, recover: process);
+    addTearDown(connectivity.dispose);
+    connectivity.activate(queue.activeScope!, repo, Stream.value(const SyncState(connected: true)));
+    await tester.pump();
+    await queue.enqueueBookFile(book: book, filename: 'book.epub', contentType: 'application/epub+zip');
+    await process();
+    expect(queue.needsRetry, isTrue);
+    await tester.pump(const Duration(seconds: 4));
+    expect(attempts, 1);
+    await tester.pump(const Duration(seconds: 2));
+    expect(queue.pendingTasks, isEmpty);
+    expect(connectivity.issue, isNull);
+    await tester.pump(const Duration(minutes: 2));
+    expect(attempts, 2);
+  });
+
   test('processPending keeps quota failures visible without dropping local media', () async {
     final prefs = await SharedPreferences.getInstance();
     final repository = InMemoryBookRepository();
@@ -87,9 +132,10 @@ void main() {
       uploadMedia: (payload) async => throw const MediaUploadException.storageFull(),
     );
 
-    expect(queue.pendingTasks, hasLength(1));
     expect(queue.pendingTasks.single.status, MediaUploadTaskStatus.failed);
     expect(queue.pendingTasks.single.errorMessage, 'Storage full');
+    expect(queue.uploadProblem, MediaUploadProblem.storage);
+    expect(queue.needsRetry, isFalse);
     expect(dataStore.getBook(book.id)?.fileMediaId, isNull);
     expect(dataStore.getBook(book.id)?.filePath, 'book-1');
   });
@@ -198,7 +244,7 @@ void main() {
     expect(restoredQueue.pendingTasks, isEmpty);
   });
 
-  test('missing pending cover file leaves task pending with a local file error', () async {
+  test('missing pending cover needs an explicit retry and keeps its local file error', () async {
     final prefs = await SharedPreferences.getInstance();
     final repository = InMemoryBookRepository();
     final dataStore = DataStore(bookRepository: repository);
@@ -220,9 +266,9 @@ void main() {
     );
 
     expect(uploads, 0);
-    expect(queue.pendingTasks, hasLength(1));
-    expect(queue.pendingTasks.single.status, MediaUploadTaskStatus.pending);
     expect(queue.pendingTasks.single.errorMessage, 'Local file not found');
+    expect(queue.uploadProblem, MediaUploadProblem.file);
+    expect(queue.needsRetry, isFalse);
   });
 
   test('pending cover read failure does not block later uploads', () async {
@@ -246,10 +292,8 @@ void main() {
     );
 
     expect(uploadedBookIds, [fileBook.id]);
-    expect(queue.pendingTasks, hasLength(1));
+    expect(queue.pendingTasks.single.status, MediaUploadTaskStatus.failed);
     expect(queue.pendingTasks.single.bookId, coverBook.id);
-    expect(queue.pendingTasks.single.status, MediaUploadTaskStatus.pending);
-    expect(queue.pendingTasks.single.errorMessage, contains('pending cover read failed'));
   });
 
   test('scoped cover uploads retain the queued task after failure and drain on retry', () async {

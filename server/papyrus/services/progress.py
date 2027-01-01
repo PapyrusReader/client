@@ -1,16 +1,16 @@
 """Real activity-backed sessions and cross-device statistics."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError as PayloadError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from papyrus.core.exceptions import NotFoundError, ValidationError
-from papyrus.models import SyncBookShelf
+from papyrus.models import SyncBookShelf, SyncReadingActivity
 from papyrus.schemas.common import Pagination
 from papyrus.schemas.goal import GoalType, TimePeriod
 from papyrus.schemas.progress import (
@@ -25,8 +25,9 @@ from papyrus.schemas.progress import (
 )
 from papyrus.schemas.sync import PowerSyncCrudMutation
 from papyrus.schemas.tracking import Activity, GoalDefinition
-from papyrus.services.goal_progress import effective_activities, project_goal, union_length
-from papyrus.services.goals import activities
+from papyrus.services.activity_history import SessionQuery as SessionQuery
+from papyrus.services.activity_history import activities, reset_at, session_page, visible
+from papyrus.services.goal_progress import project_goal, union_length
 from papyrus.services.library_rows import owned_row
 from papyrus.services.sync import apply_powersync_upload_batch, lock_owner_mutations
 
@@ -56,9 +57,9 @@ def grouped_sessions(entries: list[Activity]) -> list[ReadingSession]:
 
     sessions = []
 
-    for group in groups.values():
-        first = min(group, key=lambda entry: entry.start_time)
-        last = max(group, key=lambda entry: entry.end_time)
+    for _, group in sorted(groups.items()):
+        first = min(group, key=lambda entry: (entry.start_time, entry.id))
+        last = max(group, key=lambda entry: (entry.end_time, entry.id))
         end = last.end_time
         result = session_response(first)
         result.end_time = end
@@ -80,43 +81,14 @@ def grouped_sessions(entries: list[Activity]) -> list[ReadingSession]:
     return sorted(sessions, key=lambda entry: entry.start_time, reverse=True)
 
 
-@dataclass(frozen=True)
-class SessionQuery:
-    page: int
-    limit: int
-    book_id: UUID | None
-    start_date: date | None
-    end_date: date | None
-
-    def matches(self, entry: Activity) -> bool:
-        if entry.kind != "reading":
-            return False
-
-        if self.book_id is not None and entry.book_id != self.book_id:
-            return False
-
-        if self.start_date is not None and entry.end_time.date() < self.start_date:
-            return False
-
-        return self.end_date is None or entry.start_time.date() <= self.end_date
-
-
 async def list_sessions(session: AsyncSession, user_id: UUID, query: SessionQuery) -> ReadingSessionList:
-    ledger = effective_activities(await activities(session, user_id))
-    entries = sorted(
-        (entry for entry in ledger if query.matches(entry)),
-        key=lambda entry: entry.start_time,
-        reverse=True,
-    )
-
     page, limit = query.page, query.limit
+    entries, total = await session_page(session, user_id, query)
     sessions = grouped_sessions(entries)
-    offset = (page - 1) * limit
-    total = len(sessions)
     pages = (total + limit - 1) // limit
 
     return ReadingSessionList(
-        sessions=sessions[offset : offset + limit],
+        sessions=sessions,
         pagination=Pagination(
             page=page,
             limit=limit,
@@ -240,16 +212,31 @@ def overlaps_period(activity: Activity, start: datetime, end: datetime) -> bool:
 
 
 def current_reading_streak(ledger: list[Activity], now: datetime) -> int:
+    return _streak(((row.start_time, row.end_time) for row in ledger if row.kind == "reading"), now)
+
+
+async def _stored_streak(session: AsyncSession, user_id: UUID, now: datetime) -> int:
+    cutoff = await reset_at(session, user_id)
+    row = SyncReadingActivity
+    start = func.greatest(row.started_at, cutoff) if cutoff else row.started_at
+    # Merge overlapping and adjacent checkpoints before crossing the database boundary.
+    intervals = (
+        select(func.unnest(func.range_agg(func.tstzrange(start, row.ended_at))).label("span"))
+        .where(*visible(user_id, cutoff), row.kind == "reading", row.ended_at > row.started_at, row.started_at < now)
+        .subquery()
+    )
+    rows = await session.execute(select(func.lower(intervals.c.span), func.upper(intervals.c.span)))
+    return _streak(((a, b) for a, b in rows), now)
+
+
+def _streak(intervals_in: Iterable[tuple[datetime, datetime]], now: datetime) -> int:
     """Union complete day ranges and partial boundary days without walking long activities."""
     boundaries: dict[date, list[tuple[float, float]]] = defaultdict(list)
     qualified_ranges: list[tuple[int, int]] = []
 
-    for activity in ledger:
-        if activity.kind != "reading":
-            continue
-
-        start = activity.start_time.astimezone(UTC)
-        end = min(activity.end_time, now).astimezone(UTC)
+    for left, right in intervals_in:
+        start = left.astimezone(UTC)
+        end = min(right, now).astimezone(UTC)
 
         if start >= end:
             continue
@@ -267,10 +254,14 @@ def current_reading_streak(ledger: list[Activity], now: datetime) -> int:
         if first_complete <= last_complete:
             qualified_ranges.append((first_complete, last_complete))
 
-    for day, intervals in boundaries.items():
-        if union_length(intervals) >= 300:
-            qualified_ranges.append((day.toordinal(), day.toordinal()))
+    qualified_ranges.extend(
+        (day.toordinal(), day.toordinal()) for day, intervals in boundaries.items() if union_length(intervals) >= 300
+    )
 
+    return _consecutive_days(qualified_ranges, now)
+
+
+def _consecutive_days(qualified_ranges: list[tuple[int, int]], now: datetime) -> int:
     merged: list[tuple[int, int]] = []
 
     for first, last in sorted(qualified_ranges):
@@ -287,6 +278,32 @@ def current_reading_streak(ledger: list[Activity], now: datetime) -> int:
     return 0
 
 
+def _group_readings(
+    ledger: list[Activity], start: datetime, end: datetime
+) -> tuple[dict[date, list[Activity]], dict[UUID, list[Activity]], set[UUID]]:
+    by_day: dict[date, list[Activity]] = defaultdict(list)
+    by_book: dict[UUID, list[Activity]] = defaultdict(list)
+    session_ids: set[UUID] = set()
+
+    for entry in ledger:
+        if entry.kind != "reading" or not overlaps_period(entry, start, end):
+            continue
+
+        by_book[entry.book_id].append(entry)
+        session_ids.add(entry.session_id or entry.id)
+        cursor = max(entry.start_time, start).astimezone(UTC).date()
+        stop = min(entry.end_time, end)
+
+        if entry.start_time < entry.end_time:
+            stop -= timedelta(microseconds=1)
+
+        while cursor <= stop.astimezone(UTC).date():
+            by_day[cursor].append(entry)
+            cursor += timedelta(days=1)
+
+    return by_day, by_book, session_ids
+
+
 async def statistics(
     session: AsyncSession, user_id: UUID, start_date: date | None, end_date: date | None
 ) -> ReadingStatistics:
@@ -298,12 +315,11 @@ async def statistics(
 
     start = datetime.combine(first, time.min, UTC)
     end = datetime.combine(last + timedelta(days=1), time.min, UTC)
-    ledger = await activities(session, user_id)
+    ledger = await activities(session, user_id, (start, end))
     now = datetime.now(UTC)
     total = project_goal(totals_definition(start, end), ledger, now)
-    real = effective_activities(ledger)
 
-    counted = [entry for entry in real if entry.kind == "reading" and overlaps_period(entry, start, end)]
+    by_day, by_book, session_ids = _group_readings(ledger, start, end)
 
     daily = []
     longest = streak = 0
@@ -311,9 +327,10 @@ async def statistics(
     for index in range((last - first).days + 1):
         day = start + timedelta(days=index)
         next_day = day + timedelta(days=1)
-        values = project_goal(totals_definition(day, next_day), ledger, now)
+        entries = by_day[day.date()]
+        values = project_goal(totals_definition(day, next_day), entries, now)
 
-        count = len({entry.session_id or entry.id for entry in counted if overlaps_period(entry, day, next_day)})
+        count = len({entry.session_id or entry.id for entry in entries})
 
         daily.append(
             DailyBreakdown(
@@ -330,23 +347,22 @@ async def statistics(
         else:
             streak = 0
 
-    books = {entry.book_id: entry.book_title for entry in counted}
     breakdown = []
 
-    for book_id, title in books.items():
-        values = project_goal(totals_definition(start, end, book_id), ledger, now)
+    for book_id, entries in by_book.items():
+        values = project_goal(totals_definition(start, end, book_id), entries, now)
 
         breakdown.append(
             BookBreakdown(
                 book_id=book_id,
-                title=title,
+                title=max(entries, key=lambda entry: (entry.end_time, entry.id)).book_title,
                 reading_time_minutes=values["seconds"] // 60,
                 pages_read=int(values["pages"]),
-                sessions_count=len({entry.session_id or entry.id for entry in counted if entry.book_id == book_id}),
+                sessions_count=len({entry.session_id or entry.id for entry in entries}),
             )
         )
 
-    sessions_count = len({entry.session_id or entry.id for entry in counted})
+    sessions_count = len(session_ids)
 
     return ReadingStatistics(
         period=StatisticsPeriod(start_date=first, end_date=last),
@@ -357,7 +373,7 @@ async def statistics(
             sessions_count=sessions_count,
             average_session_minutes=total["seconds"] / 60 / sessions_count if sessions_count else 0,
             reading_days=total["days"],
-            current_streak=current_reading_streak(real, now),
+            current_streak=await _stored_streak(session, user_id, now),
             longest_streak=longest,
         ),
         daily_breakdown=daily,

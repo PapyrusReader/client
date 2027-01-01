@@ -120,8 +120,8 @@ class StorageSyncController {
       return 'Signed out';
     }
 
-    if (syncState.uploadError != null || syncState.downloadError != null) {
-      return 'Error';
+    if (syncState.hasSyncError) {
+      return 'Sync delayed';
     }
 
     if (syncState.connecting) {
@@ -145,10 +145,8 @@ class StorageSyncController {
   }
 
   String? get syncNotice {
-    final error = syncState.uploadError ?? syncState.downloadError;
-
-    if (error != null) {
-      return 'Sync error: $error';
+    if (syncState.hasSyncError) {
+      return 'Changes are saved on this device. Sync will retry automatically.';
     }
 
     return syncState.hasPendingWrites ? 'Changes will sync automatically' : null;

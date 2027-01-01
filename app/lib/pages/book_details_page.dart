@@ -1,10 +1,10 @@
 import 'package:papyrus/config/page_history.dart';
 import 'package:papyrus_reader/papyrus_reader.dart';
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
 import 'package:papyrus/media/media_cache_service.dart';
@@ -498,14 +498,16 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
         );
 
         storageStatusController?.markAvailable(book.id);
-      } catch (_) {
+      } catch (error) {
         if (!mounted) {
           return;
         }
 
         setState(() {
           _isPreparingReader = false;
-          _readingError = 'Could not download this book file.';
+          _readingError = isServiceUnavailable(error)
+              ? bookDownloadUnavailableMessage
+              : 'Could not download this book file.';
         });
 
         return;
@@ -559,79 +561,6 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
     if (_provider.book != null) {
       context.pushNamed('BOOK_EDIT', pathParameters: {'bookId': _provider.book!.id});
     }
-  }
-
-  Future<void> _onDownloadBookFile() async {
-    final book = _provider.book;
-
-    if (book == null) {
-      return;
-    }
-
-    final messenger = ScaffoldMessenger.of(context);
-    final importService = context.read<BookImportService>();
-    final mediaCacheService = context.read<MediaCacheService>();
-    final downloadService = context.read<BookDownloadService>();
-
-    messenger.showSnackBar(
-      snackBarAnimationStyle: AppMotion.animationStyle(context),
-      const SnackBar(content: Text('Preparing download...')),
-    );
-
-    try {
-      final cached = await mediaCacheService.getValidCachedBookFile(book, readLocalBookFile: importService.getBookFile);
-
-      if (!mounted) {
-        return;
-      }
-
-      final bytes = cached ?? await _downloadAndCacheBookFile(book, importService, mediaCacheService);
-      final result = await downloadService.saveBookFile(book: book, bytes: bytes);
-
-      if (!mounted) {
-        return;
-      }
-
-      messenger.hideCurrentSnackBar();
-
-      if (result.saved) {
-        messenger.showSnackBar(
-          snackBarAnimationStyle: AppMotion.animationStyle(context),
-          SnackBar(content: Text('Downloaded "${book.title}"')),
-        );
-      } else {
-        messenger.showSnackBar(
-          snackBarAnimationStyle: AppMotion.animationStyle(context),
-          const SnackBar(content: Text('Download canceled')),
-        );
-      }
-    } catch (_) {
-      if (!mounted) {
-        return;
-      }
-
-      messenger.hideCurrentSnackBar();
-
-      messenger.showSnackBar(
-        snackBarAnimationStyle: AppMotion.animationStyle(context),
-        const SnackBar(content: Text('Could not download this book file.')),
-      );
-    }
-  }
-
-  Future<Uint8List> _downloadAndCacheBookFile(
-    Book book,
-    BookImportService importService,
-    MediaCacheService mediaCacheService,
-  ) {
-    final authProvider = context.read<AuthProvider>();
-
-    return mediaCacheService.ensureBookFileCached(
-      book,
-      readLocalBookFile: importService.getBookFile,
-      writeLocalBookFile: importService.storeBookFile,
-      downloadMedia: authProvider.downloadMedia,
-    );
   }
 
   void _onAddNote() async {
@@ -872,7 +801,11 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
   void _onMenuAction(String action) async {
     switch (action) {
       case 'download':
-        await _onDownloadBookFile();
+        final book = _provider.book;
+
+        if (book != null) {
+          await downloadBookFile(context, book);
+        }
       case 'delete':
         await _confirmDeleteBook();
     }

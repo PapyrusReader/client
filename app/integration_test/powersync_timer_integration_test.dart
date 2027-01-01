@@ -13,6 +13,7 @@ import 'package:papyrus/models/book.dart';
 import 'package:papyrus/powersync/papyrus_powersync_connector.dart';
 import 'package:papyrus/powersync/library_database.dart';
 import 'package:papyrus/powersync/powersync_service.dart';
+import 'package:papyrus/powersync/tracking_schema_version.dart';
 import 'package:papyrus/providers/reading_timer_provider.dart';
 import 'package:papyrus/timer/reading_timer.dart';
 import 'package:uuid/uuid.dart';
@@ -59,7 +60,7 @@ void main() {
       Future<PapyrusPowerSyncService> device(AuthRepository account, String user, String label) async {
         final service = PapyrusPowerSyncService(
           connectorFactory: () => PapyrusPowerSyncConnector(authRepository: account, config: config),
-          trackingCapability: () async => (version: 2, statisticsReset: false, archivedGoalDeletion: false),
+          trackingCapability: () => fetchTrackingCapability(config),
           pathResolver: (mode, profile, user) async => '${root.path}/$label-${mode.name}-$user.db',
         );
 

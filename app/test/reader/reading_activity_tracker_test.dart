@@ -31,6 +31,8 @@ class RecordingRepository implements TrackingRepository {
     Book? previousBook,
     ReadingActivity? readerCompletion,
     String? readerBookId,
+    String? readerSessionId,
+    bool finishReaderInterval = false,
     Map<String, dynamic>? readerPatch,
   }) async {
     attemptedIds.add(activities.map((activity) => activity.id).toList());

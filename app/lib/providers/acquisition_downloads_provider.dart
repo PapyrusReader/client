@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:papyrus/acquisition/acquisition_downloads_gateway.dart';
+import 'package:papyrus/auth/auth_api_client.dart';
 
 export 'package:papyrus/acquisition/acquisition_downloads_gateway.dart';
 import 'package:papyrus/acquisition/acquisition_models.dart';
@@ -210,7 +211,10 @@ class AcquisitionDownloadsProvider extends ChangeNotifier with WidgetsBindingObs
       _error = null;
     } catch (error) {
       if (_isCurrent(gateway, generation)) {
-        _endpoints = const [];
+        if (!isServiceUnavailable(error)) {
+          _endpoints = const [];
+        }
+
         _error = configurationErrorMessage(error);
       }
     }
@@ -229,33 +233,15 @@ class AcquisitionDownloadsProvider extends ChangeNotifier with WidgetsBindingObs
 
     final generation = _generation;
     final jobStateRevision = _jobStateRevision;
+    var serviceUnavailable = false;
+    _pollTimer?.cancel();
     _isLoadingJobs = true;
     _notifyListeners();
 
     try {
-      const limit = 100;
-      final jobs = <AcquisitionJob>[];
-      var offset = 0;
-      var total = 0;
+      final jobs = await _loadJobs(gateway, generation);
 
-      do {
-        final page = await gateway.listJobs(limit: limit, offset: offset);
-
-        if (!_isCurrent(gateway, generation)) {
-          return;
-        }
-
-        jobs.addAll(page.items);
-        total = page.total;
-
-        if (page.items.isEmpty) {
-          break;
-        }
-
-        offset += page.items.length;
-      } while (offset < total);
-
-      if (_jobStateRevision != jobStateRevision) {
+      if (!_isCurrent(gateway, generation) || _jobStateRevision != jobStateRevision) {
         return;
       }
 
@@ -264,15 +250,37 @@ class AcquisitionDownloadsProvider extends ChangeNotifier with WidgetsBindingObs
       _error = null;
     } catch (error) {
       if (_isCurrent(gateway, generation)) {
+        serviceUnavailable = isServiceUnavailable(error);
         _error = jobRefreshErrorMessage(error);
       }
     } finally {
       if (_isCurrent(gateway, generation)) {
         _isLoadingJobs = false;
-        _schedulePolling();
+
+        // Connectivity recovery refreshes jobs once the server responds again.
+        if (!serviceUnavailable) {
+          _schedulePolling();
+        }
+
         _notifyListeners();
       }
     }
+  }
+
+  Future<List<AcquisitionJob>> _loadJobs(AcquisitionDownloadsGateway gateway, int generation) async {
+    const limit = 100;
+    final jobs = <AcquisitionJob>[];
+
+    while (_isCurrent(gateway, generation)) {
+      final page = await gateway.listJobs(limit: limit, offset: jobs.length);
+      jobs.addAll(page.items);
+
+      if (page.items.isEmpty || jobs.length >= page.total) {
+        break;
+      }
+    }
+
+    return jobs;
   }
 
   Future<void> searchRemote(String query, {List<String>? endpointIds}) async {

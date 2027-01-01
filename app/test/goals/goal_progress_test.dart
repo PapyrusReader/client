@@ -7,6 +7,38 @@ import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
 
 void main() {
+  test('a compact page spanning local midnight credits each timeline day separately', () {
+    final start = DateTime.utc(2026, 1, 1, 22, 59, 50);
+    final end = start.add(const Duration(seconds: 20));
+    final goal = ReadingGoal(
+      id: 'g',
+      type: GoalType.pages,
+      targetValue: 10,
+      period: GoalPeriod.weekly,
+      startDate: DateTime.utc(2025, 12, 29),
+      endDate: DateTime.utc(2026, 1, 5),
+      timezone: 'Europe/Berlin',
+    );
+    final entry = ReadingActivity(
+      id: 'r',
+      bookId: 'b',
+      bookTitle: 'Book',
+      startTime: start,
+      endTime: end,
+      createdAt: end,
+      source: 'reader',
+      coverage: const [
+        PageCoverage(key: 'p', start: 0, end: 1, pagesPerUnit: 1, creditOffsets: [10000000, 0]),
+      ],
+    );
+    final progress = projectGoal(goal, [entry], end, collectContributions: true);
+    expect(progress.pagesFor(entry), 2);
+    expect(progress.contributionsByDay, hasLength(2));
+    for (final day in progress.contributionsByDay.keys) {
+      expect(progress.pagesFor(entry, day: day), 1);
+    }
+  });
+
   final fixtures = jsonDecode(File('test/goals/fixtures/projections.json').readAsStringSync()) as List;
 
   for (final fixture in fixtures.cast<Map<String, dynamic>>()) {

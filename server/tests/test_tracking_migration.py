@@ -54,6 +54,26 @@ async def test_tracking_upgrade_preserves_library_and_matches_metadata(db_sessio
     await db_session.flush()
     await db_session.run_sync(lambda session: migrate(session, revision.upgrade))
 
+    index_path = path.with_name("59bda682341c_index_reading_activity.py")
+    index_spec = importlib.util.spec_from_file_location("activity_index", index_path)
+    index_revision = importlib.util.module_from_spec(index_spec)
+    index_spec.loader.exec_module(index_revision)
+    from sqlalchemy import text
+
+    activity_id = uuid4()
+    await db_session.execute(
+        text("""
+        INSERT INTO reading_activities(id, owner_user_id, payload) VALUES
+        (:id, :owner, jsonb_build_object('book_id', CAST(:book AS text), 'start_time','2026-01-01T10:00:00+02:00',
+          'end_time','2026-01-01T08:01:00Z'))
+        """),
+        {"id": activity_id, "owner": owner.user_id, "book": str(identifier)},
+    )
+    await db_session.run_sync(lambda session: migrate(session, index_revision.upgrade))
+    indexed = (await db_session.execute(text("SELECT id, book_id, started_at, ended_at FROM reading_activities"))).one()
+    assert indexed.id == activity_id and indexed.book_id == identifier
+    assert (indexed.ended_at - indexed.started_at).total_seconds() == 60
+
     differences = await db_session.run_sync(
         lambda session: compare_metadata(MigrationContext.configure(session.connection()), Base.metadata)
     )

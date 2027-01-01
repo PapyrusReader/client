@@ -38,7 +38,7 @@ class GoalProgress {
   /// Eligible intervals in Unix microseconds, used for presentation only.
   final Map<String, List<(int, int)>> activityIntervals;
 
-  final Map<String, double> pageCredits;
+  final Map<String, Map<DateTime, double>> pageCredits;
   final bool hasOverlappingTime;
   final bool hasCreationCutoff;
 
@@ -61,9 +61,16 @@ class GoalProgress {
       ? (qualifiedDays.toList()..sort()).take(goal.targetValue).toSet()
       : qualifiedDays;
 
-  double pagesFor(ReadingActivity activity) => activity.constituentIds.isEmpty
-      ? pageCredits[activity.id] ?? 0
-      : activity.constituentIds.fold(0.0, (total, id) => total + (pageCredits[id] ?? 0));
+  double pagesFor(ReadingActivity activity, {DateTime? day}) {
+    final ids = activity.constituentIds.isEmpty ? [activity.id] : activity.constituentIds;
+    var total = 0.0;
+    for (final id in ids) {
+      final credits = pageCredits[id];
+      if (credits == null) continue;
+      total += day == null ? credits.values.fold(0.0, (total, value) => total + value) : credits[day] ?? 0;
+    }
+    return total;
+  }
 
   int secondsForDay(Iterable<ReadingActivity> entries, GoalRange day) {
     final start = day.start.microsecondsSinceEpoch;
@@ -304,7 +311,7 @@ class _GoalProjection {
   final counted = <ReadingActivity>[];
   final activityIntervals = <String, List<(int, int)>>{};
   var hasCreationCutoff = false;
-  final pageCredits = <String, double>{};
+  final pageCredits = <String, Map<DateTime, double>>{};
   late double remainingPages = goal.targetValue.toDouble();
   var pageCount = 0.0;
   var estimated = false;
@@ -321,8 +328,8 @@ class _GoalProjection {
         continue;
       }
 
-      // Pages and completions use a single instant. Time can span several days
-      // and rule revisions even when the end of the session is ineligible.
+      // An interval can cross rule changes. Check page exposure instants
+      // separately from the elapsed reading time.
       final creditedPoint = _recordPoint(activity);
       final creditedTime = activity.kind == 'reading' && _recordTime(activity);
 
@@ -348,7 +355,7 @@ class _GoalProjection {
         ? activity.endTime.subtract(const Duration(microseconds: 1))
         : activity.endTime;
 
-    if (!_eligibleAt(point)) {
+    if (!_eligibleAt(point) && activity.coverage.isEmpty) {
       return false;
     }
 
@@ -361,8 +368,31 @@ class _GoalProjection {
       return false;
     }
 
-    _recordPages(activity, GoalCalendar.midnight(point, goal.timezone));
-    return activity.pages > 0 || activity.coverage.isNotEmpty;
+    return _recordExposures(activity, point);
+  }
+
+  bool _recordExposures(ReadingActivity activity, DateTime point) {
+    final byDay = <DateTime, List<PageCoverage>>{};
+
+    for (final extent in activity.coverage) {
+      final days = {
+        for (final instant in extent.credits(point))
+          if (!instant.isBefore(activity.startTime) && _eligibleAt(instant))
+            GoalCalendar.midnight(instant, goal.timezone),
+      };
+
+      for (final day in days) {
+        byDay.putIfAbsent(day, () => []).add(extent);
+      }
+    }
+
+    if (activity.pages > 0) byDay.putIfAbsent(GoalCalendar.midnight(point, goal.timezone), () => []);
+
+    for (final day in byDay.entries) {
+      _recordPages(activity, day.key, day.value);
+    }
+
+    return byDay.isNotEmpty;
   }
 
   void _recordCompletion(ReadingActivity activity, DateTime point) {
@@ -378,10 +408,10 @@ class _GoalProjection {
     }
   }
 
-  void _recordPages(ReadingActivity activity, DateTime day) {
+  void _recordPages(ReadingActivity activity, DateTime day, List<PageCoverage> extents) {
     var added = activity.pages.toDouble();
 
-    for (final coverage in activity.coverage) {
+    for (final coverage in extents) {
       final bookRange = coverage.bookRange(activity.bookId);
       final extent = bookRange ?? coverage;
       final key = '${day.toIso8601String()}:${activity.bookId}:${extent.key}';
@@ -402,7 +432,7 @@ class _GoalProjection {
       _creditPages(activity, day, added);
     } else if (collectPageCredits && added > 0) {
       // The activity table needs each entry's share of the deduplicated daily total.
-      pageCredits[activity.id] = added;
+      pageCredits.putIfAbsent(activity.id, () => {})[day] = added;
     }
   }
 
@@ -415,7 +445,7 @@ class _GoalProjection {
     remainingPages = normalizePageCount(remainingPages - credit);
 
     if (collectContributions) {
-      pageCredits[activity.id] = credit;
+      pageCredits.putIfAbsent(activity.id, () => {})[day] = credit;
       contributions.putIfAbsent(day, () => []).add(activity);
     }
   }

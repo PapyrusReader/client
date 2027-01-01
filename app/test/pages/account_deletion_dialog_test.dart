@@ -389,7 +389,7 @@ void main() {
     expect(find.text('Your library'), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
     expect(auth.isSignedIn, isTrue);
-    expect(storage.value, 'restored-refresh');
+    expect(await TokenStore(storage).readRefreshToken(), 'restored-refresh');
     expect(find.byType(LoginPage), findsNothing);
     expect(requests.where((request) => request.url.path.endsWith('/cancel')), hasLength(1));
   });
@@ -454,7 +454,7 @@ void main() {
     expect(find.text('Your library'), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
     expect(auth.isSignedIn, isTrue);
-    expect(storage.value, 'restored-refresh');
+    expect(await TokenStore(storage).readRefreshToken(), 'restored-refresh');
     expect(requests.where((request) => request.url.path.endsWith('/exchange-code')), hasLength(1));
     expect(find.byType(LoginPage), findsNothing);
     expect(find.byType(AlertDialog), findsNothing);
@@ -469,7 +469,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(requests.where((request) => request.url.path.endsWith('/cancel')), hasLength(1));
     expect(auth.isSignedIn, isTrue);
-    expect(storage.value, 'restored-refresh');
+    expect(await TokenStore(storage).readRefreshToken(), 'restored-refresh');
     expect(find.text('Your library'), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
   });

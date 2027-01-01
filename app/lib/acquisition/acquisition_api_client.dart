@@ -21,16 +21,20 @@ class AcquisitionApiClient {
   }
 
   Future<AcquisitionCapabilities> capabilities(String accessToken) async {
-    final response = await _httpClient.get(
-      config.endpoint('/acquisition/capabilities'),
-      headers: _headers(accessToken),
-    );
+    final response = await _httpClient
+        .get(
+          config.endpoint('/acquisition/capabilities'),
+          headers: _headers(accessToken),
+        )
+        .timeout(const Duration(seconds: 15));
 
     return AcquisitionCapabilities.fromJson(_decodeObject(response));
   }
 
   Future<List<AcquisitionEndpoint>> listEndpoints(String accessToken) async {
-    final response = await _httpClient.get(config.endpoint('/acquisition/endpoints'), headers: _headers(accessToken));
+    final response = await _httpClient
+        .get(config.endpoint('/acquisition/endpoints'), headers: _headers(accessToken))
+        .timeout(const Duration(seconds: 15));
     return _decodeList(response).map(AcquisitionEndpoint.fromJson).toList();
   }
 
@@ -182,7 +186,7 @@ class AcquisitionApiClient {
 
   Future<AcquisitionJobPage> listJobs({required String accessToken, int limit = 50, int offset = 0}) async {
     final uri = config.endpoint('/acquisition/jobs').replace(queryParameters: {'limit': '$limit', 'offset': '$offset'});
-    final response = await _httpClient.get(uri, headers: _headers(accessToken));
+    final response = await _httpClient.get(uri, headers: _headers(accessToken)).timeout(const Duration(seconds: 15));
     return AcquisitionJobPage.fromJson(_decodeObject(response));
   }
 
@@ -267,6 +271,10 @@ class AcquisitionApiClient {
   };
 
   Map<String, dynamic> _decodeObject(http.Response response) {
+    if (response.statusCode >= 500 && !response.body.trimLeft().startsWith('{')) {
+      throw AuthApiException(statusCode: response.statusCode, message: AuthApiClient.serverUnavailableMessage);
+    }
+
     final decoded = response.body.isEmpty ? <String, dynamic>{} : jsonDecode(response.body) as Map<String, dynamic>;
 
     if (response.statusCode >= 200 && response.statusCode < 300) {

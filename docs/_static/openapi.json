@@ -3929,6 +3929,11 @@
             "title": "Supports Archived Goal Deletion",
             "type": "boolean"
           },
+          "supports_compact_activity": {
+            "default": true,
+            "title": "Supports Compact Activity",
+            "type": "boolean"
+          },
           "supports_statistics_reset": {
             "default": true,
             "title": "Supports Statistics Reset",
