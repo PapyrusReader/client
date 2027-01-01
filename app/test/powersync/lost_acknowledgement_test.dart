@@ -10,6 +10,8 @@ import 'package:papyrus/auth/token_store.dart';
 import 'package:papyrus/models/annotation.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/note.dart';
+import 'package:papyrus/models/reading_activity.dart';
+import 'package:papyrus/powersync/tracking_schema_version.dart';
 import 'package:papyrus/powersync/papyrus_powersync_connector.dart';
 import 'package:papyrus/powersync/powersync_service.dart';
 import 'package:uuid/uuid.dart';
@@ -83,8 +85,15 @@ void main() {
 
         userId = session.user.userId;
 
-        final service = PapyrusPowerSyncService(
-          connectorFactory: () => PapyrusPowerSyncConnector(authRepository: repository, config: config),
+        late final PapyrusPowerSyncService service;
+        service = PapyrusPowerSyncService(
+          trackingCapability: () => fetchTrackingCapability(config),
+          connectorFactory: () => PapyrusPowerSyncConnector(
+            authRepository: repository,
+            config: config,
+            trackingSchemaVersion: () => service.trackingSchemaVersion,
+            supportsCompactActivity: () => service.supportsCompactActivity,
+          ),
           pathResolver: (_, _, _) async => '${directory.path}/$label.db',
         );
 
@@ -153,6 +162,43 @@ void main() {
         final saved = snapshot.annotations.where((item) => item.bookId == book.id).single;
         expect(saved.id, annotation.id);
         expect(saved.selectedText, annotation.selectedText);
+      }
+
+      expect(first.supportsCompactActivity, isTrue);
+      final start = DateTime.now().toUtc().subtract(const Duration(minutes: 1));
+      final session = const Uuid().v4();
+      final samples = [
+        for (var i = 0; i < 2; i++)
+          ReadingActivity(
+            id: const Uuid().v4(),
+            sessionId: session,
+            bookId: book.id,
+            bookTitle: book.title,
+            source: 'reader',
+            startTime: start.add(Duration(seconds: i * 10)),
+            endTime: start.add(Duration(seconds: (i + 1) * 10)),
+            createdAt: DateTime.now().toUtc(),
+            coverage: const [PageCoverage(key: 'page', start: 0, end: 1, pagesPerUnit: 1)],
+          ),
+      ];
+      await withholdResponse();
+      await first.trackingRepository.commitTracking(
+        activities: samples,
+        readerSessionId: session,
+        finishReaderInterval: true,
+      );
+      await second
+          .watchLibrary()
+          .firstWhere((library) => library.activities.any((item) => item.id == samples.first.id))
+          .timeout(deadline);
+      await first.syncStates.firstWhere((state) => state.hasPendingWrites).timeout(deadline);
+      await dropResponseAndRecover();
+      expect(writer.uploads[samples.first.id], greaterThanOrEqualTo(2));
+      for (final device in [first, second]) {
+        final snapshot = await device.watchLibrary().firstWhere((value) => value.isLoaded).timeout(deadline);
+        final saved = snapshot.activities.singleWhere((item) => item.sessionId == session);
+        expect(saved.seconds, 20);
+        expect(saved.coverage.single.creditOffsets, [10000000, 0]);
       }
 
       final kept = Note(

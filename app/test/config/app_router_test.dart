@@ -498,6 +498,54 @@ void main() {
     expect(appRouter.redirectForPath('/library/books'), isNull);
   });
 
+  test('a cold start opens the saved account library before the server is reachable', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final storage = verification.MemoryStorage()..value = 'legacy-refresh';
+    final account = verification.tokens();
+    (account['user'] as Map)['role'] = 'admin';
+    final first = verification.repository((_) async => verification.response(account), storage: storage);
+    await first.bootstrap();
+
+    var online = false;
+    final repository = verification.repository((request) async {
+      if (!online) {
+        throw TimeoutException('No connection');
+      }
+
+      if (request.url.path.endsWith('/logout')) {
+        return verification.response({});
+      }
+
+      expect(jsonDecode(request.body)['refresh_token'], 'refresh-alice');
+      return verification.response(account);
+    }, storage: storage);
+
+    final auth = AuthProvider(prefs, repository: repository, bootstrapOnCreate: false);
+    addTearDown(auth.dispose);
+    await auth.bootstrap();
+    final router = await _buildRouter(authProvider: auth, prefs: prefs);
+    expect(router.redirectForPath('/startup?from=%2F'), '/library/books');
+    expect(router.redirectForPath('/library/read/book-1'), isNull);
+    expect(auth.isOfflineMode, isFalse);
+    expect(auth.user?.userId, 'alice');
+    expect(auth.user?.isAdmin, isFalse);
+    expect(repository.tokenStore.accessToken, isNull);
+    await expectLater(
+      auth.withFreshAccessToken((_) async => fail('Offline request')),
+      throwsA(isA<TimeoutException>()),
+    );
+    expect(await auth.refresh(), isFalse);
+    expect(auth.user?.userId, 'alice');
+    expect(auth.isSignedIn, isTrue);
+
+    online = true;
+    expect(await auth.withFreshAccessToken((token) async => token), 'access-alice');
+    expect(auth.user?.isAdmin, isTrue);
+    await auth.signOut();
+    expect(storage.value, isNull);
+    expect(router.redirectForPath('/library/books'), '/');
+  });
+
   test('offline mode bypasses protected-route auth redirect', () async {
     final prefs = await SharedPreferences.getInstance();
     final provider = AuthProvider(prefs, repository: FakeAuthRepository(), bootstrapOnCreate: false);

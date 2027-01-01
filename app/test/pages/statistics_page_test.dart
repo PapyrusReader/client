@@ -1,12 +1,15 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:intl/intl.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/goals/goal_calendar.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/widgets/book/private_book_cover.dart';
 import 'package:papyrus/widgets/goals/reading_activity_heatmap.dart';
+import 'package:papyrus/widgets/shared/app_date_picker.dart';
 import 'package:papyrus/widgets/statistics/statistics_activity_tab.dart';
 import 'package:papyrus/widgets/statistics/activity_search_filter.dart';
 import 'package:papyrus/widgets/statistics/book_statistics_sheet.dart';
@@ -457,8 +460,7 @@ void _periodControls() {
       await tester.tap(custom);
       await tester.pumpAndSettle();
       final dates = tester.widget<DateRangePickerDialog>(find.byType(DateRangePickerDialog)).initialDateRange!;
-      final format = DateFormat.MMMd();
-      final label = '${format.format(dates.start)} – ${format.format(dates.end)}';
+      final label = formatDateRangeLabel(dates.start, dates.end);
       await tester.tap(find.text('Apply').last);
       await tester.pumpAndSettle();
 
@@ -474,7 +476,8 @@ void _periodControls() {
       expect(find.textContaining('·'), findsNothing);
       final clear = find.byTooltip('Clear dates');
       expect(tester.getRect(range).contains(tester.getCenter(clear)), isTrue);
-      expect(tester.getRect(clear).left, greaterThanOrEqualTo(tester.getRect(find.text(label)).right));
+      final buttonLabel = find.descendant(of: range, matching: find.text(label));
+      expect(tester.getRect(clear).left, greaterThanOrEqualTo(tester.getRect(buttonLabel).right));
       await tester.tap(clear);
       await tester.pumpAndSettle();
       expect(clear, findsNothing);
@@ -490,6 +493,13 @@ void _periodControls() {
 }
 
 void main() {
+  setUpAll(() async {
+    // The test font overflows the phone picker when both dates include a year.
+    final flutterRoot = Platform.environment['FLUTTER_ROOT']!;
+    final font = File('$flutterRoot/bin/cache/artifacts/material_fonts/Roboto-Regular.ttf');
+    await (FontLoader('Roboto')..addFont(Future.value(ByteData.sublistView(font.readAsBytesSync())))).load();
+  });
+
   testWidgets('heatmap outlines the inclusive date range, a single day and then clears', _heatmapSelection);
   group('Activity navigation', _activityNavigation);
   group('Reading by book', _bookStatistics);

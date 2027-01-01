@@ -8,13 +8,15 @@ import 'package:papyrus/goals/goal_progress.dart';
 import 'package:papyrus/goals/reading_activity_calendar.dart';
 import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/reading_goal.dart';
+import 'package:papyrus/powersync/activity_days.dart';
+import 'package:papyrus/powersync/activity_index.dart';
 import 'package:powersync/powersync.dart';
 import 'package:sqlite_async/sqlite_async.dart';
 
 // The staging overlay has the same precedence as the library snapshot, including deletions.
 const _ledger = '''
   staged AS (
-    SELECT row_id AS id, payload, deleted FROM tracking_staging WHERE table_name = 'reading_activities'
+    SELECT row_id AS id, payload, deleted FROM tracking_staging WHERE table_name IN ('reading_activities','reader_draft')
   ),
   ledger AS (
     SELECT id, payload FROM reading_activities WHERE id NOT IN (SELECT id FROM staged)
@@ -22,20 +24,10 @@ const _ledger = '''
   )
 ''';
 
-// SQLite's fractional datetime conversion rounds to milliseconds. Keep the
-// fractional digits separate so midnight and reset boundaries stay exact.
-String _micros(String field) =>
-    """
-  (CAST(strftime('%s', substr($field,1,19) ||
-    CASE WHEN substr($field,-6,1) IN ('+', '-') THEN substr($field,-6) ELSE 'Z' END) AS INTEGER) * 1000000
-    + CASE WHEN substr($field,20,1) = '.' THEN
-      CAST(round(CAST('0.' || substr($field,21,6) AS REAL) * 1000000) AS INTEGER) ELSE 0 END)
-""";
-
 DateTime _instant(Object? micros) => DateTime.fromMicrosecondsSinceEpoch(micros as int, isUtc: true);
 
 class _Query {
-  _Query(DateTime? cutoff, {ActivityQuery? query, String? bookId}) {
+  _Query(DateTime? cutoff, {ActivityQuery? query, String? bookId, GoalRange? range, Set<String>? ids}) {
     final conditions = <String>[];
     void restrict(Iterable<String>? ids) {
       if (ids == null) return;
@@ -61,29 +53,34 @@ class _Query {
       'completed' => "kind = 'completion'",
       _ => '1',
     };
+    if (range != null) {
+      conditions.add('t1 >= ? AND t0 < ? AND t1 <= ? + (SELECT max(t1-t0) FROM activity_index)');
+      args.addAll([
+        range.start.microsecondsSinceEpoch,
+        range.end.microsecondsSinceEpoch,
+        range.end.microsecondsSinceEpoch,
+      ]);
+    }
+
+    if (ids != null) {
+      conditions.add('id IN (SELECT value FROM json_each(?))');
+      args.add(jsonEncode(ids.toList()));
+    }
+
     sql =
         """
-      WITH RECURSIVE $_ledger,
-      fields AS (
-        SELECT id, payload, json_extract(payload,'\$.book_id') book,
-          json_extract(payload,'\$.start_time') t0, json_extract(payload,'\$.end_time') t1,
-          coalesce(json_extract(payload,'\$.kind'),'reading') kind,
-          coalesce(json_extract(payload,'\$.source'),'manual') source
-        FROM ledger
-      ),
-      bounds AS (SELECT ? AS cutoff),
-      scoped AS MATERIALIZED (
-        SELECT id, payload, book, kind, source, max(${_micros('t0')},cutoff) started, ${_micros('t1')} ended
-        FROM fields, bounds WHERE ${conditions.isEmpty ? '1' : conditions.join(' AND ')}
-      ),
-      eligible AS (SELECT * FROM scoped, bounds WHERE ended > cutoff),
+      WITH RECURSIVE bounds AS (SELECT ? AS cutoff),
       reversed AS (
-        SELECT json_extract(payload,'\$.correction_of') original FROM eligible WHERE kind = 'reversal'
+        SELECT original FROM effective_activity,bounds
+        WHERE original IS NOT NULL AND kind='reversal' AND t1 > cutoff
       ),
-      filtered AS (
-        SELECT *, ended - (kind = 'reading' AND started < ended) point
-        FROM eligible WHERE kind != 'reversal' AND $source AND
-          id ${corrected ? 'IN' : 'NOT IN'} (SELECT original FROM reversed WHERE original IS NOT NULL)
+      filtered AS NOT MATERIALIZED (
+        SELECT id, payload, book, kind, source, max(t0,cutoff) started,t1 ended,cutoff,
+          t1 - (kind='reading' AND t0<t1) point,session,device
+        FROM effective_activity,bounds
+        WHERE t1>cutoff AND kind != 'reversal' AND $source AND
+          id ${corrected ? 'IN' : 'NOT IN'} (SELECT original FROM reversed)
+          ${conditions.isEmpty ? '' : 'AND ${conditions.join(" AND ")}'}
       )
     """;
   }
@@ -95,13 +92,14 @@ class _Query {
 // Calendar days can have 23 or 25 hours. Use the same timezone boundaries
 // as goals, independent of the database host's local time zone.
 String _days(GoalRange range, String timezone) {
+  int utcDay(int us) => (us - us % Duration.microsecondsPerDay) ~/ Duration.microsecondsPerDay;
   final values = <List<int>>[];
   var day = GoalCalendar.midnight(range.start, timezone);
   while (day.isBefore(range.end)) {
     final next = GoalCalendar.nextDay(day, timezone);
     final lo = (day.isBefore(range.start) ? range.start : day).microsecondsSinceEpoch;
     final hi = (next.isAfter(range.end) ? range.end : next).microsecondsSinceEpoch;
-    for (var bin = lo ~/ Duration.microsecondsPerDay; bin <= (hi - 1) ~/ Duration.microsecondsPerDay; bin++) {
+    for (var bin = utcDay(lo); bin <= utcDay(hi - 1); bin++) {
       values.add([day.microsecondsSinceEpoch, lo, hi, bin]);
     }
     day = next;
@@ -111,26 +109,27 @@ String _days(GoalRange range, String timezone) {
 
 // Match by UTC day first, then clip to the exact local boundary. A direct
 // range join compares every activity with every calendar day.
-const _calendar = r"""
+final _calendar =
+    """
   bins AS MATERIALIZED (
-    SELECT json_extract(value,'$[0]') day, json_extract(value,'$[1]') lo,
-      json_extract(value,'$[2]') hi, json_extract(value,'$[3]') bin
+    SELECT json_extract(value,'\$[0]') day, json_extract(value,'\$[1]') lo,
+      json_extract(value,'\$[2]') hi, json_extract(value,'\$[3]') bin
     FROM json_each(?)
   ),
   span AS (SELECT min(lo) start, max(hi) stop FROM bins),
   pieces AS (
-    SELECT filtered.*, max(CASE WHEN kind='reading' THEN started ELSE ended END,start) / 86400000000 bin,
-           min(point,stop-1) / 86400000000 last_bin
+    SELECT filtered.*, ${activityDaySql("max(CASE WHEN kind='reading' THEN started ELSE ended END,start)")} bin,
+           ${activityDaySql('min(point,stop-1)')} last_bin
     FROM filtered, span WHERE point >= start AND (started < stop OR ended < stop)
     UNION ALL
-    SELECT id,payload,book,kind,source,started,ended,cutoff,point,bin+1,last_bin FROM pieces WHERE bin < last_bin
+    SELECT id,payload,book,kind,source,started,ended,cutoff,point,session,device,bin+1,last_bin FROM pieces WHERE bin < last_bin
   )
 """;
 
-const _dayJoin =
+final _dayJoin =
     """
   pieces JOIN bins USING(bin)
-  WHERE max(CASE WHEN kind='reading' THEN started ELSE ended END,lo)/86400000000 = bin AND $_overlap
+  WHERE ${activityDaySql("max(CASE WHEN kind='reading' THEN started ELSE ended END,lo)")} = bin AND $_overlap
 """;
 
 const _overlap = """
@@ -139,17 +138,32 @@ const _overlap = """
 """;
 
 class LocalActivityHistory implements ActivityRepository {
-  LocalActivityHistory(this.database, this.cutoff, this.checkActive);
+  LocalActivityHistory(this.database, this.cutoff, this.checkActive, {this.projection});
+
+  final ActivityIndex? projection;
 
   final PowerSyncDatabase database;
   final DateTime? cutoff;
   final void Function() checkActive;
+  late final days = ActivityDays(database, cutoff, checkActive, (range) => entries(range: range));
 
   Future<T> _read<T>(Future<T> Function(SqliteReadContext) load) async {
     checkActive();
+    await projection?.prepare();
     final value = await database.readTransaction(load);
     checkActive();
     return value;
+  }
+
+  Future<void> refresh(String timezone) async {
+    await projection?.prepare();
+    await days.refresh(timezone);
+  }
+
+  Future<T> _calendarRead<T>(String zone, Future<T> Function(SqliteReadContext) load) async {
+    checkActive();
+    await days.waitForChanges(zone);
+    return _read(load);
   }
 
   Future<List<ReadingActivity>> _entries(List<Map<String, Object?>> rows) {
@@ -167,8 +181,12 @@ class LocalActivityHistory implements ActivityRepository {
   });
 
   Future<({Set<String> books, List<ReadingActivity> completions})> index(SqliteReadContext tx) async {
-    final rows = await tx.getAll(
-      """
+    // The first library snapshot can open before an old ledger is indexed.
+    // Read the original rows until the last batch commits in this snapshot.
+    final building = (await tx.get('SELECT cursor FROM activity_calendar'))['cursor'] != null;
+    final rows = building
+        ? await tx.getAll(
+            """
       WITH $_ledger
       SELECT DISTINCT CASE WHEN coalesce(json_extract(payload,'\$.kind'), 'reading') != 'reversal'
         THEN json_extract(payload,'\$.book_id') END book,
@@ -176,10 +194,26 @@ class LocalActivityHistory implements ActivityRepository {
           (json_extract(payload,'\$.kind') = 'reversal' AND json_extract(payload,'\$.correction_of') IN
             (SELECT id FROM ledger WHERE json_extract(payload,'\$.kind') = 'completion'))
           THEN payload END completion
-      FROM ledger WHERE ? IS NULL OR ${_micros(r"json_extract(payload,'$.end_time')")} > ?
+      FROM ledger WHERE ? IS NULL OR ${activityMicros(r"json_extract(payload,'$.end_time')")} > ?
     """,
-      [cutoff?.microsecondsSinceEpoch, cutoff?.microsecondsSinceEpoch],
-    );
+            [cutoff?.microsecondsSinceEpoch, cutoff?.microsecondsSinceEpoch],
+          )
+        : await tx.getAll(
+            """
+      WITH RECURSIVE books(book) AS (
+        SELECT min(book) FROM effective_activity WHERE kind!='reversal' AND t1 > ?1
+        UNION ALL
+        SELECT (SELECT min(a.book) FROM effective_activity a
+          WHERE a.book>books.book AND a.kind!='reversal' AND a.t1>?1)
+        FROM books WHERE books.book IS NOT NULL
+      )
+      SELECT book,NULL completion FROM books WHERE book IS NOT NULL
+      UNION ALL SELECT NULL,payload FROM effective_activity
+      WHERE t1 > ?1 AND kind IN ('completion','reversal') AND (kind='completion' OR original IN
+        (SELECT id FROM effective_activity WHERE kind IN ('completion','reversal') AND kind='completion'))
+    """,
+            [cutoff?.microsecondsSinceEpoch ?? -8640000000000000],
+          );
     return (
       books: {
         for (final row in rows)
@@ -194,17 +228,8 @@ class LocalActivityHistory implements ActivityRepository {
 
   @override
   Future<List<ReadingActivity>> entries({GoalRange? range, String? bookId, Set<String>? ids}) => _read((tx) async {
-    final q = _Query(cutoff, bookId: bookId);
-    final where = <String>['1'];
-    if (range != null) {
-      where.add('started < ? AND ended >= ?');
-      q.args.addAll([range.end.microsecondsSinceEpoch, range.start.microsecondsSinceEpoch]);
-    }
-    if (ids != null) {
-      where.add('id IN (SELECT value FROM json_each(?))');
-      q.args.add(jsonEncode(ids.toList()));
-    }
-    final rows = await tx.getAll('${q.sql} SELECT payload FROM filtered WHERE ${where.join(' AND ')}', q.args);
+    final q = _Query(cutoff, bookId: bookId, range: range, ids: ids);
+    final rows = await tx.getAll('${q.sql} SELECT payload FROM filtered', q.args);
     return _entries(rows);
   });
 
@@ -214,14 +239,14 @@ class LocalActivityHistory implements ActivityRepository {
     final rows = await tx.getAll(
       """
       ${q.sql}, sessions AS (
-        SELECT *, CASE WHEN (source='reader' OR json_extract(payload,'\$.device_type')='physical_timer')
-          THEN json_extract(payload,'\$.session_id') END sid FROM filtered WHERE kind='reading'
+        SELECT id,book,started,ended, CASE WHEN (source='reader' OR device='physical_timer')
+          THEN session END sid FROM filtered WHERE kind='reading'
       ), recent AS (
         SELECT book,sid,CASE WHEN sid IS NULL THEN id END single_id, max(ended) last
         FROM sessions GROUP BY book,sid,single_id HAVING max(ended)>min(started)
         ORDER BY last DESC LIMIT ?
       )
-      SELECT payload FROM sessions JOIN recent USING(book)
+      SELECT a.payload FROM sessions JOIN recent USING(book) JOIN effective_activity a ON a.id=sessions.id
         WHERE sessions.sid = recent.sid OR sessions.id=recent.single_id
     """,
       [...q.args, limit],
@@ -239,17 +264,21 @@ class LocalActivityHistory implements ActivityRepository {
   }
 
   @override
-  Future<ActivityPage> page(ActivityQuery query, int index) => _read((tx) async {
-    final q = _Query(cutoff, query: query);
+  Future<ActivityPage> page(ActivityQuery query, int index) => _calendarRead(query.timezone, (tx) async {
+    if (days.accepts(query) && await days.available(tx, query.timezone, query.now)) {
+      return days.page(tx, query, index);
+    }
+
+    final q = _Query(cutoff, query: query, range: query.range);
     final rows = await tx.getAll(
       """
       ${q.sql}, $_calendar,
       parts AS (
         SELECT day, book, id, started, ended, kind, json_extract(payload,'\$.book_title') title,
           (source = 'reader' AND kind = 'reading' AND
-            coalesce(json_extract(payload,'\$.device_type'),'') != 'physical_timer') reader,
-          CASE WHEN kind = 'reading' AND (source = 'reader' OR json_extract(payload,'\$.device_type') = 'physical_timer')
-            THEN json_extract(payload,'\$.session_id') END session
+            coalesce(device,'') != 'physical_timer') reader,
+          CASE WHEN kind = 'reading' AND (source = 'reader' OR device = 'physical_timer')
+            THEN session END session
         FROM $_dayJoin
       ),
       ordered AS (
@@ -288,10 +317,10 @@ class LocalActivityHistory implements ActivityRepository {
 
   @override
   Future<List<ReadingActivity>> sessions(ActivityQuery query, ActivityHeader header) => _read((tx) async {
-    final q = _Query(cutoff, query: query, bookId: header.bookId);
     final next = GoalCalendar.nextDay(header.day, query.timezone);
     final start = header.day.isAfter(query.range.start) ? header.day : query.range.start;
     final end = next.isBefore(query.range.end) ? next : query.range.end;
+    final q = _Query(cutoff, query: query, bookId: header.bookId, range: GoalRange(start, end));
     final rows = await tx.getAll(
       """
       ${q.sql}, days AS (SELECT ? lo, ? hi)
@@ -332,14 +361,18 @@ class LocalActivityHistory implements ActivityRepository {
   }
 
   @override
-  Future<Map<DateTime, int>> dailyMicroseconds(String timezone, DateTime now) => _read((tx) async {
+  Future<Map<DateTime, int>> dailyMicroseconds(String timezone, DateTime now) => _calendarRead(timezone, (tx) async {
+    if (await days.available(tx, timezone, now)) return days.daily(tx);
     final first = await _first(tx);
     if (first == null || !first.isBefore(now)) return {};
     return _daily(tx, _Query(cutoff), GoalRange(first, now), timezone, now);
   });
 
   @override
-  Future<ActivitySummary> summary(ActivityQuery query) => _read((tx) async {
+  Future<ActivitySummary> summary(ActivityQuery query) => _calendarRead(query.timezone, (tx) async {
+    if (days.accepts(query) && await days.available(tx, query.timezone, query.now)) {
+      return days.summary(tx, query);
+    }
     final q = _Query(cutoff, query: query);
     final zone = query.timezone;
     final now = query.now;
@@ -365,9 +398,11 @@ class LocalActivityHistory implements ActivityRepository {
       return (seconds: 0, pages: 0, finishedBooks: 0, years: available, calendar: <DateTime, ReadingActivityDay>{});
     }
 
-    final calendar = await _daily(tx, q, query.yearRange, zone, now);
-    final daily = identical(query.range, query.yearRange) ? calendar : await _daily(tx, q, query.range, zone, now);
-    final totals = await _credits(tx, q, query);
+    final calendar = await _daily(tx, _Query(cutoff, query: query, range: query.yearRange), query.yearRange, zone, now);
+    final daily = identical(query.range, query.yearRange)
+        ? calendar
+        : await _daily(tx, _Query(cutoff, query: query, range: query.range), query.range, zone, now);
+    final totals = await _credits(tx, _Query(cutoff, query: query, range: query.range), query);
     return (
       seconds: daily.values.fold<int>(0, (sum, value) => sum + value) ~/ 1000000,
       pages: totals.pages,
@@ -399,17 +434,24 @@ class LocalActivityHistory implements ActivityRepository {
     // coordinates for this calculation, never session notes or other details.
     final rows = await tx.getAll("""
       ${q.sql}
-      SELECT book, id, point, json_extract(payload,'\$.coverage') coverage FROM filtered
-      WHERE $within AND kind = 'reading' AND json_array_length(payload,'\$.coverage') > 0
+      SELECT book, id, started, ended, json_extract(payload,'\$.coverage') coverage FROM filtered
+      WHERE kind = 'reading' AND json_array_length(payload,'\$.coverage') > 0
       ORDER BY ended, id
-    """, args);
+    """, q.args);
     final input = (
       rows: [
         for (final row in rows)
-          (row['id'] as String, row['book'] as String, row['point'] as int, row['coverage'] as String),
+          (
+            row['id'] as String,
+            row['book'] as String,
+            row['started'] as int,
+            row['ended'] as int,
+            row['coverage'] as String,
+          ),
       ],
       range: range,
       zone: query.timezone,
+      now: query.now,
     );
     final pages = rows.length < 200 ? _coveragePages(input) : await compute(_coveragePages, input);
     return (completed: row['completed'] as int, pages: (row['pages'] as int? ?? 0) + pages);
@@ -425,21 +467,29 @@ List<ReadingActivity> _decodeEntries(({List<String> payloads, DateTime? cutoff})
   for (final payload in input.payloads) _decode(payload, input.cutoff),
 ];
 
-int _coveragePages(({List<(String, String, int, String)> rows, GoalRange range, String zone}) input) {
+int _coveragePages(
+  ({List<(String, String, int, int, String)> rows, GoalRange range, String zone, DateTime now}) input,
+) {
   if (input.rows.isEmpty) return 0;
   final covered = [
-    for (final (id, book, point, coverage) in input.rows)
+    for (final (id, book, started, ended, coverage) in input.rows)
       ReadingActivity(
         id: id,
         bookId: book,
         bookTitle: '',
-        startTime: _instant(point),
-        endTime: _instant(point),
-        createdAt: _instant(point),
+        startTime: _instant(started),
+        endTime: _instant(ended),
+        createdAt: _instant(ended),
         coverage: [
           for (final page in jsonDecode(coverage) as List) PageCoverage.fromJson(page as Map<String, dynamic>),
         ],
       ),
   ];
-  return projectReadingTotals(covered, input.range.start, input.range.end, timezone: input.zone).pages.floor();
+  return projectReadingTotals(
+    covered,
+    input.range.start,
+    input.range.end,
+    timezone: input.zone,
+    now: input.now,
+  ).pages.floor();
 }

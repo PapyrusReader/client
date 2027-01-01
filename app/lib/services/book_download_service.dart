@@ -4,6 +4,8 @@ import 'package:papyrus/models/book.dart';
 import 'package:papyrus/services/book_download_service_platform_io.dart'
     if (dart.library.js_interop) 'package:papyrus/services/book_download_service_platform_web.dart';
 
+const bookDownloadUnavailableMessage = 'Reconnect to download this book to your device.';
+
 class BookDownloadService {
   const BookDownloadService();
 

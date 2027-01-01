@@ -1,8 +1,9 @@
-"""Deterministic goal projections over owned activity; no shared counters."""
+"""Deterministic goal projections over owned activity without shared counters."""
 
 from bisect import bisect_left
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -127,12 +128,39 @@ def effective_activities(ledger: list[Activity]) -> list[Activity]:
     return [activity for activity in unique.values() if activity.kind != "reversal" and activity.id not in reversed_ids]
 
 
+def _credit_point(activity: Activity) -> datetime:
+    if activity.kind == "reading" and activity.end_time > activity.start_time:
+        return activity.end_time - timedelta(microseconds=1)
+    return activity.end_time
+
+
+@dataclass(frozen=True)
+class _CreditWindow:
+    goal: GoalDefinition
+    cutoff: datetime
+    end: datetime
+    now: datetime
+
+    def days(self, activity: Activity, extent: PageCoverage, point: datetime) -> set[date]:
+        first = max(self.cutoff, activity.start_time)
+        days: set[date] = set()
+        for offset in extent.credit_offsets_us or [0]:
+            instant = point - timedelta(microseconds=offset)
+            if not first <= instant < self.end or instant > self.now:
+                continue
+            revision = rule_at(self.goal, instant)
+            if revision.active and not revision.archived:
+                days.add(instant.astimezone(ZoneInfo(self.goal.timezone)).date())
+        return days
+
+
 def project_goal(goal: GoalDefinition, ledger: list[Activity], now: datetime) -> dict[str, Any]:
     start, end = (
         calendar_period(goal, now) if goal.is_recurring and now >= goal.start_date else (goal.start_date, goal.end_date)
     )
 
     cutoff, limit = max(start, goal.created_at), min(end, now)
+    credits = _CreditWindow(goal, cutoff, end, now)
     rules = [revision.at for revision in goal.rules if cutoff < revision.at < limit]
     zone = ZoneInfo(goal.timezone)
     times: dict[datetime, list[tuple[float, float]]] = defaultdict(list)
@@ -152,12 +180,7 @@ def project_goal(goal: GoalDefinition, ledger: list[Activity], now: datetime) ->
 
         contributed = False
 
-        point = (
-            activity.end_time - timedelta(microseconds=1)
-            if activity.kind == "reading" and activity.end_time > activity.start_time
-            else activity.end_time
-        )
-
+        point = _credit_point(activity)
         point_rule = rule_at(goal, point)
 
         if cutoff <= point < end and point <= now and point_rule.active and not point_rule.archived:
@@ -166,24 +189,23 @@ def project_goal(goal: GoalDefinition, ledger: list[Activity], now: datetime) ->
                 contributed = True
             elif activity.kind == "reading":
                 pages += activity.pages
-                contributed = bool(activity.pages or activity.coverage)
-                day = point.astimezone(zone).date()
+                contributed = bool(activity.pages)
 
-                book_key = f"{activity.book_id}:epub:book"
+        for extent in activity.coverage:
+            book_range = _book_range(extent, f"{activity.book_id}:epub:book")
+            for day in credits.days(activity, extent, point):
+                contributed = True
 
-                for extent in activity.coverage:
-                    book_range = _book_range(extent, book_key)
+                if book_range is None:
+                    key = (day, activity.book_id, extent.key)
+                    start_at, end_at = extent.start, extent.end
+                    scale = scales.setdefault(key, extent.pages_per_unit)
+                else:
+                    key = (day, activity.book_id, f"{activity.book_id}:epub:book")
+                    start_at, end_at, scale = book_range
 
-                    if book_range is None:
-                        key = (day, activity.book_id, extent.key)
-                        start_at, end_at = extent.start, extent.end
-                        scale = scales.setdefault(key, extent.pages_per_unit)
-                    else:
-                        key = (day, activity.book_id, book_key)
-                        start_at, end_at, scale = book_range
-
-                    pages += _add_coverage(coverage[key], start_at, end_at) * scale
-                    estimated |= extent.estimated
+                pages += _add_coverage(coverage[key], start_at, end_at) * scale
+                estimated |= extent.estimated
 
         if activity.kind == "reading":
             cursor = max(activity.start_time, cutoff)

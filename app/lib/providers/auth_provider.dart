@@ -68,6 +68,13 @@ class AuthProvider extends ChangeNotifier {
   void _bindRepository() {
     final repository = _repository;
 
+    repository.onSessionConfirmed = (user) {
+      if (identical(repository, _connectedRepository) && _signedInUser?.userId == user.userId) {
+        _user = user;
+        notifyListeners();
+      }
+    };
+
     repository.onSessionEnded = () {
       if (identical(repository, _connectedRepository) && isSignedIn) {
         _user = null;
@@ -80,6 +87,12 @@ class AuthProvider extends ChangeNotifier {
         _acceptVerification(error);
       }
     };
+  }
+
+  void _unbindRepository() {
+    _connectedRepository?.onVerificationRequired = null;
+    _connectedRepository?.onSessionEnded = null;
+    _connectedRepository?.onSessionConfirmed = null;
   }
 
   void _acceptVerification(AuthApiException error) {
@@ -113,8 +126,7 @@ class AuthProvider extends ChangeNotifier {
     _security = null;
     _operation += 1;
     _connectedRepository?.cancelPendingAuthentication();
-    _connectedRepository?.onVerificationRequired = null;
-    _connectedRepository?.onSessionEnded = null;
+    _unbindRepository();
     super.dispose();
   }
 
@@ -227,8 +239,7 @@ class AuthProvider extends ChangeNotifier {
     bool bootstrapNewRepository = true,
   }) async {
     cancelAuthentication();
-    _connectedRepository?.onVerificationRequired = null;
-    _connectedRepository?.onSessionEnded = null;
+    _unbindRepository();
     _profileKey = profileKey;
     _connectedRepository = repository;
     _bindRepository();
@@ -255,13 +266,13 @@ class AuthProvider extends ChangeNotifier {
     _setStatus(AuthStatus.bootstrapping);
 
     try {
-      final tokens = await _repository.bootstrap();
+      final user = await _repository.restoreUser();
 
       if (operation != _operation) {
         return;
       }
 
-      _user = tokens?.user;
+      _user = user;
       _error = null;
       _setStatus(_user == null ? AuthStatus.signedOut : AuthStatus.signedIn);
     } catch (error) {
@@ -340,6 +351,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<bool> refresh() async {
+    final wasSignedIn = isSignedIn;
     final operation = ++_operation;
     _setStatus(AuthStatus.refreshing);
 
@@ -362,6 +374,8 @@ class AuthProvider extends ChangeNotifier {
 
       if (error is AuthApiException && error.code == 'EMAIL_VERIFICATION_REQUIRED') {
         _acceptVerification(error);
+      } else if (wasSignedIn && !_refreshRejected(error)) {
+        _setStatus(AuthStatus.signedIn);
       } else {
         _user = null;
         _recordError(error);
@@ -371,6 +385,9 @@ class AuthProvider extends ChangeNotifier {
       return false;
     }
   }
+
+  bool _refreshRejected(Object error) =>
+      error is AuthApiException && (error.statusCode == 401 || error.statusCode == 403);
 
   Future<void> signOut() async {
     cancelAuthentication();
@@ -450,7 +467,7 @@ class AuthProvider extends ChangeNotifier {
     }
 
     try {
-      final profile = await withFreshAccessToken(_repository.apiClient.currentUser);
+      final profile = await withFreshAccessToken(_repository.currentUser);
 
       if (operation != _operation || !identical(_user, user)) {
         return;

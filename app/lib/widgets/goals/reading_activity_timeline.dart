@@ -311,7 +311,7 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
     final dayRange = GoalRange(day, end);
     final seconds = progress?.secondsForDay(current, dayRange) ?? totals.seconds;
     final pages = metric == GoalType.pages
-        ? current.fold(0.0, (total, entry) => total + progress!.pagesFor(entry))
+        ? current.fold(0.0, (total, entry) => total + progress!.pagesFor(entry, day: day))
         : totals.pages;
 
     final summary = [
@@ -354,7 +354,7 @@ class _ReadingActivityTimelineState extends State<ReadingActivityTimeline> {
                     provider: provider,
                     corrected: correctedIds.contains(entry.id),
                     showBookTitle: false,
-                    metricSummary: metric == GoalType.pages ? _pageLabel(progress!.pagesFor(entry)) : null,
+                    metricSummary: metric == GoalType.pages ? _pageLabel(progress!.pagesFor(entry, day: day)) : null,
                     contributionLabel: _contributionLabel(entry, dayRange),
                   ),
               ],

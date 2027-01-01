@@ -29,7 +29,7 @@ class RemovedBooks {
       SELECT json_extract(payload, '$.book_id') AS id, json_extract(payload, '$.end_time') AS ended FROM (
         SELECT payload FROM reading_activities
         UNION ALL
-        SELECT payload FROM tracking_staging WHERE table_name = 'reading_activities' AND deleted = 0
+        SELECT payload FROM tracking_staging WHERE table_name IN ('reading_activities','reader_draft') AND deleted = 0
       ) WHERE json_extract(payload, '$.book_id') IN selected AND coalesce(json_extract(payload, '$.kind'), 'reading') != 'reversal'
       UNION ALL SELECT id, completed_at FROM books WHERE id IN selected AND completed_at IS NOT NULL
       """,

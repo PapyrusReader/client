@@ -145,6 +145,7 @@ class DataSyncSettingsResponse(BaseModel):
     """Public sync settings used by clients for custom server discovery."""
 
     tracking_schema_version: int = 2
+    supports_compact_activity: bool = True
     supports_statistics_reset: bool = True
     supports_archived_goal_deletion: bool = True
     data_sync_url: str

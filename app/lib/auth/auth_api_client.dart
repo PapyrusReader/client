@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -9,6 +10,15 @@ import 'package:papyrus/auth/auth_models.dart';
 import 'package:papyrus/auth/papyrus_api_config.dart';
 import 'package:papyrus/auth/upload_cooldowns.dart';
 import 'package:papyrus/media/media_models.dart';
+
+bool isServiceUnavailable(Object error) => switch (error) {
+  TimeoutException() || http.ClientException() => true,
+  AuthApiException(statusCode: 408 || >= 500) => true,
+  _ => false,
+};
+
+bool isTemporaryServiceFailure(Object error) =>
+    isServiceUnavailable(error) || error is AuthApiException && error.statusCode == 429 && error.retryAfter != null;
 
 class AuthApiException implements Exception {
   final int statusCode;
@@ -42,6 +52,7 @@ class AuthApiClient {
   final http.Client _httpClient;
   final DateTime Function() _now;
   final UploadCooldowns _uploadCooldowns;
+  DateTime? _nextHealthCheck;
 
   AuthApiClient({
     required this.config,
@@ -51,6 +62,30 @@ class AuthApiClient {
   }) : _httpClient = httpClient ?? http.Client(),
        _now = now ?? DateTime.now,
        _uploadCooldowns = uploadCooldowns ?? UploadCooldowns.shared;
+
+  Future<bool> checkServerHealth() async {
+    if (_nextHealthCheck?.isAfter(_now()) == true) {
+      return false;
+    }
+
+    final response = await _httpClient
+        .get(
+          config.serverBaseUri.resolve('/health'),
+          headers: {'Accept': 'application/json'},
+        )
+        .timeout(const Duration(seconds: 5));
+
+    if (response.statusCode == 429 || response.statusCode == 503 && response.headers.containsKey('retry-after')) {
+      _nextHealthCheck = _now().add(_retryAfter(response.headers['retry-after']));
+    }
+
+    if (response.statusCode != 200) {
+      return false;
+    }
+
+    final body = jsonDecode(response.body);
+    return body is Map && body['status'] == 'healthy';
+  }
 
   Future<void> ensureServerReachable() async {
     try {
@@ -197,7 +232,7 @@ class AuthApiClient {
   }
 
   Future<Map<String, dynamic>> securityStatus(String token) {
-    return _getJson(config.endpoint('/auth/security'), accessToken: token);
+    return _getJson(config.endpoint('/auth/security'), accessToken: token).timeout(const Duration(seconds: 15));
   }
 
   Future<Map<String, dynamic>> securityAction(String token, String path, Map<String, Object?> body) {
@@ -334,7 +369,10 @@ class AuthApiClient {
   }
 
   Future<MediaStorageUsage> fetchMediaUsage(String accessToken) async {
-    final json = await _getJson(config.endpoint('/media/usage'), accessToken: accessToken);
+    final json = await _getJson(
+      config.endpoint('/media/usage'),
+      accessToken: accessToken,
+    ).timeout(const Duration(seconds: 15));
     return MediaStorageUsage.fromJson(json);
   }
 
@@ -343,7 +381,8 @@ class AuthApiClient {
   }
 
   Future<MediaAsset> _uploadMedia(String accessToken, MediaUploadPayload payload) async {
-    final request = http.MultipartRequest('POST', config.endpoint('/media'))
+    final abort = Completer<void>();
+    final request = http.AbortableMultipartRequest('POST', config.endpoint('/media'), abortTrigger: abort.future)
       ..headers.addAll(_authHeaders(accessToken))
       ..fields['book_id'] = payload.bookId
       ..fields['kind'] = payload.kind.apiValue
@@ -356,7 +395,13 @@ class AuthApiClient {
         ),
       );
 
-    final response = await http.Response.fromStream(await _httpClient.send(request));
+    final response = await _sendWithDeadline(request, abort, const Duration(minutes: 5));
+
+    // Reverse proxies can reject the upload before the API receives it.
+    if (response.statusCode == 413) {
+      throw const AuthApiException(statusCode: 413, message: 'File too large');
+    }
+
     return MediaAsset.fromJson(_decodeResponse(response));
   }
 
@@ -387,13 +432,28 @@ class AuthApiClient {
   }
 
   Future<Map<String, dynamic>> _postJson(Uri uri, {Map<String, Object?>? body, String? accessToken}) async {
-    final response = await _httpClient.post(
-      uri,
-      headers: _headers(accessToken),
-      body: body == null ? null : jsonEncode(body),
-    );
+    final abort = Completer<void>();
+    final request = http.AbortableRequest('POST', uri, abortTrigger: abort.future)
+      ..headers.addAll(_headers(accessToken));
 
-    return _decodeResponse(response);
+    if (body != null) {
+      request.body = jsonEncode(body);
+    }
+
+    return _decodeResponse(await _sendWithDeadline(request, abort, const Duration(minutes: 1)));
+  }
+
+  Future<http.Response> _sendWithDeadline(http.BaseRequest request, Completer<void> abort, Duration timeout) {
+    return _httpClient
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(
+          timeout,
+          onTimeout: () {
+            abort.complete();
+            throw TimeoutException('No response from server', timeout);
+          },
+        );
   }
 
   Future<Map<String, dynamic>> _patchJson(
@@ -450,6 +510,10 @@ class AuthApiClient {
         message: rateLimitMessage,
         retryAfter: _retryAfter(retryHeader),
       );
+    }
+
+    if (response.statusCode >= 500 && !response.body.trimLeft().startsWith('{')) {
+      throw AuthApiException(statusCode: response.statusCode, message: serverUnavailableMessage);
     }
 
     final decoded = response.body.isEmpty ? <String, dynamic>{} : jsonDecode(response.body) as Map<String, dynamic>;

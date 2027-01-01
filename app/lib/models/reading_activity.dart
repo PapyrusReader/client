@@ -8,6 +8,7 @@ class PageCoverage {
     required this.end,
     required this.pagesPerUnit,
     this.estimated = false,
+    this.creditOffsets = const [0],
   });
 
   final String key;
@@ -15,6 +16,13 @@ class PageCoverage {
   final double end;
   final double pagesPerUnit;
   final bool estimated;
+  final List<int> creditOffsets;
+
+  Iterable<DateTime> credits(DateTime point) sync* {
+    for (final offset in creditOffsets) {
+      yield point.subtract(Duration(microseconds: offset));
+    }
+  }
 
   static String bookKey(String bookId) => '$bookId:epub:book';
 
@@ -48,6 +56,7 @@ class PageCoverage {
     'end': end,
     'pages_per_unit': pagesPerUnit,
     'estimated': estimated,
+    if (creditOffsets.length != 1 || creditOffsets.first != 0) 'credit_offsets_us': creditOffsets,
   };
 
   factory PageCoverage.fromJson(Map<String, dynamic> json) => PageCoverage(
@@ -56,6 +65,7 @@ class PageCoverage {
     end: (json['end'] as num).toDouble(),
     pagesPerUnit: (json['pages_per_unit'] as num).toDouble(),
     estimated: json['estimated'] == true,
+    creditOffsets: (json['credit_offsets_us'] as List?)?.cast<int>() ?? const [0],
   );
 }
 

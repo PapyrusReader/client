@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.database.Cursor
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -28,14 +29,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         appUpdates.configure(flutterEngine)
         TimerNotifications.configure(this, flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "papyrus/translation").setMethodCallHandler { call, result ->
-            if (call.method != "translate") {
-                result.notImplemented()
-                return@setMethodCallHandler
-            }
-            val text = call.arguments as? String
-            result.success(!text.isNullOrBlank() && translate(text))
-        }
+        configureDeviceChannels(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "papyrus/folders").setMethodCallHandler { call, result ->
             if (call.method == "pick") {
                 if (folderResult != null) {
@@ -102,6 +96,24 @@ class MainActivity : FlutterActivity() {
                     main.post { result.error(code, error.message ?: "Could not access this folder.", null) }
                 }
             }
+        }
+    }
+
+    private fun configureDeviceChannels(flutterEngine: FlutterEngine) {
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "papyrus/network").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isOffline" -> result.success(getSystemService(ConnectivityManager::class.java).activeNetwork == null)
+                else -> result.notImplemented()
+            }
+        }
+        MethodChannel(messenger, "papyrus/translation").setMethodCallHandler { call, result ->
+            if (call.method != "translate") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val text = call.arguments as? String
+            result.success(!text.isNullOrBlank() && translate(text))
         }
     }
 

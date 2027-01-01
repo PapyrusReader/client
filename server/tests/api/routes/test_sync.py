@@ -26,6 +26,7 @@ async def test_sync_settings_are_public_and_hide_implementation_details(client: 
 
     assert response.json() == {
         "tracking_schema_version": 2,
+        "supports_compact_activity": True,
         "supports_statistics_reset": True,
         "supports_archived_goal_deletion": True,
         "data_sync_url": "https://sync.papyrus.test",

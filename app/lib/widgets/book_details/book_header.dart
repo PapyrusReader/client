@@ -194,13 +194,15 @@ class _ReadingError extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: Spacing.xs,
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Icon(Icons.error_outline, size: IconSizes.small, color: colorScheme.error),
-        Text(message, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.error)),
-        TextButton(onPressed: onRetry, child: const Text('Try again')),
+        const SizedBox(width: Spacing.sm),
+        Flexible(
+          child: Text(message, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.error)),
+        ),
+        TextButton(onPressed: onRetry, child: const Text('Retry')),
       ],
     );
   }

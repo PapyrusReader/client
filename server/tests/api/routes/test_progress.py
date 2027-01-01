@@ -332,3 +332,17 @@ async def test_current_streak_is_independent_of_statistics_period(client, auth_h
 
     current = (await client.get("/v1/progress/statistics", headers=auth_headers)).json()
     assert current["totals"]["longest_streak"] == 1
+
+
+async def test_session_page_filters_by_recorded_calendar_day(client, auth_headers, book_id):
+    response = await client.post(
+        "/v1/progress/sessions",
+        headers=auth_headers,
+        json={"book_id": book_id, "start_time": "2026-01-02T00:15:00+02:00", "end_time": "2026-01-02T00:25:00+02:00"},
+    )
+    assert response.status_code == 200
+    for day, expected in (("2026-01-01", 0), ("2026-01-02", 1)):
+        page = await client.get(
+            "/v1/progress/sessions", headers=auth_headers, params={"start_date": day, "end_date": day}
+        )
+        assert page.json()["pagination"]["total"] == expected

@@ -416,6 +416,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  group('Opening a book', _openingTests);
+}
+
+void _openingTests() {
+  testWidgets('a direct reader link waits for Retry after a failed download', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = PreferencesProvider(await SharedPreferences.getInstance());
+    final book = buildTestBook(id: 'remote', fileFormat: BookFormat.epub);
+    final store = DataStore()..loadData(books: [book]);
+    final gate = Completer<void>();
+    final cache = _ReaderMediaCache(gate: gate);
+    addTearDown(store.dispose);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: store),
+          ChangeNotifierProvider.value(value: preferences),
+          Provider<MediaCacheService>.value(value: cache),
+          Provider<BookImportService>(create: (_) => BookImportService()),
+          ChangeNotifierProvider<AuthProvider>(create: (_) => _ReaderAuth()),
+        ],
+        child: MaterialApp(home: ReaderPage(bookId: book.id)),
+      ),
+    );
+
+    await tester.pump();
+    gate.completeError(TimeoutException('unreachable'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Reconnect to download'), findsOneWidget);
+    expect(cache.loads, 1);
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    expect(cache.loads, 2);
+    expect(find.byType(PapyrusReader), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('explains when a book format is not supported', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final preferences = PreferencesProvider(await SharedPreferences.getInstance());
@@ -456,7 +494,10 @@ class _ReaderMediaCache extends MediaCacheService {
     required MediaDownloader downloadMedia,
   }) async {
     loads++;
-    await gate?.future;
+    if (loads == 1) {
+      await gate?.future;
+    }
+
     return Uint8List.fromList([1, 2, 3]);
   }
 }

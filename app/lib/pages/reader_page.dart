@@ -14,7 +14,9 @@ import 'package:papyrus/widgets/shared/app_page_bar.dart';
 import 'package:papyrus/widgets/shared/empty_state.dart';
 import 'package:papyrus/reader/reading_activity_tracker.dart';
 import 'package:go_router/go_router.dart';
+import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/data/data_store.dart';
+import 'package:papyrus/services/book_download_service.dart';
 import 'package:papyrus/media/media_cache_service.dart';
 import 'package:papyrus/models/book.dart';
 import 'package:papyrus/providers/auth_provider.dart';
@@ -56,6 +58,7 @@ class _ReaderPageState extends State<ReaderPage> {
   ReaderPreferences? _lastReaderPreferences;
   ReaderSession? _session;
   String? _error;
+  VoidCallback? _retryDownload;
   bool _startedLoading = false;
   final Map<int, Offset> _viewportPointers = {};
   ReadingActivityTracker? _tracker;
@@ -106,7 +109,10 @@ class _ReaderPageState extends State<ReaderPage> {
         return true;
       }
 
-      setState(() => _error = 'Your library changed. Reopen this book from the library.');
+      setState(() {
+        _retryDownload = null;
+        _error = 'Your library changed. Reopen this book from the library.';
+      });
       return false;
     }
 
@@ -268,13 +274,32 @@ class _ReaderPageState extends State<ReaderPage> {
         _lastReaderPreferences = preferences;
         _session = session;
       });
-    } catch (_) {
-      if (!mounted) {
+    } catch (error) {
+      if (mounted) {
+        _showOpeningError(error, checkLibrary);
+      }
+    }
+  }
+
+  void _showOpeningError(Object error, bool Function() checkLibrary) {
+    final unavailable = isServiceUnavailable(error);
+
+    void retry() {
+      if (_retryDownload == null || !checkLibrary()) {
         return;
       }
 
-      setState(() => _error = 'Could not open this book file.');
+      setState(() {
+        _retryDownload = null;
+        _error = null;
+      });
+      unawaited(_load());
     }
+
+    setState(() {
+      _error = unavailable ? bookDownloadUnavailableMessage : 'Could not open this book file.';
+      _retryDownload = unavailable ? retry : null;
+    });
   }
 
   void _scopeChanged() {
@@ -306,7 +331,13 @@ class _ReaderPageState extends State<ReaderPage> {
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(error, textAlign: TextAlign.center),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(error, textAlign: TextAlign.center),
+                if (_retryDownload != null) TextButton(onPressed: _retryDownload, child: const Text('Retry')),
+              ],
+            ),
           ),
         ),
       );

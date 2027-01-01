@@ -17,6 +17,7 @@ import 'package:papyrus/powersync/powersync_service.dart';
 import 'package:papyrus/powersync/storage_sync_controller.dart';
 import 'package:papyrus/powersync/sync_state.dart';
 import 'package:papyrus/providers/auth_provider.dart';
+import 'package:papyrus/providers/connectivity_provider.dart';
 import 'package:papyrus/providers/book_storage_status_controller.dart';
 import 'package:papyrus/providers/sync_settings_provider.dart';
 import 'package:papyrus/services/book_import_service_stub.dart'
@@ -171,12 +172,16 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
   Widget _clearLocalData(VoidCallback? onTap) => SettingsDestructiveAction(label: 'Clear local data', onTap: onTap);
 
   Widget _buildDataSync(BuildContext context, StorageSyncController controller) {
-    final notice = controller.syncNotice;
+    final issue = context.watch<ConnectivityProvider?>()?.issue;
+    final notice = issue?.message ?? controller.syncNotice;
     final profile = controller.syncSettings.activeProfileKey;
     final scope = context.watch<MediaUploadQueue>().activeScope;
 
     final rows = <Widget>[
-      SettingsRow(label: 'Status', value: _requestingSyncProfile == profile ? 'Reconnecting…' : controller.statusLabel),
+      SettingsRow(
+        label: 'Status',
+        value: _requestingSyncProfile == profile ? 'Reconnecting…' : issue?.label ?? controller.statusLabel,
+      ),
       if (notice != null)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: Spacing.sm),
@@ -341,7 +346,15 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
     });
 
     try {
-      await controller.reconnect();
+      final connectivity = context.read<ConnectivityProvider?>();
+
+      await Future.wait([
+        if (connectivity != null) connectivity.check(refreshServices: true),
+        if (!controller.syncState.connected ||
+            connectivity?.issue == null ||
+            connectivity?.issue == ConnectionIssue.sync)
+          controller.reconnect(),
+      ]);
     } catch (_) {
       if (mounted) {
         setState(() => _failedSyncProfile = profile);

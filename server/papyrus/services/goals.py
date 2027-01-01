@@ -9,40 +9,48 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from papyrus.core.exceptions import NotFoundError, ValidationError
-from papyrus.models import SyncReadingActivity, SyncReadingGoal, SyncStatisticsReset
+from papyrus.models import SyncReadingGoal
 from papyrus.schemas.goal import CreateGoalRequest, Goal, UpdateGoalRequest
 from papyrus.schemas.sync import PowerSyncCrudMutation
-from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule, StatisticsReset
+from papyrus.schemas.tracking import Activity, GoalDefinition, GoalRule
+from papyrus.services.activity_history import activities
 from papyrus.services.goal_progress import calendar_period, project_goal
 from papyrus.services.library_rows import owned_row
 from papyrus.services.sync import apply_powersync_upload_batch
 
 
-async def activities(session: AsyncSession, user_id: UUID) -> list[Activity]:
-    result = await session.execute(select(SyncReadingActivity).where(SyncReadingActivity.owner_user_id == user_id))
-    ledger = [Activity.model_validate(row.payload) for row in result.scalars()]
-    reset = await session.get(SyncStatisticsReset, user_id)
-
-    if reset is None:
-        return ledger
-
-    cutoff = StatisticsReset.model_validate(reset.payload).reset_at
-    visible = []
-
-    for activity in ledger:
-        if activity.end_time <= cutoff:
-            continue
-
-        if activity.start_time < cutoff:
-            activity = activity.model_copy(update={"start_time": cutoff, "start_position": None})
-
-        visible.append(activity)
-
-    return visible
-
-
-def goal_response(definition: GoalDefinition, ledger: list[Activity]) -> Goal:
+async def goal_results(session: AsyncSession, user_id: UUID, goals: list[GoalDefinition]) -> list[Goal]:
     now = datetime.now(UTC)
+    results: dict[UUID, Goal] = {}
+
+    for window, definitions in _goal_windows(goals, now).items():
+        ledger = await activities(session, user_id, window, books=_scope_books(definitions))
+        for goal in definitions:
+            results[goal.id] = goal_response(goal, ledger, now)
+
+    return [results[goal.id] for goal in goals]
+
+
+def _goal_windows(goals: list[GoalDefinition], now: datetime) -> dict[tuple[datetime, datetime], list[GoalDefinition]]:
+    windows: dict[tuple[datetime, datetime], list[GoalDefinition]] = {}
+    for goal in goals:
+        window = (goal.start_date, goal.end_date)
+        if goal.is_recurring and now >= goal.start_date:
+            window = calendar_period(goal, now)
+
+        windows.setdefault(window, []).append(goal)
+
+    return windows
+
+
+def _scope_books(goals: list[GoalDefinition]) -> set[UUID] | None:
+    if any(goal.scope != "book" for goal in goals):
+        return None
+    return {book for goal in goals for book in goal.selected_book_ids}
+
+
+def goal_response(definition: GoalDefinition, ledger: list[Activity], now: datetime | None = None) -> Goal:
+    now = now or datetime.now(UTC)
     progress = project_goal(definition, ledger, now)
     zone = ZoneInfo(definition.timezone)
 
@@ -73,8 +81,9 @@ def goal_response(definition: GoalDefinition, ledger: list[Activity]) -> Goal:
 async def list_goals(session: AsyncSession, user_id: UUID, active: bool | None) -> list[Goal]:
     result = await session.execute(select(SyncReadingGoal).where(SyncReadingGoal.owner_user_id == user_id))
     definitions = [GoalDefinition.model_validate(row.payload) for row in result.scalars()]
-    ledger = await activities(session, user_id)
-    return [goal_response(goal, ledger) for goal in definitions if active is None or goal.is_active == active]
+    return await goal_results(
+        session, user_id, [goal for goal in definitions if active is None or goal.is_active == active]
+    )
 
 
 async def get_definition(session: AsyncSession, user_id: UUID, goal_id: UUID) -> GoalDefinition:
@@ -92,7 +101,7 @@ async def get_definition(session: AsyncSession, user_id: UUID, goal_id: UUID) ->
 
 
 async def get_goal(session: AsyncSession, user_id: UUID, goal_id: UUID) -> Goal:
-    return goal_response(await get_definition(session, user_id, goal_id), await activities(session, user_id))
+    return (await goal_results(session, user_id, [await get_definition(session, user_id, goal_id)]))[0]
 
 
 async def create_goal(session: AsyncSession, user_id: UUID, request: CreateGoalRequest) -> Goal:
@@ -201,7 +210,7 @@ async def update_goal(session: AsyncSession, user_id: UUID, goal_id: UUID, reque
         ],
     )
 
-    return goal_response(updated, await activities(session, user_id))
+    return (await goal_results(session, user_id, [updated]))[0]
 
 
 async def delete_goal(session: AsyncSession, user_id: UUID, goal_id: UUID) -> None:

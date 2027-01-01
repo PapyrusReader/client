@@ -145,7 +145,7 @@ void main() {
         await logout;
         expect(auth.isSignedIn, isTrue);
         expect(auth.user?.userId, 'bob');
-        expect(newStorage.value, 'refresh-bob');
+        expect(await TokenStore(newStorage).readRefreshToken(), 'refresh-bob');
 
         if (switchServer) {
           expect(storage.value, isNull);
@@ -188,7 +188,7 @@ void main() {
     expect(auth.isSignedIn, isTrue);
     expect(auth.user?.userId, 'bob');
     expect(auth.error, isNull);
-    expect(storage.value, 'refresh-bob');
+    expect(await TokenStore(storage).readRefreshToken(), 'refresh-bob');
   });
 
   for (final operation in ['bootstrap', 'refresh']) {
@@ -244,7 +244,7 @@ void main() {
     expect(await auth.login(email: 'alice@example.com', password: 'password'), isTrue);
     expect(auth.isSignedIn, isTrue);
     expect(auth.isOfflineMode, isFalse);
-    expect(storage.value, 'refresh-alice');
+    expect(await TokenStore(storage).readRefreshToken(), 'refresh-alice');
     auth.dispose();
   });
 
@@ -316,11 +316,48 @@ void main() {
         expect(auth.pendingVerification, isNull);
         expect(auth.isSignedIn, cancellation == 'login');
         expect(auth.user?.userId, cancellation == 'login' ? 'bob' : null);
-        expect(storage.value, cancellation == 'login' ? 'refresh-bob' : null);
+        expect(await TokenStore(storage).readRefreshToken(), cancellation == 'login' ? 'refresh-bob' : null);
         auth.dispose();
       });
     }
   }
+
+  test('a rate-limited profile switch preserves local access and respects Retry-After', () async {
+    var refreshes = 0;
+    final repo = repository((request) async {
+      if (request.url.path.endsWith('/login')) {
+        return response(tokens());
+      }
+
+      refreshes++;
+      return response({}, 429, {'retry-after': '60'});
+    });
+
+    await repo.login(email: 'alice@example.com', password: 'password', clientType: 'mobile');
+    final auth = AuthProvider(await SharedPreferences.getInstance(), repository: repo, bootstrapOnCreate: false);
+    addTearDown(auth.dispose);
+    await auth.bootstrap();
+    expect(auth.user?.userId, 'alice');
+    expect(await auth.refresh(), isFalse);
+    expect(auth.isSignedIn, isTrue);
+    expect(refreshes, 1);
+  });
+
+  test('a different account cannot take over a restored library on reconnect', () async {
+    final storage = MemoryStorage();
+    final first = repository((_) async => response(tokens()), storage: storage);
+    await first.login(email: 'alice@example.com', password: 'password', clientType: 'mobile');
+
+    final restarted = repository((_) async => response(tokens(user: 'bob')), storage: storage);
+    final auth = AuthProvider(await SharedPreferences.getInstance(), repository: restarted, bootstrapOnCreate: false);
+    addTearDown(auth.dispose);
+    await auth.bootstrap();
+    expect(auth.user?.userId, 'alice');
+    await expectLater(restarted.createPowerSyncToken(), throwsA(isA<AuthApiException>()));
+    expect(auth.user, isNull);
+    expect(storage.value, isNull);
+    expect(restarted.tokenStore.accessToken, isNull);
+  });
 
   test('password sign-in and bootstrap retain a session with an unverified email', () async {
     final storage = MemoryStorage();
@@ -333,7 +370,7 @@ void main() {
     final auth = AuthProvider(await SharedPreferences.getInstance(), repository: repo, bootstrapOnCreate: false);
     addTearDown(auth.dispose);
     expect(await auth.login(email: 'alice@example.com', password: 'password'), isTrue);
-    expect(storage.value, 'refresh-alice');
+    expect(await TokenStore(storage).readRefreshToken(), 'refresh-alice');
     await auth.bootstrap();
     expect(paths, ['/custom/api/auth/login', '/custom/api/auth/refresh']);
     expect(auth.isSignedIn, isTrue);
@@ -377,7 +414,7 @@ void main() {
       if (status == 503) {
         expect(auth.isSignedIn, isTrue);
         expect(auth.user!.emailVerified, isFalse);
-        expect(storage.value, 'refresh-alice');
+        expect(await TokenStore(storage).readRefreshToken(), 'refresh-alice');
         status = 200;
         await auth.checkEmailVerification();
         expect(auth.user!.emailVerified, isTrue);

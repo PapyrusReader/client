@@ -20,9 +20,13 @@ import 'powersync_service_test.dart' show OfflineConnector;
 
 class CapturingUploadRepository implements AuthRepository {
   final batches = <List<Map<String, dynamic>>>[];
+  bool dropResponse = false;
 
   @override
-  Future<void> uploadPowerSyncBatch(List<Map<String, dynamic>> batch) async => batches.add(batch);
+  Future<void> uploadPowerSyncBatch(List<Map<String, dynamic>> batch) async {
+    batches.add(batch);
+    if (dropResponse) throw const SocketException('Lost response');
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -95,6 +99,53 @@ void main() {
     expect((await library.snapshot()).activities.single.bookTitle, 'Revised title');
     await database.execute('DELETE FROM reading_activities WHERE id = ?', [activity.id]);
     expect((await library.snapshot()).activities, isEmpty);
+  });
+
+  test('lost acknowledgement and server rollback keep compact data and corrections intact', () async {
+    final db = PowerSyncDatabase(path: '${directory.path}/rollback.db', schema: papyrusAccountSchema);
+    await db.initialize();
+    addTearDown(db.close);
+    final library = LibraryDatabase(db, () async {}, profileId: 'owner');
+    await library.enableTracking(compactActivity: true);
+    final compact = ReadingActivity.fromJson({
+      ...activity.toJson(),
+      'coverage': [
+        {
+          ...activity.coverage.first.toJson(),
+          'credit_offsets_us': [5000000, 0],
+        },
+      ],
+    });
+    await library.commitTracking(activities: [compact]);
+    final auth = CapturingUploadRepository()..dropResponse = true;
+    final connector = PapyrusPowerSyncConnector(
+      authRepository: auth,
+      config: PapyrusApiConfig(serverBaseUri: Uri.parse('https://example.invalid')),
+      supportsCompactActivity: () => library.supportsCompactActivity,
+    );
+    await expectLater(connector.uploadData(db), throwsA(isA<SocketException>()));
+    auth.dropResponse = false;
+    await library.enableTracking();
+    final undo = ReadingActivity(
+      id: 'undo',
+      bookId: book.id,
+      bookTitle: book.title,
+      kind: 'reversal',
+      startTime: compact.endTime,
+      endTime: compact.endTime,
+      createdAt: compact.endTime,
+      correctionOf: compact.id,
+    );
+    await library.commitTracking(activities: [undo]);
+    await connector.uploadData(db);
+    await library.enableTracking();
+    expect(auth.batches, hasLength(1));
+    expect(await db.getAll('SELECT * FROM tracking_staging'), hasLength(2));
+    await library.enableTracking(compactActivity: true);
+    await connector.uploadData(db);
+    expect(auth.batches.last.map((entry) => entry['id']), [compact.id, undo.id]);
+    expect(auth.batches.last.first['data']['payload'], auth.batches.first.single['data']['payload']);
+    expect(await db.getAll('SELECT * FROM ps_crud'), isEmpty);
   });
 
   test('session metadata survives SQLite and queued upload serialization', () async {
@@ -177,7 +228,7 @@ void main() {
           throw StateError('Server unavailable');
         }
 
-        return (version: version, statisticsReset: false, archivedGoalDeletion: false);
+        return (version: version, statisticsReset: false, archivedGoalDeletion: false, compactActivity: false);
       },
       pathResolver: (mode, profile, user) async => '${directory.path}/refresh.db',
     );
@@ -206,6 +257,12 @@ void main() {
     failDiscovery = true;
     await db.reconnect();
     expect(db.trackingSchemaVersion, 0);
+    await db.syncStates.firstWhere((state) => state.trackingDiscoveryFailed).timeout(const Duration(seconds: 5));
+
+    failDiscovery = false;
+    await db.retryTrackingDiscovery();
+    expect(db.supportsTracking, isTrue);
+    await db.syncStates.firstWhere((state) => !state.trackingDiscoveryFailed).timeout(const Duration(seconds: 5));
 
     expect(
       (await db.watchLibrary().firstWhere((item) => item.activities.isNotEmpty)).activities.single.id,

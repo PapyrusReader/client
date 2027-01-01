@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -26,6 +27,24 @@ const _authResponse = {
 };
 
 void main() {
+  testWidgets('a stalled refresh times out and releases the next request', (tester) async {
+    final stalled = Completer<http.Response>();
+    var attempts = 0;
+    final client = AuthApiClient(
+      config: PapyrusApiConfig(serverBaseUri: Uri.parse('https://server.test')),
+      httpClient: MockClient(
+        (_) async => ++attempts == 1 ? stalled.future : http.Response(jsonEncode(_authResponse), 200),
+      ),
+    );
+
+    final first = expectLater(client.refresh('token'), throwsA(isA<TimeoutException>()));
+    await tester.pump(const Duration(minutes: 1));
+    await first;
+    expect((await client.refresh('token')).accessToken, 'access-token');
+    stalled.complete(http.Response('Unavailable', 503));
+    await tester.pump();
+  });
+
   test('account backup transfers the ZIP through the selected server and owner', () async {
     final client = AuthApiClient(
       config: PapyrusApiConfig(serverBaseUri: Uri.parse('https://server.test'), apiPrefix: '/api/v2'),

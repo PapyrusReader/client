@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:papyrus/acquisition/acquisition_api_client.dart';
 import 'package:papyrus/acquisition/acquisition_models.dart';
+import 'package:papyrus/auth/auth_api_client.dart';
 import 'package:papyrus/auth/papyrus_api_config.dart';
 import 'package:papyrus/providers/auth_provider.dart';
 
@@ -18,6 +19,9 @@ class AcquisitionAvailabilityProvider extends ChangeNotifier {
   int _generation = 0;
   AcquisitionAvailabilityState _state = AcquisitionAvailabilityState.unknown;
   bool _managedDownloadsReady = false;
+  bool _retryNeeded = false;
+
+  bool get retryNeeded => _retryNeeded;
 
   AcquisitionAvailabilityProvider({AuthProvider? authProvider, AcquisitionCapabilitiesLoader? loadCapabilities})
     : assert((authProvider == null) != (loadCapabilities == null), 'Provide either authProvider or loadCapabilities'),
@@ -69,6 +73,7 @@ class AcquisitionAvailabilityProvider extends ChangeNotifier {
     _serverBaseUri = null;
     _refreshOperation = null;
     _managedDownloadsReady = false;
+    _retryNeeded = false;
 
     if (_state != AcquisitionAvailabilityState.unknown) {
       _state = AcquisitionAvailabilityState.unknown;
@@ -86,13 +91,15 @@ class AcquisitionAvailabilityProvider extends ChangeNotifier {
         return;
       }
 
+      _retryNeeded = false;
       _state = capabilities.enabled ? AcquisitionAvailabilityState.available : AcquisitionAvailabilityState.unavailable;
       _managedDownloadsReady = capabilities.enabled && capabilities.managedDownloadsReady;
-    } catch (_) {
+    } catch (error) {
       if (generation != _generation || _serverBaseUri != serverBaseUri) {
         return;
       }
 
+      _retryNeeded = isTemporaryServiceFailure(error);
       _state = AcquisitionAvailabilityState.unavailable;
       _managedDownloadsReady = false;
     }
@@ -111,6 +118,7 @@ class AcquisitionAvailabilityProvider extends ChangeNotifier {
     _apiClient = null;
     _serverBaseUri = serverBaseUri;
     _refreshOperation = null;
+    _retryNeeded = false;
     _state = AcquisitionAvailabilityState.unknown;
     _managedDownloadsReady = false;
   }

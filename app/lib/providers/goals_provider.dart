@@ -12,11 +12,17 @@ import 'package:papyrus/models/reading_activity.dart';
 import 'package:papyrus/models/goal_period_record.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 
+typedef GoalWindow = ({ReadingGoal goal, GoalRange range});
+
 class GoalsProvider extends ChangeNotifier {
-  GoalsProvider({DateTime Function()? now, this.watchClock = true, this.loadProgress = true})
+  GoalsProvider({DateTime Function()? now, this.watchClock = true, this.loadProgress = true, this.paged = false})
     : _now = now ?? DateTime.now;
   final bool watchClock;
   final bool loadProgress;
+  final bool paged;
+  List<(String, DateTime, DateTime)> _page = [];
+  List<GoalProgress>? _pageResults;
+  int _request = 0;
   List<ReadingActivity>? _progressEntries;
   int _revision = 0;
   DateTime? _progressResetAt;
@@ -39,7 +45,7 @@ class GoalsProvider extends ChangeNotifier {
   }
 
   bool get isLoading {
-    final awaitingProgress = loadProgress && _store?.history != null && _progressEntries == null;
+    final awaitingProgress = !paged && loadProgress && _store?.history != null && _progressEntries == null;
     return (_store?.isLoaded != true || awaitingProgress) && error == null;
   }
 
@@ -50,6 +56,9 @@ class GoalsProvider extends ChangeNotifier {
       return;
     }
 
+    _request++;
+    _page = [];
+    _pageResults = null;
     _store?.removeListener(_changed);
     _store = dataStore;
     _revision++;
@@ -74,6 +83,9 @@ class GoalsProvider extends ChangeNotifier {
   }
 
   void _changed() {
+    _page = [];
+    _pageResults = null;
+    _request++;
     final revision = ++_revision;
     _progressError = null;
 
@@ -87,7 +99,7 @@ class GoalsProvider extends ChangeNotifier {
       _progressResetAt = store.statisticsResetAt;
     }
 
-    if (loadProgress && store.isLoaded && store.history != null) {
+    if (!paged && loadProgress && store.isLoaded && store.history != null) {
       unawaited(_refreshProgress(revision));
     }
 
@@ -102,8 +114,9 @@ class GoalsProvider extends ChangeNotifier {
     final history = store.history!;
 
     final starts = [
-      for (final goal in store.storedGoals) goal.startDate,
-      for (final period in store.storedGoalPeriods) period.definition.startDate,
+      for (final goal in store.storedGoals)
+        if (!goal.isArchived && GoalCalendar.currentPeriod(goal, now).end.isAfter(now))
+          GoalCalendar.currentPeriod(goal, now).start,
     ];
 
     if (starts.isEmpty) {
@@ -171,7 +184,10 @@ class GoalsProvider extends ChangeNotifier {
 
   List<GoalProgress> get history => periodHistory().toList();
 
-  Iterable<GoalProgress> periodHistory({
+  Iterable<GoalProgress> periodHistory({String? goalId}) =>
+      windows(goalId: goalId).map((period) => projectGoal(period.goal, progressEntries, now, period: period.range));
+
+  List<GoalWindow> windows({
     String? goalId,
     GoalType? type,
     GoalRange? dates,
@@ -215,8 +231,61 @@ class GoalsProvider extends ChangeNotifier {
         return byDate != 0 ? byDate : left.goal.id.compareTo(right.goal.id);
       });
 
-    final activities = progressEntries;
-    return sorted.map((period) => projectGoal(period.goal, activities, instant, period: period.range));
+    return sorted;
+  }
+
+  /// Page definitions first. A filter may select disjoint periods years apart.
+  List<GoalProgress>? pageProgress(List<GoalWindow> windows) {
+    final history = store.history;
+    if (history == null || windows.isEmpty) return _project(windows, store.readingActivities);
+    final key = [for (final entry in windows) (entry.goal.id, entry.range.start, entry.range.end)];
+    if (listEquals(key, _page)) return _pageResults;
+    _page = key;
+    _pageResults = null;
+    final request = ++_request;
+
+    scheduleMicrotask(() async {
+      final entries = <String, ReadingActivity>{};
+      final seen = <(DateTime, DateTime)>{};
+      try {
+        for (final period in windows) {
+          if (request != _request) return;
+          final range = period.range;
+          if (!seen.add((range.start, range.end))) continue;
+          for (final entry in await history.entries(range: range)) {
+            entries[entry.id] = entry;
+          }
+        }
+
+        if (request != _request || history != _store?.history) return;
+        _progressEntries = entries.values.toList();
+        _pageResults = _project(windows, progressEntries);
+        _progressError = null;
+      } catch (_) {
+        if (request != _request || history != _store?.history) return;
+        _progressError = 'Unable to load goal progress.';
+        _pageResults = const [];
+      }
+
+      notifyListeners();
+    });
+    return null;
+  }
+
+  List<GoalProgress> _project(List<GoalWindow> windows, List<ReadingActivity> entries) {
+    final instant = now;
+    final effective = effectiveActivities(entries);
+    return [
+      for (final period in windows)
+        projectGoal(
+          period.goal,
+          effective.where(
+            (entry) => entry.startTime.isBefore(period.range.end) && !entry.endTime.isBefore(period.range.start),
+          ),
+          instant,
+          period: period.range,
+        ),
+    ];
   }
 
   Future<void> _sealPeriods() async {
@@ -633,6 +702,7 @@ class GoalsProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _request++;
     _clock?.cancel();
     _store?.removeListener(_changed);
     _store = null;

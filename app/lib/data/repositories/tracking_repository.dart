@@ -18,6 +18,8 @@ abstract interface class TrackingRepository {
     Book? previousBook,
     ReadingActivity? readerCompletion,
     String? readerBookId,
+    String? readerSessionId,
+    bool finishReaderInterval = false,
     Map<String, dynamic>? readerPatch,
   });
 }

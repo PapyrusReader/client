@@ -11,6 +11,7 @@ import 'package:papyrus/providers/goals_provider.dart';
 import 'package:papyrus/providers/statistics_provider.dart';
 
 class _History extends Fake implements ActivityRepository {
+  final ranges = <GoalRange>[];
   bool fail = false;
   Completer<List<ReadingActivity>>? pending;
 
@@ -21,7 +22,8 @@ class _History extends Fake implements ActivityRepository {
   Future<List<ReadingActivity>> entries({GoalRange? range, String? bookId, Set<String>? ids}) async {
     if (fail) throw StateError('History unavailable');
     if (pending != null) return pending!.future;
-    final start = range!.start;
+    ranges.add(range!);
+    final start = range.start;
     return [
       ReadingActivity(
         id: 'entry',
@@ -109,6 +111,31 @@ void main() {
     expect(statistics.totalReadingSeconds, 0);
     expect(statistics.isLoading, isFalse);
     expect(statistics.error, isNull);
+  });
+
+  test('the dashboard skips expired goals and the gap between a past week and today', () async {
+    final expired = ReadingGoal(
+      id: 'expired',
+      type: GoalType.minutes,
+      targetValue: 30,
+      period: GoalPeriod.custom,
+      isRecurring: false,
+      startDate: DateTime.utc(2010),
+      endDate: DateTime.utc(2011),
+    );
+    final store = _Store()..loadData(readingGoals: [expired]);
+    final dashboard = DashboardProvider()..attach(store);
+    addTearDown(store.dispose);
+    addTearDown(dashboard.dispose);
+    await pumpEventQueue();
+    expect(dashboard.activeGoals, isEmpty);
+    expect(store.history.ranges.single.end.difference(store.history.ranges.single.start).inHours, lessThan(170));
+    for (var week = 0; week < 5; week++) {
+      dashboard.goToPreviousPeriod();
+      await pumpEventQueue();
+    }
+    expect(store.history.ranges.last.end.isBefore(store.history.ranges.first.start), isTrue);
+    expect(store.history.ranges.every((range) => range.end.difference(range.start).inHours < 170), isTrue);
   });
 
   test('dashboard drops the previous period on failure and recovers on navigation', () async {

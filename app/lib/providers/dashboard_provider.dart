@@ -85,10 +85,13 @@ class DashboardProvider extends ChangeNotifier {
     final entries = _period;
     if (entries == null) return _dataStore!.activeGoals;
     final now = DateTime.now().toUtc();
-    return _dataStore!.storedGoals
-        .map((goal) => projectGoal(goal, entries, now).projected)
-        .where((goal) => goal.isActive && !goal.isArchived && goal.endDate.isAfter(now))
-        .toList();
+    return _activeDefinitions(_dataStore!, now).map((goal) => projectGoal(goal, entries, now).projected).toList();
+  }
+
+  Iterable<ReadingGoal> _activeDefinitions(DataStore store, DateTime now) {
+    return store.storedGoals.where(
+      (goal) => goal.isActive && !goal.isArchived && GoalCalendar.currentPeriod(goal, now).end.isAfter(now),
+    );
   }
 
   List<StatisticsActivity> get weeklyActivity => _weeklyActivity;
@@ -311,7 +314,8 @@ class DashboardProvider extends ChangeNotifier {
     }
 
     try {
-      await _loadHistory(store, start, now, revision);
+      final viewed = GoalRange(start, DateTime(start.year, start.month, start.day + count));
+      await _loadHistory(store, viewed, now, revision);
 
       if (revision != _revision) {
         return;
@@ -332,34 +336,42 @@ class DashboardProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _loadHistory(DataStore store, DateTime start, DateTime now, int revision) async {
+  Future<void> _loadHistory(DataStore store, GoalRange viewed, DateTime now, int revision) async {
     final history = store.history!;
-
-    final earliest = store.storedGoals
-        .where((goal) => !goal.isArchived)
+    final today = DateTime(now.year, now.month, now.day);
+    final earliest = _activeDefinitions(store, now)
         .map((goal) => GoalCalendar.currentPeriod(goal, now).start)
-        .fold(start, (first, date) => date.isBefore(first) ? date : first);
-
+        .fold(today, (first, date) => date.isBefore(first) ? date : first);
     final end = DateTime(now.year, now.month, now.day + 1);
 
     if (_needsLifetimeTotal) {
-      final daily = await history.dailyMicroseconds(GoalCalendar.systemTimezone, now);
-
-      if (revision != _revision) {
-        return;
-      }
-
-      final seconds = daily.values.fold<int>(0, (sum, value) => sum + value) ~/ Duration.microsecondsPerSecond;
-      _needsLifetimeTotal = false;
-      _libraryStats = _stats(store, seconds);
-      notifyListeners();
+      await _loadLifetimeTotal(store, now, revision);
     }
+    if (revision != _revision) return;
 
-    final entries = await history.entries(range: GoalRange(earliest, end));
+    // Keep today's totals and current goals available without loading the gap to a past chart.
+    final split = viewed.end.isBefore(earliest);
+    final start = split || earliest.isBefore(viewed.start) ? earliest : viewed.start;
+    var entries = await history.entries(range: GoalRange(start, end));
+
+    if (split && revision == _revision) {
+      final chart = await history.entries(range: viewed);
+      entries = {for (final entry in entries.followedBy(chart)) entry.id: entry}.values.toList();
+    }
 
     if (revision == _revision) {
       _period = entries;
     }
+  }
+
+  Future<void> _loadLifetimeTotal(DataStore store, DateTime now, int revision) async {
+    final daily = await store.history!.dailyMicroseconds(GoalCalendar.systemTimezone, now);
+    if (revision != _revision) return;
+
+    final seconds = daily.values.fold<int>(0, (sum, value) => sum + value) ~/ Duration.microsecondsPerSecond;
+    _needsLifetimeTotal = false;
+    _libraryStats = _stats(store, seconds);
+    notifyListeners();
   }
 
   List<StatisticsActivity> _generateActivityFromSessions(DateTime start, int count) {

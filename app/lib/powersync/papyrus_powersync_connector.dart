@@ -13,6 +13,7 @@ class PapyrusPowerSyncConnector extends PowerSyncBackendConnector {
   final PapyrusApiConfig config;
   final Future<void> Function()? onUploadComplete;
   final bool Function()? supportsTracking;
+  final bool Function()? supportsCompactActivity;
   final bool Function()? supportsStatisticsReset;
   final bool Function()? supportsArchivedGoalDeletion;
   final int Function()? trackingSchemaVersion;
@@ -22,6 +23,7 @@ class PapyrusPowerSyncConnector extends PowerSyncBackendConnector {
     required this.config,
     this.onUploadComplete,
     this.supportsTracking,
+    this.supportsCompactActivity,
     this.supportsStatisticsReset,
     this.supportsArchivedGoalDeletion,
     this.trackingSchemaVersion,
@@ -71,10 +73,15 @@ class PapyrusPowerSyncConnector extends PowerSyncBackendConnector {
 
   Future<List<Map<String, dynamic>>> _prepareUpload(PowerSyncDatabase database, List<CrudEntry> queue) async {
     final capability = _trackingCapability(queue);
+    final holdActivities = !capability.compactActivity && await _requiresCompactSupport(database, queue);
     final deferred = <CrudEntry>[];
     final ready = <CrudEntry>[];
 
     for (final entry in queue.map(_resolveGoalDeletion)) {
+      if (holdActivities && entry.table == 'reading_activities') {
+        deferred.add(entry);
+        continue;
+      }
       final allowed =
           !trackingTableNames.contains(entry.table) ||
           capability.allows(
@@ -92,6 +99,27 @@ class PapyrusPowerSyncConnector extends PowerSyncBackendConnector {
     return powerSyncUploadBatchFromCrud(ready);
   }
 
+  // A retry can reach a different server version after a lost response. Keep
+  // the immutable payload intact, including a reversal and its replacement.
+  Future<bool> _requiresCompactSupport(PowerSyncDatabase database, List<CrudEntry> queue) async {
+    for (final activity in _queuedActivities(queue)) {
+      if (requiresCompactActivity(activity)) return true;
+      final original = activity['correction_of'];
+      if (original == null) continue;
+      final staged = await database.getOptional('SELECT 1 FROM tracking_staging WHERE id=?', [
+        'reading_activities:$original',
+      ]);
+      if (staged != null) return true;
+    }
+    return false;
+  }
+
+  Iterable<Map<String, dynamic>> _queuedActivities(List<CrudEntry> queue) => queue
+      .where((entry) => entry.table == 'reading_activities')
+      .map((entry) => entry.opData?['payload'])
+      .whereType<String>()
+      .map((raw) => jsonDecode(raw) as Map<String, dynamic>);
+
   TrackingCapability _trackingCapability(List<CrudEntry> queue) {
     final version = supportsTracking?.call() == false
         ? 0
@@ -99,6 +127,7 @@ class PapyrusPowerSyncConnector extends PowerSyncBackendConnector {
     // Timer transactions must upload their associated activity atomically.
     final timer = queue.any((entry) => entry.table == 'reading_timers');
     return (
+      compactActivity: supportsCompactActivity?.call() == true,
       version: timer ? currentTrackingSchemaVersion : version,
       statisticsReset: supportsStatisticsReset?.call() == true,
       archivedGoalDeletion: supportsArchivedGoalDeletion?.call() == true,

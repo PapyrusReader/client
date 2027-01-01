@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:papyrus/themes/app_motion.dart';
 import 'package:papyrus/utils/navigation_utils.dart';
+import 'package:papyrus/widgets/shell/navigation_icon.dart';
 
 /// Mobile bottom navigation bar with Material 3 styling.
 class MobileBottomNav extends StatelessWidget {
@@ -48,7 +49,7 @@ class MobileBottomNav extends StatelessWidget {
                         foregroundColor: selected ? colors.onPrimaryContainer : colors.onSurface,
                       ),
                       onPressed: () => navigate(index),
-                      icon: Icon(selected ? item.selectedIcon ?? item.icon : item.icon),
+                      icon: NavigationIcon(item, selected: selected),
                       label: Text(item.label),
                     ),
                   ),
@@ -66,8 +67,8 @@ class MobileBottomNav extends StatelessWidget {
       onDestinationSelected: navigate,
       destinations: mainItems.map((item) {
         return NavigationDestination(
-          icon: Icon(item.icon),
-          selectedIcon: Icon(item.selectedIcon ?? item.icon),
+          icon: NavigationIcon(item),
+          selectedIcon: NavigationIcon(item, selected: true),
           label: item.label,
         );
       }).toList(),
